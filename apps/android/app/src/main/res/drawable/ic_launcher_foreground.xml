@@ -1,8 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- An open notebook with a timeline of three entries. -->
+<!-- A lowercase "a": a ring around one remembered moment. Source: apps/icon/icon.svg -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
-    <path android:fillColor="#B8F2E6" android:pathData="M38,32h32a5,5 0,0 1,5 5v34a5,5 0,0 1,-5 5h-32a5,5 0,0 1,-5 -5v-34a5,5 0,0 1,5 -5z" />
-    <path android:fillColor="#00504A" android:pathData="M43,40h3v28h-3z" />
-    <path android:fillColor="#00504A" android:pathData="M44.5,42m-4,0a4,4 0,1 1,8 0a4,4 0,1 1,-8 0M44.5,54m-4,0a4,4 0,1 1,8 0a4,4 0,1 1,-8 0M44.5,66m-4,0a4,4 0,1 1,8 0a4,4 0,1 1,-8 0" />
-    <path android:fillColor="#00504A" android:pathData="M53,40.5h15v3h-15zM53,52.5h11v3h-11zM53,64.5h13v3h-13z" />
+    <path android:strokeColor="#E6FBF6" android:strokeWidth="6.8" android:strokeLineCap="round" android:pathData="M54,54m-15.6,0a15.6,15.6 0,1 1,31.2 0a15.6,15.6 0,1 1,-31.2 0" />
+    <path android:strokeColor="#E6FBF6" android:strokeWidth="6.8" android:strokeLineCap="round" android:pathData="M69.6,38.4v31.2" />
+    <path android:fillColor="#FFB68A" android:pathData="M54,54m-5.4,0a5.4,5.4 0,1 1,10.8 0a5.4,5.4 0,1 1,-10.8 0" />
 </vector>

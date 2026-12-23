@@ -1,0 +1,10 @@
+{
+  "allowed_medicines": ["Examplopril", "Mocksartan", "Testamol"],
+  "regimens": [
+    { "medicine": "Examplopril", "dose": null, "schedule": "daily" },
+    { "medicine": "Mocksartan", "dose": "any", "schedule": null },
+    { "medicine": "Testamol", "dose": null, "schedule": "as_needed" }
+  ],
+  "unreadable": ["Examplopril", "Mocksartan"],
+  "never": []
+}

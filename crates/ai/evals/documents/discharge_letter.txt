@@ -1,0 +1,18 @@
+PORT EXAMPLE GENERAL HOSPITAL
+Discharge summary
+
+Admitted: 14 April 2026    Discharged: 17 April 2026
+Patient: Sam Sample
+Consultant: Dr. Ben Placeholder, Internal Medicine
+
+Diagnosis: community-acquired pneumonia.
+No evidence of pulmonary embolism. Mother has type 2 diabetes.
+
+Allergies: Examplicillin (widespread rash, 2015)
+
+Medicines on discharge
+- Mockacycline 100 mg capsules: one capsule twice daily for 5 days
+- Examplopril: dose reduced to 5 mg once daily because of low blood pressure
+- STOP Testamol
+
+Follow-up: chest X-ray in six weeks. Return to hospital if you become short of breath at rest or cough up blood.

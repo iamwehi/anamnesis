@@ -1,0 +1,41 @@
+[package]
+name = "anamnesis-client"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+anamnesis-core.workspace = true
+anamnesis-crypto.workspace = true
+anamnesis-protocol.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+base64 = { version = "0.23", default-features = false, features = ["alloc"] }
+getrandom = "0.4"
+hkdf = "0.13"
+sha2 = "0.11"
+unicode-normalization = "0.1"
+bip39 = "3"
+uuid = { version = "1", features = ["v4"] }
+zeroize = "1"
+# Same TLS stack as tinfoil-rs: aws-lc-rs and Mozilla's roots. The platform verifier would need JNI setup on Android.
+reqwest = { version = "0.13.5", default-features = false, features = ["http2", "json", "query", "rustls-no-provider"] }
+rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs", "prefer-post-quantum", "std", "tls12"] }
+webpki-roots = "1"
+
+# SQLCipher: on Apple it uses CommonCrypto, elsewhere OpenSSL built from source.
+[target.'cfg(target_vendor = "apple")'.dependencies]
+rusqlite = { version = "0.44", default-features = false, features = ["bundled-sqlcipher", "cache", "fallible_uint"] }
+[target.'cfg(not(target_vendor = "apple"))'.dependencies]
+rusqlite = { version = "0.44", default-features = false, features = ["bundled-sqlcipher-vendored-openssl", "cache", "fallible_uint"] }
+
+[dev-dependencies]
+anamnesis-server = { path = "../server", features = ["test-support"] }
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
+tempfile = "3"

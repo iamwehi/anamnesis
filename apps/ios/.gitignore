@@ -1,0 +1,8 @@
+.build/
+Generated/
+AnamnesisKit/Sources/AnamnesisCore/Generated/
+xcuserdata/
+*.xcuserstate
+DerivedData/
+Local.xcconfig
+.swiftpm/

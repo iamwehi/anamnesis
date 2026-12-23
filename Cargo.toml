@@ -1,0 +1,32 @@
+[workspace]
+members = ["crates/*"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+publish = false
+
+[workspace.dependencies]
+anamnesis-core = { path = "crates/core" }
+anamnesis-crypto = { path = "crates/crypto" }
+anamnesis-protocol = { path = "crates/protocol" }
+anamnesis-client = { path = "crates/client" }
+anamnesis-ai = { path = "crates/ai" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time", "fs"] }
+uniffi = { version = "0.32", features = ["tokio"] }
+tinfoil = { git = "https://github.com/tinfoilsh/tinfoil-rs", tag = "v0.3.1", features = ["serde"] }
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.release]
+strip = true
+lto = "thin"

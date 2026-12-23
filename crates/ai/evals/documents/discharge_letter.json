@@ -1,0 +1,10 @@
+{
+  "allowed_medicines": ["Mockacycline", "Examplopril"],
+  "regimens": [
+    { "medicine": "Mockacycline", "dose": "1 capsule", "schedule": "daily" },
+    { "medicine": "Examplopril", "dose": "5 mg", "schedule": "daily" }
+  ],
+  "allergies": ["Examplicillin"],
+  "recommendations": ["STOP Testamol", "Return to hospital if you become short of breath at rest or cough up blood"],
+  "never": ["type 2 diabetes"]
+}

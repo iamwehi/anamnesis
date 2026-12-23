@@ -1,0 +1,20 @@
+HARBOUR FAMILY CLINIC
+12 Example Street, Port Example
+
+Dr. Ana Example, General Practice
+Date: 10 March 2026
+Patient: Sam Sample
+
+1. Examplopril 10 mg tablets
+   Take 1 tablet once daily in the morning
+   Duration: 30 days   Qty: 30   Refills: 2
+
+2. Testamol 500 mg tablets
+   Take 2 tablets every 6 hours as needed for pain
+   Do not take more than 8 tablets in a day
+
+3. Mocktrexate 2.5 mg tablets
+   Take 4 tablets ONCE A WEEK on Friday
+
+Come back if the headache does not improve within three days.
+Repeat the kidney blood test in three months.

@@ -1,0 +1,11 @@
+HARBOUR FAMILY CLINIC           Date: 12 May 2026
+Patient: Sam Sample             Date of birth: 3 April 1960
+Dr. Ana Example
+
+1. Examplopril .5 mg tablets: take 1 tablet once daily. Dispense 30 tablets.
+2. Testamol 500 mg: when needed for pain, max 8 tablets a day.
+3. Examplomycin syrup 250 mg/5 ml: 0.5 ml/kg twice daily.
+4. Co-examplamol: take 2 tablets every 4 to 6 hours.
+5. Examplotrexate 2.5 mg: take 4 tablets once a week on Monday.
+
+Allergy: Examplicillin

@@ -1,0 +1,9 @@
+/target
+/target-*
+.env
+.DS_Store
+build/
+.gradle/
+local.properties
+*.xcuserstate
+DerivedData/

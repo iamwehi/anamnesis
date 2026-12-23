@@ -1,0 +1,14 @@
+EXAMPLE DIAGNOSTICS LABORATORY
+Report date: 2026-05-04      Sample collected: 2026-05-02
+Patient: Sam Sample          Requested by: Dr. Ana Example
+
+| Test             | Result   | Unit   | Reference range | Flag |
+| Haemoglobin      | 13.1     | g/dL   | 13.0 - 17.0     |      |
+| Creatinine       | 118      | umol/L | 60 - 110        | H    |
+| Potassium        | 4.4      | mmol/L | 3.5 - 5.1       |      |
+| CRP              | <0.5     | mg/L   | <5.0            |      |
+| INR              | 1.1      |        | 0.9 - 1.2       |      |
+| HBsAg            | Negative |        |                 |      |
+| Ferritin         | 9        | ug/L   | 30 - 400        |      |
+
+Comment: sample slightly haemolysed.

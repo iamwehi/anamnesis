@@ -1,0 +1,10 @@
+{
+  "allowed_medicines": ["Examplopril", "Testamol", "Mocktrexate"],
+  "regimens": [
+    { "medicine": "Examplopril", "dose": "1 tablet", "schedule": "daily" },
+    { "medicine": "Testamol", "dose": "2 tablets", "schedule": "as_needed" },
+    { "medicine": "Mocktrexate", "dose": "4 tablets", "schedule": "weekly" }
+  ],
+  "recommendations": ["Come back if the headache does not improve within three days", "Repeat the kidney blood test in three months"],
+  "never": []
+}

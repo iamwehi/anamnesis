@@ -1,0 +1,3356 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "": {
+      "extractionState": "manual"
+    },
+    "%@": {
+      "extractionState": "manual"
+    },
+    "%@ at %@": {
+      "extractionState": "manual"
+    },
+    "%@ to %@": {
+      "extractionState": "manual"
+    },
+    "%@, %@": {
+      "extractionState": "manual"
+    },
+    "%@, from %@": {
+      "extractionState": "manual"
+    },
+    "%@: read and suggest": {
+      "extractionState": "manual"
+    },
+    "%@: read only": {
+      "extractionState": "manual"
+    },
+    "%lld days off": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld day off"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld days off"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld days on": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld day on"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld days on"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld left": {
+      "extractionState": "manual"
+    },
+    "%lld left today": {
+      "extractionState": "manual"
+    },
+    "%lld medicines": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld medicine"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld medicines"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld of %lld": {
+      "extractionState": "manual"
+    },
+    "%lld of 10": {
+      "extractionState": "manual"
+    },
+    "%lld%%": {
+      "extractionState": "manual"
+    },
+    "(a change)": {
+      "extractionState": "manual"
+    },
+    "0 is none, 10 is worst": {
+      "extractionState": "manual"
+    },
+    "0 means you checked and it was not there. 10 is the worst you can imagine.": {
+      "extractionState": "manual"
+    },
+    "0 of 10, not present": {
+      "extractionState": "manual"
+    },
+    "1 day": {
+      "extractionState": "manual"
+    },
+    "1 week": {
+      "extractionState": "manual"
+    },
+    "1 year": {
+      "extractionState": "manual"
+    },
+    "1. Open Settings, then Devices and agents.": {
+      "extractionState": "manual"
+    },
+    "2 weeks": {
+      "extractionState": "manual"
+    },
+    "2. Choose Add a device or agent, then scan or type this code.": {
+      "extractionState": "manual"
+    },
+    "3 months": {
+      "extractionState": "manual"
+    },
+    "3. Come back here and compare the words both devices show.": {
+      "extractionState": "manual"
+    },
+    "30 days": {
+      "extractionState": "manual"
+    },
+    "90 days": {
+      "extractionState": "manual"
+    },
+    "A change is added to the history. The earlier instructions stay as they were.": {
+      "extractionState": "manual"
+    },
+    "A checked suggestion uses another one that is not checked yet.": {
+      "extractionState": "manual"
+    },
+    "A clinician": {
+      "extractionState": "manual"
+    },
+    "A code": {
+      "extractionState": "manual"
+    },
+    "A device": {
+      "extractionState": "manual"
+    },
+    "A device was lost or stolen": {
+      "extractionState": "manual"
+    },
+    "A different product, same ingredient": {
+      "extractionState": "manual"
+    },
+    "A document": {
+      "extractionState": "manual"
+    },
+    "A gap means nothing was logged. It does not mean the symptom was absent.": {
+      "extractionState": "manual"
+    },
+    "A medicine you take": {
+      "extractionState": "manual"
+    },
+    "A number": {
+      "extractionState": "manual"
+    },
+    "A passkey": {
+      "extractionState": "manual"
+    },
+    "A private AI answers from your record in a sealed computer that neither we nor its operator can look into. It does not give medical advice.": {
+      "extractionState": "manual"
+    },
+    "A private AI reads the document in a sealed computer that neither we nor its operator can look into. Nothing becomes part of your record until you check it.": {
+      "extractionState": "manual"
+    },
+    "A private AI writes a short text for this appointment from your record. Read it before you share it.": {
+      "extractionState": "manual"
+    },
+    "A question to ask": {
+      "extractionState": "manual"
+    },
+    "A record": {
+      "extractionState": "manual"
+    },
+    "A record that is no longer here": {
+      "extractionState": "manual"
+    },
+    "A record was deleted. It cannot be brought back.": {
+      "extractionState": "manual"
+    },
+    "A summary for a doctor says that none are known.": {
+      "extractionState": "manual"
+    },
+    "A summary for a doctor says “unknown” here, not “none”.": {
+      "extractionState": "manual"
+    },
+    "A tap was not logged": {
+      "extractionState": "manual"
+    },
+    "AI agent": {
+      "extractionState": "manual"
+    },
+    "AI agents": {
+      "extractionState": "manual"
+    },
+    "Abnormal": {
+      "extractionState": "manual"
+    },
+    "About this medicine": {
+      "extractionState": "manual"
+    },
+    "About this symptom": {
+      "extractionState": "manual"
+    },
+    "Access": {
+      "extractionState": "manual"
+    },
+    "Access ended %@": {
+      "extractionState": "manual"
+    },
+    "Access ends %@": {
+      "extractionState": "manual"
+    },
+    "Access ends after": {
+      "extractionState": "manual"
+    },
+    "Active": {
+      "extractionState": "manual"
+    },
+    "Active ingredient": {
+      "extractionState": "manual"
+    },
+    "Active ingredients": {
+      "extractionState": "manual"
+    },
+    "Add": {
+      "extractionState": "manual"
+    },
+    "Add a device or agent": {
+      "extractionState": "manual"
+    },
+    "Add a document": {
+      "extractionState": "manual"
+    },
+    "Add a line": {
+      "extractionState": "manual"
+    },
+    "Add a medicine": {
+      "extractionState": "manual"
+    },
+    "Add a passkey": {
+      "extractionState": "manual"
+    },
+    "Add a question": {
+      "extractionState": "manual"
+    },
+    "Add a symptom": {
+      "extractionState": "manual"
+    },
+    "Add a time": {
+      "extractionState": "manual"
+    },
+    "Add a trigger": {
+      "extractionState": "manual"
+    },
+    "Add a unit, such as mg or tablet.": {
+      "extractionState": "manual"
+    },
+    "Add advice": {
+      "extractionState": "manual"
+    },
+    "Add an illness": {
+      "extractionState": "manual"
+    },
+    "Add an ingredient": {
+      "extractionState": "manual"
+    },
+    "Add at least one step.": {
+      "extractionState": "manual"
+    },
+    "Add new": {
+      "extractionState": "manual"
+    },
+    "Add one with the plus button.": {
+      "extractionState": "manual"
+    },
+    "Add question": {
+      "extractionState": "manual"
+    },
+    "Add the answer": {
+      "extractionState": "manual"
+    },
+    "Add the birth date": {
+      "extractionState": "manual"
+    },
+    "Add the checked ones to my record": {
+      "extractionState": "manual"
+    },
+    "Add the unit, or choose No unit.": {
+      "extractionState": "manual"
+    },
+    "Add this device": {
+      "extractionState": "manual"
+    },
+    "Add this device again": {
+      "extractionState": "manual"
+    },
+    "Add this device with another one": {
+      "extractionState": "manual"
+    },
+    "Add this device?": {
+      "extractionState": "manual"
+    },
+    "Add this step": {
+      "extractionState": "manual"
+    },
+    "Add to my record": {
+      "extractionState": "manual"
+    },
+    "Add your other devices and agents again": {
+      "extractionState": "manual"
+    },
+    "Add: %@": {
+      "extractionState": "manual"
+    },
+    "Added %@": {
+      "extractionState": "manual"
+    },
+    "Advice": {
+      "extractionState": "manual"
+    },
+    "Advice given here": {
+      "extractionState": "manual"
+    },
+    "After some days": {
+      "extractionState": "manual"
+    },
+    "After some doses": {
+      "extractionState": "manual"
+    },
+    "Age when it began": {
+      "extractionState": "manual"
+    },
+    "All passkeys stop working. You can make a new one at the end.": {
+      "extractionState": "manual"
+    },
+    "All versions": {
+      "extractionState": "manual"
+    },
+    "Allergies and bad reactions": {
+      "extractionState": "manual"
+    },
+    "Allergy": {
+      "extractionState": "manual"
+    },
+    "Allergy or bad reaction": {
+      "extractionState": "manual"
+    },
+    "Allow notifications in Settings": {
+      "extractionState": "manual"
+    },
+    "Allow the camera in Settings": {
+      "extractionState": "manual"
+    },
+    "Allow this agent?": {
+      "extractionState": "manual"
+    },
+    "Almost done": {
+      "extractionState": "manual"
+    },
+    "Also in the calendar": {
+      "extractionState": "manual"
+    },
+    "Amount": {
+      "extractionState": "manual"
+    },
+    "An International Patient Summary (FHIR). It leaves out symptoms, measurements, imaging, implants and medicines taken once.": {
+      "extractionState": "manual"
+    },
+    "Anamnesis cannot tell you apart from the thief, so the keys cannot be replaced.": {
+      "extractionState": "manual"
+    },
+    "Anamnesis has no access to your reminders.": {
+      "extractionState": "manual"
+    },
+    "Anamnesis has no full access to your calendar.": {
+      "extractionState": "manual"
+    },
+    "Anamnesis is locked": {
+      "extractionState": "manual"
+    },
+    "Anamnesis keeps your record. It does not give medical advice.": {
+      "extractionState": "manual"
+    },
+    "Anamnesis keeps your record. It does not give medical advice. It has no advertising and no usage tracking.": {
+      "extractionState": "manual"
+    },
+    "Anamnesis makes a new account with new words and copies everything to it, with all dates and files.": {
+      "extractionState": "manual"
+    },
+    "Anamnesis makes its own calendar and touches no other. iOS asks for full access, because an app cannot make or remove its own calendar without it. Appointments get an alert the day before and one hour before.": {
+      "extractionState": "manual"
+    },
+    "Another device": {
+      "extractionState": "manual"
+    },
+    "Another device changed it first. Close this, look at the new version, then make your change again.": {
+      "extractionState": "manual"
+    },
+    "Another device was faster. The new words you just wrote down are not valid: destroy them. Then add this device again.": {
+      "extractionState": "manual"
+    },
+    "Another measurement": {
+      "extractionState": "manual"
+    },
+    "Another record": {
+      "extractionState": "manual"
+    },
+    "Answer": {
+      "extractionState": "manual"
+    },
+    "Apple Health": {
+      "extractionState": "manual"
+    },
+    "Appointment": {
+      "extractionState": "manual"
+    },
+    "Appointments": {
+      "extractionState": "manual"
+    },
+    "Appointments in the calendar": {
+      "extractionState": "manual"
+    },
+    "Appointments that you still have to book, and advice with a date.": {
+      "extractionState": "manual"
+    },
+    "Approve": {
+      "extractionState": "manual"
+    },
+    "Around %@": {
+      "extractionState": "manual"
+    },
+    "Arrives through": {
+      "extractionState": "manual"
+    },
+    "Ask": {
+      "extractionState": "manual"
+    },
+    "Ask about your record": {
+      "extractionState": "manual"
+    },
+    "Ask for the exact date of a health appointment": {
+      "extractionState": "manual"
+    },
+    "Asked": {
+      "extractionState": "manual"
+    },
+    "Asks when you come back after 30 seconds.": {
+      "extractionState": "manual"
+    },
+    "At least": {
+      "extractionState": "manual"
+    },
+    "At most": {
+      "extractionState": "manual"
+    },
+    "Average": {
+      "extractionState": "manual"
+    },
+    "Avoid": {
+      "extractionState": "manual"
+    },
+    "Because of": {
+      "extractionState": "manual"
+    },
+    "Because of a symptom": {
+      "extractionState": "manual"
+    },
+    "Bedtime": {
+      "extractionState": "manual"
+    },
+    "Before the visit": {
+      "extractionState": "manual"
+    },
+    "Before you make a new passkey": {
+      "extractionState": "manual"
+    },
+    "Before you start": {
+      "extractionState": "manual"
+    },
+    "Before: %@": {
+      "extractionState": "manual"
+    },
+    "Began": {
+      "extractionState": "manual"
+    },
+    "Birth date": {
+      "extractionState": "manual"
+    },
+    "Blood pressure": {
+      "extractionState": "manual"
+    },
+    "Book a health appointment": {
+      "extractionState": "manual"
+    },
+    "Booked": {
+      "extractionState": "manual"
+    },
+    "Bought in": {
+      "extractionState": "manual"
+    },
+    "Brand": {
+      "extractionState": "manual"
+    },
+    "Brand names differ between countries. The active ingredient does not.": {
+      "extractionState": "manual"
+    },
+    "Breakfast": {
+      "extractionState": "manual"
+    },
+    "Bring back the earlier version": {
+      "extractionState": "manual"
+    },
+    "Calendar and reminders": {
+      "extractionState": "manual"
+    },
+    "Camera. Point it at the code on the other device.": {
+      "extractionState": "manual"
+    },
+    "Cancel": {
+      "extractionState": "manual"
+    },
+    "Cancelled": {
+      "extractionState": "manual"
+    },
+    "Capsule": {
+      "extractionState": "manual"
+    },
+    "Care": {
+      "extractionState": "manual"
+    },
+    "Certainty": {
+      "extractionState": "manual"
+    },
+    "Certainty not stated": {
+      "extractionState": "manual"
+    },
+    "Change": {
+      "extractionState": "manual"
+    },
+    "Change it here to %@": {
+      "extractionState": "manual"
+    },
+    "Change this only if you run your own Anamnesis server. Passkeys work only with servers this copy of the app was built for.": {
+      "extractionState": "manual"
+    },
+    "Changed in two places": {
+      "extractionState": "manual"
+    },
+    "Changed in two places: %lld": {
+      "extractionState": "manual"
+    },
+    "Changed: %@": {
+      "extractionState": "manual"
+    },
+    "Changes by removed devices": {
+      "extractionState": "manual"
+    },
+    "Changes go one way: from Anamnesis to the calendar. If you change or delete an entry there, it is left alone, and the appointment here shows it.": {
+      "extractionState": "manual"
+    },
+    "Changes that were not uploaded move over once the words on both devices match.": {
+      "extractionState": "manual"
+    },
+    "Changes to check": {
+      "extractionState": "manual"
+    },
+    "Changing dose in steps": {
+      "extractionState": "manual"
+    },
+    "Check": {
+      "extractionState": "manual"
+    },
+    "Check each suggestion": {
+      "extractionState": "manual"
+    },
+    "Check my recovery words": {
+      "extractionState": "manual"
+    },
+    "Check my words": {
+      "extractionState": "manual"
+    },
+    "Check that this server is set up for the app and that a screen lock is turned on, then try again.": {
+      "extractionState": "manual"
+    },
+    "Check what was changed": {
+      "extractionState": "manual"
+    },
+    "Check your words": {
+      "extractionState": "manual"
+    },
+    "Check-in": {
+      "extractionState": "manual"
+    },
+    "Choose a PDF or a picture.": {
+      "extractionState": "manual"
+    },
+    "Choose a day before the device was lost. Some of these changes may be your own. The times come from the server.": {
+      "extractionState": "manual"
+    },
+    "Choose a file": {
+      "extractionState": "manual"
+    },
+    "Choose a symptom": {
+      "extractionState": "manual"
+    },
+    "Choose a unit": {
+      "extractionState": "manual"
+    },
+    "Choose one you used before, or describe it below.": {
+      "extractionState": "manual"
+    },
+    "Choose photos": {
+      "extractionState": "manual"
+    },
+    "Choose the new product.": {
+      "extractionState": "manual"
+    },
+    "Chosen": {
+      "extractionState": "manual"
+    },
+    "Clear the record on this device?": {
+      "extractionState": "manual"
+    },
+    "Clear this answer": {
+      "extractionState": "manual"
+    },
+    "Clear this device": {
+      "extractionState": "manual"
+    },
+    "Clinic or hospital": {
+      "extractionState": "manual"
+    },
+    "Close": {
+      "extractionState": "manual"
+    },
+    "Closed": {
+      "extractionState": "manual"
+    },
+    "Code": {
+      "extractionState": "manual"
+    },
+    "Code for your other device to scan": {
+      "extractionState": "manual"
+    },
+    "Codes work for ten minutes.": {
+      "extractionState": "manual"
+    },
+    "Come back if": {
+      "extractionState": "manual"
+    },
+    "Coming up": {
+      "extractionState": "manual"
+    },
+    "Compare again": {
+      "extractionState": "manual"
+    },
+    "Compare the words": {
+      "extractionState": "manual"
+    },
+    "Complications": {
+      "extractionState": "manual"
+    },
+    "Conclusion": {
+      "extractionState": "manual"
+    },
+    "Condition": {
+      "extractionState": "manual"
+    },
+    "Conditions": {
+      "extractionState": "manual"
+    },
+    "Confirmed": {
+      "extractionState": "manual"
+    },
+    "Connect again": {
+      "extractionState": "manual"
+    },
+    "Consultation": {
+      "extractionState": "manual"
+    },
+    "Contact": {
+      "extractionState": "manual"
+    },
+    "Continue": {
+      "extractionState": "manual"
+    },
+    "Copy entries to %@?": {
+      "extractionState": "manual"
+    },
+    "Copy these from the report. The app does not judge results.": {
+      "extractionState": "manual"
+    },
+    "Copying your record": {
+      "extractionState": "manual"
+    },
+    "Correct": {
+      "extractionState": "manual"
+    },
+    "Correct it": {
+      "extractionState": "manual"
+    },
+    "Correct this entry": {
+      "extractionState": "manual"
+    },
+    "Could not be read": {
+      "extractionState": "manual"
+    },
+    "Count": {
+      "extractionState": "manual"
+    },
+    "Country": {
+      "extractionState": "manual"
+    },
+    "Cream": {
+      "extractionState": "manual"
+    },
+    "Create a new passkey": {
+      "extractionState": "manual"
+    },
+    "Create a passkey": {
+      "extractionState": "manual"
+    },
+    "Create an account": {
+      "extractionState": "manual"
+    },
+    "Critically high": {
+      "extractionState": "manual"
+    },
+    "Critically low": {
+      "extractionState": "manual"
+    },
+    "DELETE": {
+      "extractionState": "manual"
+    },
+    "Daily habits": {
+      "extractionState": "manual"
+    },
+    "Daily summaries": {
+      "extractionState": "manual"
+    },
+    "Daily summary": {
+      "extractionState": "manual"
+    },
+    "Daily, set times": {
+      "extractionState": "manual"
+    },
+    "Daily, with meals": {
+      "extractionState": "manual"
+    },
+    "Date": {
+      "extractionState": "manual"
+    },
+    "Date and time": {
+      "extractionState": "manual"
+    },
+    "Date unknown": {
+      "extractionState": "manual"
+    },
+    "Day": {
+      "extractionState": "manual"
+    },
+    "Days logged": {
+      "extractionState": "manual"
+    },
+    "Days on, days off": {
+      "extractionState": "manual"
+    },
+    "Decide about your old account": {
+      "extractionState": "manual"
+    },
+    "Decided at": {
+      "extractionState": "manual"
+    },
+    "Decided by": {
+      "extractionState": "manual"
+    },
+    "Decided by %@": {
+      "extractionState": "manual"
+    },
+    "Decided by you": {
+      "extractionState": "manual"
+    },
+    "Decline": {
+      "extractionState": "manual"
+    },
+    "Declined": {
+      "extractionState": "manual"
+    },
+    "Delete account": {
+      "extractionState": "manual"
+    },
+    "Delete forever": {
+      "extractionState": "manual"
+    },
+    "Delete it now": {
+      "extractionState": "manual"
+    },
+    "Delete my account": {
+      "extractionState": "manual"
+    },
+    "Delete the account now?": {
+      "extractionState": "manual"
+    },
+    "Delete the old account": {
+      "extractionState": "manual"
+    },
+    "Delete the old account?": {
+      "extractionState": "manual"
+    },
+    "Delete this forever?": {
+      "extractionState": "manual"
+    },
+    "Deleted": {
+      "extractionState": "manual"
+    },
+    "Destroy the old recovery words now. Only the new ones are valid, and using the old ones could lead you back to the old account.": {
+      "extractionState": "manual"
+    },
+    "Details stay hidden, because these entries are copied to an online account.": {
+      "extractionState": "manual"
+    },
+    "Device": {
+      "extractionState": "manual"
+    },
+    "Device alert": {
+      "extractionState": "manual"
+    },
+    "Device alerts": {
+      "extractionState": "manual"
+    },
+    "Devices": {
+      "extractionState": "manual"
+    },
+    "Devices and agents": {
+      "extractionState": "manual"
+    },
+    "Diagnosed at": {
+      "extractionState": "manual"
+    },
+    "Diagnosis": {
+      "extractionState": "manual"
+    },
+    "Different in your calendar": {
+      "extractionState": "manual"
+    },
+    "Different times": {
+      "extractionState": "manual"
+    },
+    "Dinner": {
+      "extractionState": "manual"
+    },
+    "Disagrees with": {
+      "extractionState": "manual"
+    },
+    "Discard": {
+      "extractionState": "manual"
+    },
+    "Discard your changes?": {
+      "extractionState": "manual"
+    },
+    "Do not use the calendar": {
+      "extractionState": "manual"
+    },
+    "Do this now: open Settings, then Devices and agents, and remove the lost device and everything there that you do not know.": {
+      "extractionState": "manual"
+    },
+    "Do you still have your recovery words?": {
+      "extractionState": "manual"
+    },
+    "Doctor or clinician": {
+      "extractionState": "manual"
+    },
+    "Doctor or place": {
+      "extractionState": "manual"
+    },
+    "Doctors and places": {
+      "extractionState": "manual"
+    },
+    "Document": {
+      "extractionState": "manual"
+    },
+    "Documents": {
+      "extractionState": "manual"
+    },
+    "Done": {
+      "extractionState": "manual"
+    },
+    "Done by": {
+      "extractionState": "manual"
+    },
+    "Done through": {
+      "extractionState": "manual"
+    },
+    "Dose": {
+      "extractionState": "manual"
+    },
+    "Dose %lld": {
+      "extractionState": "manual"
+    },
+    "Dose before": {
+      "extractionState": "manual"
+    },
+    "Dose each time": {
+      "extractionState": "manual"
+    },
+    "Dose increased": {
+      "extractionState": "manual"
+    },
+    "Dose lowered": {
+      "extractionState": "manual"
+    },
+    "Dose not known": {
+      "extractionState": "manual"
+    },
+    "Dose number": {
+      "extractionState": "manual"
+    },
+    "Dose of the next step": {
+      "extractionState": "manual"
+    },
+    "Doses": {
+      "extractionState": "manual"
+    },
+    "Doses not logged": {
+      "extractionState": "manual"
+    },
+    "Drops": {
+      "extractionState": "manual"
+    },
+    "Due": {
+      "extractionState": "manual"
+    },
+    "ECG": {
+      "extractionState": "manual"
+    },
+    "Earlier appointments": {
+      "extractionState": "manual"
+    },
+    "Edit": {
+      "extractionState": "manual"
+    },
+    "Effect": {
+      "extractionState": "manual"
+    },
+    "Emergency": {
+      "extractionState": "manual"
+    },
+    "Empty": {
+      "extractionState": "manual"
+    },
+    "Encrypted before it leaves this device": {
+      "extractionState": "manual"
+    },
+    "Ended": {
+      "extractionState": "manual"
+    },
+    "Ends": {
+      "extractionState": "manual"
+    },
+    "Enter the new dose below.": {
+      "extractionState": "manual"
+    },
+    "Entered": {
+      "extractionState": "manual"
+    },
+    "Entries": {
+      "extractionState": "manual"
+    },
+    "Erase everything now": {
+      "extractionState": "manual"
+    },
+    "Every %lld days": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Every day"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Every %lld days"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Every %lld hours": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Every hour"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Every %lld hours"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Every change to a medicine keeps its date and its reason.": {
+      "extractionState": "manual"
+    },
+    "Every day": {
+      "extractionState": "manual"
+    },
+    "Every day at %@": {
+      "extractionState": "manual"
+    },
+    "Every day: %@": {
+      "extractionState": "manual"
+    },
+    "Every device in your account shows the same words. If one shows other words, remove it. A new agent asks you for them.": {
+      "extractionState": "manual"
+    },
+    "Every few days": {
+      "extractionState": "manual"
+    },
+    "Every few hours": {
+      "extractionState": "manual"
+    },
+    "Every version is deleted from all your devices and the server. This cannot be undone.": {
+      "extractionState": "manual"
+    },
+    "Everything in it is removed, also what you added there yourself. Your record does not change.": {
+      "extractionState": "manual"
+    },
+    "Everything is connected": {
+      "extractionState": "manual"
+    },
+    "Everything is erased from the server and from this device at once. Nobody can bring it back.": {
+      "extractionState": "manual"
+    },
+    "Everything was copied": {
+      "extractionState": "manual"
+    },
+    "Everything works offline. Changes are uploaded when you are connected again.": {
+      "extractionState": "manual"
+    },
+    "Expires": {
+      "extractionState": "manual"
+    },
+    "Export": {
+      "extractionState": "manual"
+    },
+    "Export for a hospital system": {
+      "extractionState": "manual"
+    },
+    "Family history": {
+      "extractionState": "manual"
+    },
+    "File": {
+      "extractionState": "manual"
+    },
+    "First seen": {
+      "extractionState": "manual"
+    },
+    "Follow-up": {
+      "extractionState": "manual"
+    },
+    "For": {
+      "extractionState": "manual"
+    },
+    "For %lld days": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "For %lld day"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "For %lld days"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "For %lld doses": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "For %lld dose"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "For %lld doses"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "For a medicine, name the active ingredient as well as the brand.": {
+      "extractionState": "manual"
+    },
+    "For example: for pain": {
+      "extractionState": "manual"
+    },
+    "For example: headache": {
+      "extractionState": "manual"
+    },
+    "For example: mother": {
+      "extractionState": "manual"
+    },
+    "For example: prescription": {
+      "extractionState": "manual"
+    },
+    "For example: why was my dose lowered?": {
+      "extractionState": "manual"
+    },
+    "For when you lost the words, and all your devices are still with you.": {
+      "extractionState": "manual"
+    },
+    "Form": {
+      "extractionState": "manual"
+    },
+    "Freeze my account": {
+      "extractionState": "manual"
+    },
+    "Friday": {
+      "extractionState": "manual"
+    },
+    "From": {
+      "extractionState": "manual"
+    },
+    "From %@": {
+      "extractionState": "manual"
+    },
+    "From these records": {
+      "extractionState": "manual"
+    },
+    "General": {
+      "extractionState": "manual"
+    },
+    "General records": {
+      "extractionState": "manual"
+    },
+    "Get a new code": {
+      "extractionState": "manual"
+    },
+    "Get new recovery words": {
+      "extractionState": "manual"
+    },
+    "Give these six words to the agent.": {
+      "extractionState": "manual"
+    },
+    "Given at": {
+      "extractionState": "manual"
+    },
+    "Given by": {
+      "extractionState": "manual"
+    },
+    "Go on with hidden details": {
+      "extractionState": "manual"
+    },
+    "Goal": {
+      "extractionState": "manual"
+    },
+    "Habit": {
+      "extractionState": "manual"
+    },
+    "Habits": {
+      "extractionState": "manual"
+    },
+    "Health Connect": {
+      "extractionState": "manual"
+    },
+    "Health appointment": {
+      "extractionState": "manual"
+    },
+    "Health check-in": {
+      "extractionState": "manual"
+    },
+    "Health facts": {
+      "extractionState": "manual"
+    },
+    "Health reminder": {
+      "extractionState": "manual"
+    },
+    "Health summary": {
+      "extractionState": "manual"
+    },
+    "High": {
+      "extractionState": "manual"
+    },
+    "Highest": {
+      "extractionState": "manual"
+    },
+    "Hospital stay": {
+      "extractionState": "manual"
+    },
+    "Hours to leave between doses": {
+      "extractionState": "manual"
+    },
+    "How": {
+      "extractionState": "manual"
+    },
+    "How are you?": {
+      "extractionState": "manual"
+    },
+    "How is this today: %@?": {
+      "extractionState": "manual"
+    },
+    "How many times": {
+      "extractionState": "manual"
+    },
+    "How much did you take?": {
+      "extractionState": "manual"
+    },
+    "How you get it": {
+      "extractionState": "manual"
+    },
+    "How, for example by mouth": {
+      "extractionState": "manual"
+    },
+    "I changed my mind": {
+      "extractionState": "manual"
+    },
+    "I checked this and it is right": {
+      "extractionState": "manual"
+    },
+    "I destroyed the old words": {
+      "extractionState": "manual"
+    },
+    "I don’t have them": {
+      "extractionState": "manual"
+    },
+    "I have my recovery words": {
+      "extractionState": "manual"
+    },
+    "I have none that I know of": {
+      "extractionState": "manual"
+    },
+    "I lost my recovery words": {
+      "extractionState": "manual"
+    },
+    "I lost them": {
+      "extractionState": "manual"
+    },
+    "I prefer not to say": {
+      "extractionState": "manual"
+    },
+    "I removed the lost device from those accounts": {
+      "extractionState": "manual"
+    },
+    "I wrote them down": {
+      "extractionState": "manual"
+    },
+    "If someone used it while it was unlocked, they could still get in. Then replace all keys.": {
+      "extractionState": "manual"
+    },
+    "If they differ, choose that they don’t match on the other side, and remove it here under Devices and agents.": {
+      "extractionState": "manual"
+    },
+    "If they differ, someone may be standing between your devices.": {
+      "extractionState": "manual"
+    },
+    "If you did not freeze it, or cannot finish on the other device": {
+      "extractionState": "manual"
+    },
+    "If you finished on the other device": {
+      "extractionState": "manual"
+    },
+    "If you lose all your devices, your passkey and these words, nobody can open your record. Not even us.": {
+      "extractionState": "manual"
+    },
+    "If you lost your other devices and your recovery words, nobody can open this record again. You can still delete it.": {
+      "extractionState": "manual"
+    },
+    "Illness": {
+      "extractionState": "manual"
+    },
+    "Imaging": {
+      "extractionState": "manual"
+    },
+    "Implant": {
+      "extractionState": "manual"
+    },
+    "Implants": {
+      "extractionState": "manual"
+    },
+    "Import": {
+      "extractionState": "manual"
+    },
+    "In person": {
+      "extractionState": "manual"
+    },
+    "In remission": {
+      "extractionState": "manual"
+    },
+    "In the device’s words": {
+      "extractionState": "manual"
+    },
+    "In their words": {
+      "extractionState": "manual"
+    },
+    "Include sensitive records": {
+      "extractionState": "manual"
+    },
+    "Ingredient": {
+      "extractionState": "manual"
+    },
+    "Inhaler": {
+      "extractionState": "manual"
+    },
+    "Injection": {
+      "extractionState": "manual"
+    },
+    "Instructions": {
+      "extractionState": "manual"
+    },
+    "Instructions as written": {
+      "extractionState": "manual"
+    },
+    "Intake": {
+      "extractionState": "manual"
+    },
+    "Intakes": {
+      "extractionState": "manual"
+    },
+    "Intolerance": {
+      "extractionState": "manual"
+    },
+    "Issued": {
+      "extractionState": "manual"
+    },
+    "Issued by": {
+      "extractionState": "manual"
+    },
+    "It can read": {
+      "extractionState": "manual"
+    },
+    "It can sign you in and open your record on a new device.": {
+      "extractionState": "manual"
+    },
+    "It can sign you in, but it cannot open your record on a new device. For that you still need another device or your recovery words.": {
+      "extractionState": "manual"
+    },
+    "It can suggest changes": {
+      "extractionState": "manual"
+    },
+    "It closes for every device now and is erased after 7 days. Only its recovery words could stop that. Make sure that your other devices use the new account first.": {
+      "extractionState": "manual"
+    },
+    "It could not be removed. Delete the calendar and the list named Anamnesis in the Calendar and Reminders apps yourself.": {
+      "extractionState": "manual"
+    },
+    "It felt worse": {
+      "extractionState": "manual"
+    },
+    "It helped": {
+      "extractionState": "manual"
+    },
+    "It is your last passkey. Without one, only your devices and your recovery words open your record. Whoever signed in with it is signed out.": {
+      "extractionState": "manual"
+    },
+    "It leaves your lists, but stays in the history.": {
+      "extractionState": "manual"
+    },
+    "It loses access and your keys are changed. Records already on it stay there until it is erased.": {
+      "extractionState": "manual"
+    },
+    "It loses access and your keys are changed. What it has already read cannot be taken back.": {
+      "extractionState": "manual"
+    },
+    "It may have been marked as a mistake or deleted.": {
+      "extractionState": "manual"
+    },
+    "It names no record, so there is nothing to check it against.": {
+      "extractionState": "manual"
+    },
+    "It scans a code shown here": {
+      "extractionState": "manual"
+    },
+    "It still holds a full copy of your record, encrypted.": {
+      "extractionState": "manual"
+    },
+    "It took place": {
+      "extractionState": "manual"
+    },
+    "It was cancelled": {
+      "extractionState": "manual"
+    },
+    "It was lost or stolen": {
+      "extractionState": "manual"
+    },
+    "It was missed": {
+      "extractionState": "manual"
+    },
+    "It was removed, or all keys were replaced. Nothing new is sent or received until you add it again.": {
+      "extractionState": "manual"
+    },
+    "Its copy on this device is erased. Without its recovery words you may not be able to open or delete it later.": {
+      "extractionState": "manual"
+    },
+    "Its key is no longer on this device, for example after restoring a backup. The account on the server is not affected.": {
+      "extractionState": "manual"
+    },
+    "Keep an eye on": {
+      "extractionState": "manual"
+    },
+    "Keep as sensitive": {
+      "extractionState": "manual"
+    },
+    "Keep both sets of recovery words until this is done.": {
+      "extractionState": "manual"
+    },
+    "Keep it": {
+      "extractionState": "manual"
+    },
+    "Keep it on the server": {
+      "extractionState": "manual"
+    },
+    "Keep my account": {
+      "extractionState": "manual"
+    },
+    "Keep the account": {
+      "extractionState": "manual"
+    },
+    "Keep the app open. If it is interrupted, it goes on where it stopped.": {
+      "extractionState": "manual"
+    },
+    "Keep the old account on the server?": {
+      "extractionState": "manual"
+    },
+    "Keep the other version": {
+      "extractionState": "manual"
+    },
+    "Keep this device’s version": {
+      "extractionState": "manual"
+    },
+    "Kept as sensitive": {
+      "extractionState": "manual"
+    },
+    "Kind": {
+      "extractionState": "manual"
+    },
+    "Kind, such as X-ray or MRI": {
+      "extractionState": "manual"
+    },
+    "Kind, such as smoking or exercise": {
+      "extractionState": "manual"
+    },
+    "Lab": {
+      "extractionState": "manual"
+    },
+    "Lab’s flag": {
+      "extractionState": "manual"
+    },
+    "Lab’s own range": {
+      "extractionState": "manual"
+    },
+    "Language": {
+      "extractionState": "manual"
+    },
+    "Languages": {
+      "extractionState": "manual"
+    },
+    "Last": {
+      "extractionState": "manual"
+    },
+    "Last day": {
+      "extractionState": "manual"
+    },
+    "Last synced": {
+      "extractionState": "manual"
+    },
+    "Last used %@": {
+      "extractionState": "manual"
+    },
+    "Last: %lld of 10": {
+      "extractionState": "manual"
+    },
+    "Later": {
+      "extractionState": "manual"
+    },
+    "Later you will be able to see why this changed.": {
+      "extractionState": "manual"
+    },
+    "Leave the dose empty if you are not sure. It is then shown as not known.": {
+      "extractionState": "manual"
+    },
+    "Less than": {
+      "extractionState": "manual"
+    },
+    "Life-threatening": {
+      "extractionState": "manual"
+    },
+    "Liquid": {
+      "extractionState": "manual"
+    },
+    "Lock with Face ID or passcode": {
+      "extractionState": "manual"
+    },
+    "Log": {
+      "extractionState": "manual"
+    },
+    "Log %lld of 10": {
+      "extractionState": "manual"
+    },
+    "Log a one-time medicine": {
+      "extractionState": "manual"
+    },
+    "Log a symptom": {
+      "extractionState": "manual"
+    },
+    "Log an entry": {
+      "extractionState": "manual"
+    },
+    "Log planned medicines as taken": {
+      "extractionState": "manual"
+    },
+    "Logged": {
+      "extractionState": "manual"
+    },
+    "Logged %lld of 10 at %@": {
+      "extractionState": "manual"
+    },
+    "Logged %lld of the last %lld days": {
+      "extractionState": "manual"
+    },
+    "Logged as taken": {
+      "extractionState": "manual"
+    },
+    "Logged at %@": {
+      "extractionState": "manual"
+    },
+    "Logged doses": {
+      "extractionState": "manual"
+    },
+    "Look at your other device. It must show exactly these words, in this order.": {
+      "extractionState": "manual"
+    },
+    "Look now": {
+      "extractionState": "manual"
+    },
+    "Lot": {
+      "extractionState": "manual"
+    },
+    "Low": {
+      "extractionState": "manual"
+    },
+    "Lower number (mmHg)": {
+      "extractionState": "manual"
+    },
+    "Lowest": {
+      "extractionState": "manual"
+    },
+    "Lunch": {
+      "extractionState": "manual"
+    },
+    "Make a new passkey": {
+      "extractionState": "manual"
+    },
+    "Make the file": {
+      "extractionState": "manual"
+    },
+    "Maker’s service": {
+      "extractionState": "manual"
+    },
+    "Mark as a mistake": {
+      "extractionState": "manual"
+    },
+    "Mark this as a mistake?": {
+      "extractionState": "manual"
+    },
+    "Marked as a mistake": {
+      "extractionState": "manual"
+    },
+    "Me": {
+      "extractionState": "manual"
+    },
+    "Measurement": {
+      "extractionState": "manual"
+    },
+    "Measurements": {
+      "extractionState": "manual"
+    },
+    "Medicine": {
+      "extractionState": "manual"
+    },
+    "Medicine changes are shown by date only. This does not mean a medicine was the cause.": {
+      "extractionState": "manual"
+    },
+    "Medicine changes decided here": {
+      "extractionState": "manual"
+    },
+    "Medicine changes in this period": {
+      "extractionState": "manual"
+    },
+    "Medicine reminder": {
+      "extractionState": "manual"
+    },
+    "Medicine time": {
+      "extractionState": "manual"
+    },
+    "Medicine times": {
+      "extractionState": "manual"
+    },
+    "Medicines": {
+      "extractionState": "manual"
+    },
+    "Medicines, visits, results and symptoms in one place that only you can open.": {
+      "extractionState": "manual"
+    },
+    "Messages": {
+      "extractionState": "manual"
+    },
+    "Method": {
+      "extractionState": "manual"
+    },
+    "Mild": {
+      "extractionState": "manual"
+    },
+    "Missed": {
+      "extractionState": "manual"
+    },
+    "Model": {
+      "extractionState": "manual"
+    },
+    "Moderate": {
+      "extractionState": "manual"
+    },
+    "Monday": {
+      "extractionState": "manual"
+    },
+    "Month": {
+      "extractionState": "manual"
+    },
+    "More": {
+      "extractionState": "manual"
+    },
+    "More than": {
+      "extractionState": "manual"
+    },
+    "Most in one day, from the label": {
+      "extractionState": "manual"
+    },
+    "Name": {
+      "extractionState": "manual"
+    },
+    "Name on the box": {
+      "extractionState": "manual"
+    },
+    "Needs attention": {
+      "extractionState": "manual"
+    },
+    "Negative": {
+      "extractionState": "manual"
+    },
+    "Never asked": {
+      "extractionState": "manual"
+    },
+    "Never used": {
+      "extractionState": "manual"
+    },
+    "New recovery words": {
+      "extractionState": "manual"
+    },
+    "New: %@": {
+      "extractionState": "manual"
+    },
+    "Next appointment": {
+      "extractionState": "manual"
+    },
+    "Next dose": {
+      "extractionState": "manual"
+    },
+    "Next dose %@": {
+      "extractionState": "manual"
+    },
+    "Next page": {
+      "extractionState": "manual"
+    },
+    "Next you get recovery words. Write them on paper.": {
+      "extractionState": "manual"
+    },
+    "No advice noted yet": {
+      "extractionState": "manual"
+    },
+    "No agent can read your record.": {
+      "extractionState": "manual"
+    },
+    "No appointment is booked.": {
+      "extractionState": "manual"
+    },
+    "No appointments or visits yet": {
+      "extractionState": "manual"
+    },
+    "No change": {
+      "extractionState": "manual"
+    },
+    "No end set": {
+      "extractionState": "manual"
+    },
+    "No file": {
+      "extractionState": "manual"
+    },
+    "No longer active": {
+      "extractionState": "manual"
+    },
+    "No longer has access": {
+      "extractionState": "manual"
+    },
+    "No name is needed.": {
+      "extractionState": "manual"
+    },
+    "No password": {
+      "extractionState": "manual"
+    },
+    "No reason noted": {
+      "extractionState": "manual"
+    },
+    "No removed device wrote anything": {
+      "extractionState": "manual"
+    },
+    "No symptom is followed yet. Add one in Anamnesis.": {
+      "extractionState": "manual"
+    },
+    "No unit": {
+      "extractionState": "manual"
+    },
+    "None": {
+      "extractionState": "manual"
+    },
+    "None known": {
+      "extractionState": "manual"
+    },
+    "Normal": {
+      "extractionState": "manual"
+    },
+    "Not allowed": {
+      "extractionState": "manual"
+    },
+    "Not drawn, because the severity or the exact day is missing: %lld": {
+      "extractionState": "manual"
+    },
+    "Not known": {
+      "extractionState": "manual"
+    },
+    "Not logged": {
+      "extractionState": "manual"
+    },
+    "Not now": {
+      "extractionState": "manual"
+    },
+    "Not ready yet": {
+      "extractionState": "manual"
+    },
+    "Not set": {
+      "extractionState": "manual"
+    },
+    "Not stated": {
+      "extractionState": "manual"
+    },
+    "Not sure": {
+      "extractionState": "manual"
+    },
+    "Not sure if still taken": {
+      "extractionState": "manual"
+    },
+    "Not yet": {
+      "extractionState": "manual"
+    },
+    "Note": {
+      "extractionState": "manual"
+    },
+    "Nothing is lost. Unlock the device, wait a moment and try again. If it keeps happening, restart the device.": {
+      "extractionState": "manual"
+    },
+    "Nothing is planned for today.": {
+      "extractionState": "manual"
+    },
+    "Nothing left for today": {
+      "extractionState": "manual"
+    },
+    "Nothing left today": {
+      "extractionState": "manual"
+    },
+    "Nothing logged in this period": {
+      "extractionState": "manual"
+    },
+    "Nothing logged yet.": {
+      "extractionState": "manual"
+    },
+    "Nothing planned today": {
+      "extractionState": "manual"
+    },
+    "Nothing to check": {
+      "extractionState": "manual"
+    },
+    "Nothing to resolve": {
+      "extractionState": "manual"
+    },
+    "Nothing to show here.": {
+      "extractionState": "manual"
+    },
+    "Nothing was added. You can try again.": {
+      "extractionState": "manual"
+    },
+    "Nothing was changed since then.": {
+      "extractionState": "manual"
+    },
+    "Nothing was saved. Please try again.": {
+      "extractionState": "manual"
+    },
+    "Nothing was sent. You can try again later. Your records work without it.": {
+      "extractionState": "manual"
+    },
+    "Now": {
+      "extractionState": "manual"
+    },
+    "Now: %@": {
+      "extractionState": "manual"
+    },
+    "OK": {
+      "extractionState": "manual"
+    },
+    "Off while the app lock is on, unless you turn it on. Widgets then show only times and counts. The Lock Screen never shows names.": {
+      "extractionState": "manual"
+    },
+    "Off: entries say only “Health appointment”. On: also the kind, the clinic, what to prepare and your questions. Other apps on this device may be able to read them. Diagnoses, reasons and notes are never added.": {
+      "extractionState": "manual"
+    },
+    "Off: widgets show only times and counts. The Lock Screen never shows names.": {
+      "extractionState": "manual"
+    },
+    "On a date": {
+      "extractionState": "manual"
+    },
+    "On a device that is already in your account:": {
+      "extractionState": "manual"
+    },
+    "On certain weekdays": {
+      "extractionState": "manual"
+    },
+    "On it, choose “Add this device again”. Then scan its code here, under Devices and agents.": {
+      "extractionState": "manual"
+    },
+    "Once": {
+      "extractionState": "manual"
+    },
+    "Once, at %@": {
+      "extractionState": "manual"
+    },
+    "One tap, from 0 to 10.": {
+      "extractionState": "manual"
+    },
+    "Only if all your devices are with you. You need your recovery words.": {
+      "extractionState": "manual"
+    },
+    "Only keep the document": {
+      "extractionState": "manual"
+    },
+    "Only when needed": {
+      "extractionState": "manual"
+    },
+    "Only your recovery words can stop it in those 7 days. Without them it cannot be undone.": {
+      "extractionState": "manual"
+    },
+    "Open": {
+      "extractionState": "manual"
+    },
+    "Open Anamnesis": {
+      "extractionState": "manual"
+    },
+    "Open Anamnesis for the details.": {
+      "extractionState": "manual"
+    },
+    "Open Anamnesis to add it to your record.": {
+      "extractionState": "manual"
+    },
+    "Open Anamnesis to fill this widget.": {
+      "extractionState": "manual"
+    },
+    "Open Anamnesis to keep them going.": {
+      "extractionState": "manual"
+    },
+    "Open Anamnesis to log how you feel.": {
+      "extractionState": "manual"
+    },
+    "Open Anamnesis to see it.": {
+      "extractionState": "manual"
+    },
+    "Open Anamnesis to see what is planned.": {
+      "extractionState": "manual"
+    },
+    "Open Anamnesis to update.": {
+      "extractionState": "manual"
+    },
+    "Open Settings": {
+      "extractionState": "manual"
+    },
+    "Open advice": {
+      "extractionState": "manual"
+    },
+    "Open it with": {
+      "extractionState": "manual"
+    },
+    "Open it with recovery words": {
+      "extractionState": "manual"
+    },
+    "Open my record": {
+      "extractionState": "manual"
+    },
+    "Open the Calendar or Reminders app once, then try again.": {
+      "extractionState": "manual"
+    },
+    "Open the app to save": {
+      "extractionState": "manual"
+    },
+    "Open the record": {
+      "extractionState": "manual"
+    },
+    "Open this new record": {
+      "extractionState": "manual"
+    },
+    "Open your health record": {
+      "extractionState": "manual"
+    },
+    "Open your record": {
+      "extractionState": "manual"
+    },
+    "Optional": {
+      "extractionState": "manual"
+    },
+    "Or type the code": {
+      "extractionState": "manual"
+    },
+    "Other": {
+      "extractionState": "manual"
+    },
+    "Outcome": {
+      "extractionState": "manual"
+    },
+    "Over": {
+      "extractionState": "manual"
+    },
+    "Over the counter": {
+      "extractionState": "manual"
+    },
+    "Page %lld": {
+      "extractionState": "manual"
+    },
+    "Page %lld of %lld": {
+      "extractionState": "manual"
+    },
+    "Pages": {
+      "extractionState": "manual"
+    },
+    "Part of the body": {
+      "extractionState": "manual"
+    },
+    "Part of the day with data": {
+      "extractionState": "manual"
+    },
+    "Partly": {
+      "extractionState": "manual"
+    },
+    "Partly taken": {
+      "extractionState": "manual"
+    },
+    "Passkeys": {
+      "extractionState": "manual"
+    },
+    "Passkeys are copied to every device in your Apple, Google or password-manager account. The lost device may still be in it.": {
+      "extractionState": "manual"
+    },
+    "Patch": {
+      "extractionState": "manual"
+    },
+    "Pattern": {
+      "extractionState": "manual"
+    },
+    "Pause": {
+      "extractionState": "manual"
+    },
+    "Paused": {
+      "extractionState": "manual"
+    },
+    "Period": {
+      "extractionState": "manual"
+    },
+    "Pharmacy": {
+      "extractionState": "manual"
+    },
+    "Phone": {
+      "extractionState": "manual"
+    },
+    "Phone, address or link": {
+      "extractionState": "manual"
+    },
+    "Photo %lld": {
+      "extractionState": "manual"
+    },
+    "Placed": {
+      "extractionState": "manual"
+    },
+    "Planned": {
+      "extractionState": "manual"
+    },
+    "Planned for": {
+      "extractionState": "manual"
+    },
+    "Planned for: %@": {
+      "extractionState": "manual"
+    },
+    "Planned: %@": {
+      "extractionState": "manual"
+    },
+    "Please check it again. Nothing was added to your record.": {
+      "extractionState": "manual"
+    },
+    "Please check this record": {
+      "extractionState": "manual"
+    },
+    "Please check: %@": {
+      "extractionState": "manual"
+    },
+    "Please log it here.": {
+      "extractionState": "manual"
+    },
+    "Please try again in a moment.": {
+      "extractionState": "manual"
+    },
+    "Please try again.": {
+      "extractionState": "manual"
+    },
+    "Positive": {
+      "extractionState": "manual"
+    },
+    "Possible triggers": {
+      "extractionState": "manual"
+    },
+    "Prefer not to say": {
+      "extractionState": "manual"
+    },
+    "Prepare a summary": {
+      "extractionState": "manual"
+    },
+    "Prescription": {
+      "extractionState": "manual"
+    },
+    "Previous page": {
+      "extractionState": "manual"
+    },
+    "Procedure": {
+      "extractionState": "manual"
+    },
+    "Procedures": {
+      "extractionState": "manual"
+    },
+    "Product": {
+      "extractionState": "manual"
+    },
+    "Product switched": {
+      "extractionState": "manual"
+    },
+    "Products": {
+      "extractionState": "manual"
+    },
+    "Protects against": {
+      "extractionState": "manual"
+    },
+    "Put it back in the calendar": {
+      "extractionState": "manual"
+    },
+    "Put the paper back in its safe place. Anamnesis asks again in six months.": {
+      "extractionState": "manual"
+    },
+    "Question": {
+      "extractionState": "manual"
+    },
+    "Questions": {
+      "extractionState": "manual"
+    },
+    "Questions to ask": {
+      "extractionState": "manual"
+    },
+    "Raw wearable readings": {
+      "extractionState": "manual"
+    },
+    "Reaction": {
+      "extractionState": "manual"
+    },
+    "Read from a scan": {
+      "extractionState": "manual"
+    },
+    "Read it and suggest records": {
+      "extractionState": "manual"
+    },
+    "Reason": {
+      "extractionState": "manual"
+    },
+    "Records": {
+      "extractionState": "manual"
+    },
+    "Records already on your devices stay there until you sign out.": {
+      "extractionState": "manual"
+    },
+    "Recovery words": {
+      "extractionState": "manual"
+    },
+    "Referral": {
+      "extractionState": "manual"
+    },
+    "Reject": {
+      "extractionState": "manual"
+    },
+    "Rejected": {
+      "extractionState": "manual"
+    },
+    "Related": {
+      "extractionState": "manual"
+    },
+    "Relation": {
+      "extractionState": "manual"
+    },
+    "Remembers why things changed": {
+      "extractionState": "manual"
+    },
+    "Remind me in 15 minutes": {
+      "extractionState": "manual"
+    },
+    "Reminders": {
+      "extractionState": "manual"
+    },
+    "Reminders are about to stop": {
+      "extractionState": "manual"
+    },
+    "Remove": {
+      "extractionState": "manual"
+    },
+    "Remove %@?": {
+      "extractionState": "manual"
+    },
+    "Remove the Anamnesis calendar?": {
+      "extractionState": "manual"
+    },
+    "Remove the Anamnesis list from Reminders?": {
+      "extractionState": "manual"
+    },
+    "Remove the lost device there first, and delete the old Anamnesis passkeys.": {
+      "extractionState": "manual"
+    },
+    "Removed": {
+      "extractionState": "manual"
+    },
+    "Repeats": {
+      "extractionState": "manual"
+    },
+    "Replace the keys": {
+      "extractionState": "manual"
+    },
+    "Replace the keys here": {
+      "extractionState": "manual"
+    },
+    "Replaced": {
+      "extractionState": "manual"
+    },
+    "Replaces": {
+      "extractionState": "manual"
+    },
+    "Replaces all keys and keeps the account. You need your recovery words.": {
+      "extractionState": "manual"
+    },
+    "Report": {
+      "extractionState": "manual"
+    },
+    "Reported": {
+      "extractionState": "manual"
+    },
+    "Resolved": {
+      "extractionState": "manual"
+    },
+    "Result": {
+      "extractionState": "manual"
+    },
+    "Result is": {
+      "extractionState": "manual"
+    },
+    "Results": {
+      "extractionState": "manual"
+    },
+    "Resumed": {
+      "extractionState": "manual"
+    },
+    "Ruled out": {
+      "extractionState": "manual"
+    },
+    "Run": {
+      "extractionState": "manual"
+    },
+    "Run its connect command again, then scan or type its code here.": {
+      "extractionState": "manual"
+    },
+    "Sample taken": {
+      "extractionState": "manual"
+    },
+    "Saturday": {
+      "extractionState": "manual"
+    },
+    "Save": {
+      "extractionState": "manual"
+    },
+    "Saved. Open Anamnesis to add it to your record.": {
+      "extractionState": "manual"
+    },
+    "Scan a code": {
+      "extractionState": "manual"
+    },
+    "Scan a prescription, letter or result, or import a file.": {
+      "extractionState": "manual"
+    },
+    "Scan with the camera": {
+      "extractionState": "manual"
+    },
+    "Search your records": {
+      "extractionState": "manual"
+    },
+    "Season": {
+      "extractionState": "manual"
+    },
+    "Section": {
+      "extractionState": "manual"
+    },
+    "Section answer": {
+      "extractionState": "manual"
+    },
+    "Section answers": {
+      "extractionState": "manual"
+    },
+    "Sensitive": {
+      "extractionState": "manual"
+    },
+    "Sensitive records": {
+      "extractionState": "manual"
+    },
+    "Sensitive records have their own key. AI agents and answers leave them out unless you allow it.": {
+      "extractionState": "manual"
+    },
+    "Serial number": {
+      "extractionState": "manual"
+    },
+    "Server": {
+      "extractionState": "manual"
+    },
+    "Server address": {
+      "extractionState": "manual"
+    },
+    "Session": {
+      "extractionState": "manual"
+    },
+    "Sessions": {
+      "extractionState": "manual"
+    },
+    "Set a device passcode first. It also protects your record.": {
+      "extractionState": "manual"
+    },
+    "Settings": {
+      "extractionState": "manual"
+    },
+    "Severe": {
+      "extractionState": "manual"
+    },
+    "Severity": {
+      "extractionState": "manual"
+    },
+    "Severity %lld": {
+      "extractionState": "manual"
+    },
+    "Share": {
+      "extractionState": "manual"
+    },
+    "Share as text": {
+      "extractionState": "manual"
+    },
+    "Share the file": {
+      "extractionState": "manual"
+    },
+    "Show details": {
+      "extractionState": "manual"
+    },
+    "Show names in reminders": {
+      "extractionState": "manual"
+    },
+    "Show names in widgets": {
+      "extractionState": "manual"
+    },
+    "Show the text": {
+      "extractionState": "manual"
+    },
+    "Side effect": {
+      "extractionState": "manual"
+    },
+    "Sign in again": {
+      "extractionState": "manual"
+    },
+    "Sign in with a passkey": {
+      "extractionState": "manual"
+    },
+    "Sign out": {
+      "extractionState": "manual"
+    },
+    "Sign out and erase": {
+      "extractionState": "manual"
+    },
+    "Sign out and erase this device": {
+      "extractionState": "manual"
+    },
+    "Sign out and erase this device?": {
+      "extractionState": "manual"
+    },
+    "Sign out of this device?": {
+      "extractionState": "manual"
+    },
+    "Signs in and opens your record": {
+      "extractionState": "manual"
+    },
+    "Signs in only": {
+      "extractionState": "manual"
+    },
+    "Since": {
+      "extractionState": "manual"
+    },
+    "Skip": {
+      "extractionState": "manual"
+    },
+    "Skip %@": {
+      "extractionState": "manual"
+    },
+    "Skip all": {
+      "extractionState": "manual"
+    },
+    "Skip for now": {
+      "extractionState": "manual"
+    },
+    "Skipped": {
+      "extractionState": "manual"
+    },
+    "Sleep": {
+      "extractionState": "manual"
+    },
+    "Some changes on this device have not been uploaded yet. They will be lost.": {
+      "extractionState": "manual"
+    },
+    "Someone asked to delete it, and no device can sync. Until that date it can still be saved with the recovery words.": {
+      "extractionState": "manual"
+    },
+    "Someone changed this again later.": {
+      "extractionState": "manual"
+    },
+    "Someone else did this": {
+      "extractionState": "manual"
+    },
+    "Someone used your recovery words to freeze it. No device can sync until the keys are replaced.": {
+      "extractionState": "manual"
+    },
+    "Someone who used the device while it was unlocked may still find a way in. The safest step after that is to delete this account and start a new one.": {
+      "extractionState": "manual"
+    },
+    "Something changed?": {
+      "extractionState": "manual"
+    },
+    "Something taken once": {
+      "extractionState": "manual"
+    },
+    "Something this device saw before is missing or different on the server. This can happen after a server fault, or when someone tampers with it. Nothing new is accepted here until you add this device again.": {
+      "extractionState": "manual"
+    },
+    "Something to do or bring": {
+      "extractionState": "manual"
+    },
+    "Something went wrong": {
+      "extractionState": "manual"
+    },
+    "Specialty": {
+      "extractionState": "manual"
+    },
+    "Start": {
+      "extractionState": "manual"
+    },
+    "Start copying": {
+      "extractionState": "manual"
+    },
+    "Started": {
+      "extractionState": "manual"
+    },
+    "Started by": {
+      "extractionState": "manual"
+    },
+    "Status": {
+      "extractionState": "manual"
+    },
+    "Stop": {
+      "extractionState": "manual"
+    },
+    "Stop and keep the old account": {
+      "extractionState": "manual"
+    },
+    "Stop and unfreeze": {
+      "extractionState": "manual"
+    },
+    "Stop and unfreeze the account?": {
+      "extractionState": "manual"
+    },
+    "Stop copying?": {
+      "extractionState": "manual"
+    },
+    "Stopped": {
+      "extractionState": "manual"
+    },
+    "Stopped or finished": {
+      "extractionState": "manual"
+    },
+    "Stored encrypted. No AI reads it now.": {
+      "extractionState": "manual"
+    },
+    "Strength": {
+      "extractionState": "manual"
+    },
+    "Substance": {
+      "extractionState": "manual"
+    },
+    "Suggested by the AI agent %@": {
+      "extractionState": "manual"
+    },
+    "Suggestions to check": {
+      "extractionState": "manual"
+    },
+    "Suggestions to check: %lld": {
+      "extractionState": "manual"
+    },
+    "Suggestions wait until you check them. An agent can never change your record by itself.": {
+      "extractionState": "manual"
+    },
+    "Summary": {
+      "extractionState": "manual"
+    },
+    "Summary for a doctor": {
+      "extractionState": "manual"
+    },
+    "Sunday": {
+      "extractionState": "manual"
+    },
+    "Supplement": {
+      "extractionState": "manual"
+    },
+    "Suspected": {
+      "extractionState": "manual"
+    },
+    "Suspected cause": {
+      "extractionState": "manual"
+    },
+    "Swipe a passkey to remove it. If you do not know one of them, remove it.": {
+      "extractionState": "manual"
+    },
+    "Symptom": {
+      "extractionState": "manual"
+    },
+    "Symptom %lld": {
+      "extractionState": "manual"
+    },
+    "Symptom check-ins": {
+      "extractionState": "manual"
+    },
+    "Symptom entries": {
+      "extractionState": "manual"
+    },
+    "Symptom entry": {
+      "extractionState": "manual"
+    },
+    "Symptoms": {
+      "extractionState": "manual"
+    },
+    "Sync": {
+      "extractionState": "manual"
+    },
+    "Sync needs attention": {
+      "extractionState": "manual"
+    },
+    "Sync now": {
+      "extractionState": "manual"
+    },
+    "Tablet": {
+      "extractionState": "manual"
+    },
+    "Take": {
+      "extractionState": "manual"
+    },
+    "Take %@": {
+      "extractionState": "manual"
+    },
+    "Take %@, planned for %@": {
+      "extractionState": "manual"
+    },
+    "Take all": {
+      "extractionState": "manual"
+    },
+    "Take it again": {
+      "extractionState": "manual"
+    },
+    "Take the medicines planned for %@": {
+      "extractionState": "manual"
+    },
+    "Taken": {
+      "extractionState": "manual"
+    },
+    "Taken at the planned time": {
+      "extractionState": "manual"
+    },
+    "Taken for": {
+      "extractionState": "manual"
+    },
+    "Taken now": {
+      "extractionState": "manual"
+    },
+    "Taken once": {
+      "extractionState": "manual"
+    },
+    "Taking": {
+      "extractionState": "manual"
+    },
+    "Taking now": {
+      "extractionState": "manual"
+    },
+    "Test": {
+      "extractionState": "manual"
+    },
+    "Test result": {
+      "extractionState": "manual"
+    },
+    "Test results": {
+      "extractionState": "manual"
+    },
+    "Text that was read": {
+      "extractionState": "manual"
+    },
+    "That does not match.": {
+      "extractionState": "manual"
+    },
+    "That does not match. Check the order and the spelling.": {
+      "extractionState": "manual"
+    },
+    "That does not match. Check your paper, or go back to see the words again.": {
+      "extractionState": "manual"
+    },
+    "The AI reads at most %lld files at a time. Remove some, or only keep the document.": {
+      "extractionState": "manual"
+    },
+    "The AI reads at most %lld pages at a time. You can still keep the document.": {
+      "extractionState": "manual"
+    },
+    "The AI reads files up to 20 MB. You can still keep the document.": {
+      "extractionState": "manual"
+    },
+    "The Anamnesis calendar is still there": {
+      "extractionState": "manual"
+    },
+    "The agent needs them to check that it is connected to your account and to nobody else’s. If it says that they do not match, remove it under Devices and agents.": {
+      "extractionState": "manual"
+    },
+    "The answer is ready": {
+      "extractionState": "manual"
+    },
+    "The app can ask how this symptom is on these days.": {
+      "extractionState": "manual"
+    },
+    "The app shows them only now. It does not copy them, because other apps can read the clipboard. A screenshot may end up in your photo library and its backups.": {
+      "extractionState": "manual"
+    },
+    "The calendar could not be made": {
+      "extractionState": "manual"
+    },
+    "The code must be the same on the other screen.": {
+      "extractionState": "manual"
+    },
+    "The company behind this agent’s AI will see everything the agent reads. That happens outside the private AI of this app, and it cannot be undone later.": {
+      "extractionState": "manual"
+    },
+    "The connection may have been tampered with": {
+      "extractionState": "manual"
+    },
+    "The copy was interrupted.": {
+      "extractionState": "manual"
+    },
+    "The dates are too vague to say whether you take this now. Correct a date below, or add what changed.": {
+      "extractionState": "manual"
+    },
+    "The deletion is cancelled and all your devices work again. If a device was stolen, do not do this: go back and choose “Someone else did this”.": {
+      "extractionState": "manual"
+    },
+    "The device was removed": {
+      "extractionState": "manual"
+    },
+    "The dose and times below are copied from your last instructions. Check that they still apply.": {
+      "extractionState": "manual"
+    },
+    "The dose went down": {
+      "extractionState": "manual"
+    },
+    "The dose went up": {
+      "extractionState": "manual"
+    },
+    "The file could not be opened": {
+      "extractionState": "manual"
+    },
+    "The keys are replaced": {
+      "extractionState": "manual"
+    },
+    "The keys were already replaced": {
+      "extractionState": "manual"
+    },
+    "The limit is 64 MB for each file.": {
+      "extractionState": "manual"
+    },
+    "The lost device is locked out. Your record is open here.": {
+      "extractionState": "manual"
+    },
+    "The new dose is not higher than before. Please check the number.": {
+      "extractionState": "manual"
+    },
+    "The new dose is not lower than before. Please check the number.": {
+      "extractionState": "manual"
+    },
+    "The new keys were sent, but the answer did not arrive. Connect to the internet and try again. Nothing is lost.": {
+      "extractionState": "manual"
+    },
+    "The original document": {
+      "extractionState": "manual"
+    },
+    "The other device": {
+      "extractionState": "manual"
+    },
+    "The other device or the agent shows it. Never approve a code that somebody sent you.": {
+      "extractionState": "manual"
+    },
+    "The passkey did not work": {
+      "extractionState": "manual"
+    },
+    "The passkey was added": {
+      "extractionState": "manual"
+    },
+    "The plan had changed since the widget or reminder was shown. Please check it here and log it again if it is still right.": {
+      "extractionState": "manual"
+    },
+    "The private AI could not be verified": {
+      "extractionState": "manual"
+    },
+    "The reason": {
+      "extractionState": "manual"
+    },
+    "The scan did not finish": {
+      "extractionState": "manual"
+    },
+    "The server shows a different history": {
+      "extractionState": "manual"
+    },
+    "The server stores data it cannot read.": {
+      "extractionState": "manual"
+    },
+    "The symptom this widget logs.": {
+      "extractionState": "manual"
+    },
+    "The time and how many are left. No names.": {
+      "extractionState": "manual"
+    },
+    "The unfinished copy is deleted. Your old account was not changed. The new words are not valid: destroy them.": {
+      "extractionState": "manual"
+    },
+    "The upper number is usually the higher one. Please check.": {
+      "extractionState": "manual"
+    },
+    "The words to compare are missing. Please start again.": {
+      "extractionState": "manual"
+    },
+    "The words you wrote on paper": {
+      "extractionState": "manual"
+    },
+    "There are no passkeys.": {
+      "extractionState": "manual"
+    },
+    "There are none.": {
+      "extractionState": "manual"
+    },
+    "There is no calendar on this device": {
+      "extractionState": "manual"
+    },
+    "These documents have a file that could not be read in the old account either:": {
+      "extractionState": "manual"
+    },
+    "These need to be added again. Leave out the lost one. You can do this later: the list stays on the Today page.": {
+      "extractionState": "manual"
+    },
+    "These parts were left empty. Nothing was guessed. Look at the original and fill them in yourself.": {
+      "extractionState": "manual"
+    },
+    "These still use the old account. Add them again, then decide about the old account. You find both on the Today page.": {
+      "extractionState": "manual"
+    },
+    "These versions are kept but not used. Open the record, check it and save it again.": {
+      "extractionState": "manual"
+    },
+    "They cannot be shown again. Check them now, or get new ones if you do not have them.": {
+      "extractionState": "manual"
+    },
+    "They don’t match": {
+      "extractionState": "manual"
+    },
+    "They match": {
+      "extractionState": "manual"
+    },
+    "Things to do in the Reminders app": {
+      "extractionState": "manual"
+    },
+    "This code expired": {
+      "extractionState": "manual"
+    },
+    "This copy of your record cannot be opened": {
+      "extractionState": "manual"
+    },
+    "This course finished as planned.": {
+      "extractionState": "manual"
+    },
+    "This device": {
+      "extractionState": "manual"
+    },
+    "This device could not join": {
+      "extractionState": "manual"
+    },
+    "This device has no calendar of its own. Every entry would be copied to your account “%@” and to all devices that use it. Entries would only say “Health appointment”, with date and time.": {
+      "extractionState": "manual"
+    },
+    "This device is no longer in your account": {
+      "extractionState": "manual"
+    },
+    "This device is no longer signed in.": {
+      "extractionState": "manual"
+    },
+    "This device is not added, and what is on it stays as it was. On your other device, remove this device under Devices and agents. Then try again on a network you trust.": {
+      "extractionState": "manual"
+    },
+    "This device now uses the new account. Destroy the old recovery words if you find them.": {
+      "extractionState": "manual"
+    },
+    "This device will be able to read and change your whole record, and to add other devices. Approve it only if it is yours.": {
+      "extractionState": "manual"
+    },
+    "This document has no stored pages.": {
+      "extractionState": "manual"
+    },
+    "This does not lock out a thief.": {
+      "extractionState": "manual"
+    },
+    "This file cannot be shown": {
+      "extractionState": "manual"
+    },
+    "This file cannot be used": {
+      "extractionState": "manual"
+    },
+    "This file is too large": {
+      "extractionState": "manual"
+    },
+    "This may be incomplete. Some records did not fit, or a statement was removed because it could not be checked.": {
+      "extractionState": "manual"
+    },
+    "This medicine has no product yet. Open it, correct its instructions and choose a product. Then log the dose.": {
+      "extractionState": "manual"
+    },
+    "This medicine was stopped. If you take it again, add it as a new medicine so both periods stay clear.": {
+      "extractionState": "manual"
+    },
+    "This needs an internet connection. Your records still work without one.": {
+      "extractionState": "manual"
+    },
+    "This record changed elsewhere": {
+      "extractionState": "manual"
+    },
+    "This record is not here": {
+      "extractionState": "manual"
+    },
+    "This schedule needs the exact day it starts.": {
+      "extractionState": "manual"
+    },
+    "This suggestion changed": {
+      "extractionState": "manual"
+    },
+    "This summary may be incomplete.": {
+      "extractionState": "manual"
+    },
+    "This symptom has ended. Hold the widget to choose another one.": {
+      "extractionState": "manual"
+    },
+    "This version": {
+      "extractionState": "manual"
+    },
+    "This was not logged": {
+      "extractionState": "manual"
+    },
+    "Thursday": {
+      "extractionState": "manual"
+    },
+    "Time": {
+      "extractionState": "manual"
+    },
+    "Time unknown": {
+      "extractionState": "manual"
+    },
+    "Times": {
+      "extractionState": "manual"
+    },
+    "Times changed": {
+      "extractionState": "manual"
+    },
+    "Title": {
+      "extractionState": "manual"
+    },
+    "To book": {
+      "extractionState": "manual"
+    },
+    "To correct it, open Anamnesis.": {
+      "extractionState": "manual"
+    },
+    "To prepare": {
+      "extractionState": "manual"
+    },
+    "To use another server, sign out first.": {
+      "extractionState": "manual"
+    },
+    "Today": {
+      "extractionState": "manual"
+    },
+    "Total": {
+      "extractionState": "manual"
+    },
+    "Trigger": {
+      "extractionState": "manual"
+    },
+    "Try again": {
+      "extractionState": "manual"
+    },
+    "Try the passkey again, or use another one": {
+      "extractionState": "manual"
+    },
+    "Tuesday": {
+      "extractionState": "manual"
+    },
+    "Turn off and remove": {
+      "extractionState": "manual"
+    },
+    "Two devices changed the same record. Both versions are kept until you choose one.": {
+      "extractionState": "manual"
+    },
+    "Two weeks ahead, without names and without alerts. For alerts, use the reminders of Anamnesis.": {
+      "extractionState": "manual"
+    },
+    "Type %@ to confirm": {
+      "extractionState": "manual"
+    },
+    "Type all of them from your paper. They are only checked on this device and are not stored.": {
+      "extractionState": "manual"
+    },
+    "Type all the words in order, with spaces between them.": {
+      "extractionState": "manual"
+    },
+    "Type these words from your paper.": {
+      "extractionState": "manual"
+    },
+    "Type your recovery words": {
+      "extractionState": "manual"
+    },
+    "Undo": {
+      "extractionState": "manual"
+    },
+    "Undo my correction": {
+      "extractionState": "manual"
+    },
+    "Unfreeze": {
+      "extractionState": "manual"
+    },
+    "Unit": {
+      "extractionState": "manual"
+    },
+    "Unlock": {
+      "extractionState": "manual"
+    },
+    "Unlock to see": {
+      "extractionState": "manual"
+    },
+    "Unlock to see this.": {
+      "extractionState": "manual"
+    },
+    "Unnamed product": {
+      "extractionState": "manual"
+    },
+    "Until": {
+      "extractionState": "manual"
+    },
+    "Upcoming appointment": {
+      "extractionState": "manual"
+    },
+    "Upper number (mmHg)": {
+      "extractionState": "manual"
+    },
+    "Use the appointment as it is here": {
+      "extractionState": "manual"
+    },
+    "Use the standard server": {
+      "extractionState": "manual"
+    },
+    "Used only in this file. The app does not store your name or birth date.": {
+      "extractionState": "manual"
+    },
+    "Uses: %@. Add that together with this one, or before it.": {
+      "extractionState": "manual"
+    },
+    "Vaccination": {
+      "extractionState": "manual"
+    },
+    "Vaccinations": {
+      "extractionState": "manual"
+    },
+    "Vaccine": {
+      "extractionState": "manual"
+    },
+    "Value": {
+      "extractionState": "manual"
+    },
+    "Version %lld": {
+      "extractionState": "manual"
+    },
+    "Video": {
+      "extractionState": "manual"
+    },
+    "Visit": {
+      "extractionState": "manual"
+    },
+    "Visit, %@": {
+      "extractionState": "manual"
+    },
+    "Visits": {
+      "extractionState": "manual"
+    },
+    "Waiting for you": {
+      "extractionState": "manual"
+    },
+    "Waiting for your other device": {
+      "extractionState": "manual"
+    },
+    "Waiting to upload": {
+      "extractionState": "manual"
+    },
+    "Wearable source": {
+      "extractionState": "manual"
+    },
+    "Wearable sources": {
+      "extractionState": "manual"
+    },
+    "Wednesday": {
+      "extractionState": "manual"
+    },
+    "What cannot be undone: whoever has it may already have copied everything it could read.": {
+      "extractionState": "manual"
+    },
+    "What changed, and why": {
+      "extractionState": "manual"
+    },
+    "What happened": {
+      "extractionState": "manual"
+    },
+    "What they said": {
+      "extractionState": "manual"
+    },
+    "What was copied is kept. Try again to go on from there.": {
+      "extractionState": "manual"
+    },
+    "What was measured": {
+      "extractionState": "manual"
+    },
+    "What was said": {
+      "extractionState": "manual"
+    },
+    "What will happen": {
+      "extractionState": "manual"
+    },
+    "What you can do now: lock them out of everything from this moment on. It takes about five minutes.": {
+      "extractionState": "manual"
+    },
+    "What you share leaves the encryption of this app. Send it only to people you trust.": {
+      "extractionState": "manual"
+    },
+    "When": {
+      "extractionState": "manual"
+    },
+    "When is it needed?": {
+      "extractionState": "manual"
+    },
+    "When needed": {
+      "extractionState": "manual"
+    },
+    "When needed: %@": {
+      "extractionState": "manual"
+    },
+    "When, where, and what to prepare.": {
+      "extractionState": "manual"
+    },
+    "Which product is it?": {
+      "extractionState": "manual"
+    },
+    "Who": {
+      "extractionState": "manual"
+    },
+    "Who is this about?": {
+      "extractionState": "manual"
+    },
+    "Whoever has the lost device can then use your account again. The new words are not valid: destroy them.": {
+      "extractionState": "manual"
+    },
+    "Whoever signed in with it is signed out. Delete it in your password manager too.": {
+      "extractionState": "manual"
+    },
+    "Why": {
+      "extractionState": "manual"
+    },
+    "Why this status": {
+      "extractionState": "manual"
+    },
+    "Why: %@": {
+      "extractionState": "manual"
+    },
+    "With": {
+      "extractionState": "manual"
+    },
+    "Without names, a reminder only says that something is due. With names, anyone who sees your lock screen can read them. Reminders are planned up to two weeks ahead, so open the app now and then.": {
+      "extractionState": "manual"
+    },
+    "Without the recovery words": {
+      "extractionState": "manual"
+    },
+    "Word %lld": {
+      "extractionState": "manual"
+    },
+    "Words": {
+      "extractionState": "manual"
+    },
+    "Words for the agent": {
+      "extractionState": "manual"
+    },
+    "Words of your account": {
+      "extractionState": "manual"
+    },
+    "Workout": {
+      "extractionState": "manual"
+    },
+    "Works at": {
+      "extractionState": "manual"
+    },
+    "Worst": {
+      "extractionState": "manual"
+    },
+    "Write a plain number, such as 2 or 0%@5.": {
+      "extractionState": "manual"
+    },
+    "Write the summary": {
+      "extractionState": "manual"
+    },
+    "Write the warning signs exactly as the clinician gave them.": {
+      "extractionState": "manual"
+    },
+    "Write these words on paper, in this order. They open your new account.": {
+      "extractionState": "manual"
+    },
+    "Write these words on paper, in this order. They open your record if you lose this device.": {
+      "extractionState": "manual"
+    },
+    "Written by AI. It can be wrong. Check the records below.": {
+      "extractionState": "manual"
+    },
+    "Written with": {
+      "extractionState": "manual"
+    },
+    "Year": {
+      "extractionState": "manual"
+    },
+    "Yes": {
+      "extractionState": "manual"
+    },
+    "You": {
+      "extractionState": "manual"
+    },
+    "You already have a passkey": {
+      "extractionState": "manual"
+    },
+    "You are offline": {
+      "extractionState": "manual"
+    },
+    "You are signed in. Your record is encrypted, so this device needs its key once.": {
+      "extractionState": "manual"
+    },
+    "You can look at everything the removed devices wrote or deleted, and bring back earlier versions. It stays available under Devices and agents.": {
+      "extractionState": "manual"
+    },
+    "You changed this appointment in your calendar.": {
+      "extractionState": "manual"
+    },
+    "You chose not to say": {
+      "extractionState": "manual"
+    },
+    "You deleted the Anamnesis calendar or list. Nothing is added until you turn this off and on again.": {
+      "extractionState": "manual"
+    },
+    "You deleted this appointment in your calendar. It is still booked here.": {
+      "extractionState": "manual"
+    },
+    "You get new recovery words. Have paper and a pen ready.": {
+      "extractionState": "manual"
+    },
+    "You need your recovery words for this.": {
+      "extractionState": "manual"
+    },
+    "You need your recovery words.": {
+      "extractionState": "manual"
+    },
+    "You sign in with a passkey.": {
+      "extractionState": "manual"
+    },
+    "You sign in with your passkey once more. The account of the passkey you choose is deleted.": {
+      "extractionState": "manual"
+    },
+    "You ticked this off in the Reminders app. It is still open here.": {
+      "extractionState": "manual"
+    },
+    "Your account": {
+      "extractionState": "manual"
+    },
+    "Your account closes at once on all your devices. After 7 days the server erases every record, document and key.": {
+      "extractionState": "manual"
+    },
+    "Your account is being deleted": {
+      "extractionState": "manual"
+    },
+    "Your account is frozen": {
+      "extractionState": "manual"
+    },
+    "Your account is frozen for every device.": {
+      "extractionState": "manual"
+    },
+    "Your account is frozen. Write these new words on paper, in this order. Keep the old words too until this is done.": {
+      "extractionState": "manual"
+    },
+    "Your account stays on the server. Changes that were not uploaded from this device are lost.": {
+      "extractionState": "manual"
+    },
+    "Your account will be deleted on %@": {
+      "extractionState": "manual"
+    },
+    "Your health record, in your hands": {
+      "extractionState": "manual"
+    },
+    "Your next medicines, with a button to log them.": {
+      "extractionState": "manual"
+    },
+    "Your old account": {
+      "extractionState": "manual"
+    },
+    "Your old account keeps working until the copy is complete. You decide at the end if it is deleted.": {
+      "extractionState": "manual"
+    },
+    "Your other device now shows these words. Compare them before you confirm there.": {
+      "extractionState": "manual"
+    },
+    "Your other devices and agents": {
+      "extractionState": "manual"
+    },
+    "Your other devices and your agents must be added again.": {
+      "extractionState": "manual"
+    },
+    "Your passkey signs you in. It is kept by your phone or password manager.": {
+      "extractionState": "manual"
+    },
+    "Your phone or password manager already keeps a passkey for this account. Sign in with it, or choose another place for a new one.": {
+      "extractionState": "manual"
+    },
+    "Your record cannot be read right now": {
+      "extractionState": "manual"
+    },
+    "Your record stays on the server, encrypted. The Anamnesis calendar and list on this device are removed. To open your record again you need another device, a passkey that can open it, or your recovery words.": {
+      "extractionState": "manual"
+    },
+    "Your record stays on the server, encrypted. To open it again you need another device, a passkey that can open it, or your recovery words.": {
+      "extractionState": "manual"
+    },
+    "Your records are still on this device. See what to do.": {
+      "extractionState": "manual"
+    },
+    "Your records do not answer this.": {
+      "extractionState": "manual"
+    },
+    "Your records stay on this device. You can read them and add to them.": {
+      "extractionState": "manual"
+    },
+    "Your recovery words were not checked": {
+      "extractionState": "manual"
+    },
+    "Your words are right": {
+      "extractionState": "manual"
+    },
+    "and %lld more": {
+      "extractionState": "manual"
+    },
+    "at least %lld hours apart": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "at least %lld hour apart"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "at least %lld hours apart"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "at most %@ a day": {
+      "extractionState": "manual"
+    },
+    "for %lld days": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "for %lld day"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "for %lld days"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "for %lld doses": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "for %lld dose"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "for %lld doses"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "https://": {
+      "extractionState": "manual"
+    },
+    "until %@": {
+      "extractionState": "manual"
+    }
+  },
+  "version": "1.0"
+}

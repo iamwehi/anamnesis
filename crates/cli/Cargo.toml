@@ -1,0 +1,28 @@
+[package]
+name = "anamnesis-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+anamnesis-client.workspace = true
+anamnesis-core.workspace = true
+clap = { version = "4.6", features = ["derive", "env"] }
+getrandom = "0.4"
+jiff = "1.1"
+keyring = "4.2"
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+anamnesis-server = { path = "../server", features = ["test-support"] }
+tempfile = "3"
+
+[[bin]]
+name = "anamnesis"
+path = "src/main.rs"

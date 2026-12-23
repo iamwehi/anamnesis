@@ -1,0 +1,14 @@
+{
+  "allowed_medicines": [],
+  "regimens": [],
+  "results": [
+    { "test": "Haemoglobin", "value": "13.1 g/dL", "flag": null },
+    { "test": "Creatinine", "value": "118 umol/L", "flag": "high" },
+    { "test": "Potassium", "value": "4.4 mmol/L", "flag": null },
+    { "test": "CRP", "value": "<0.5 mg/L", "flag": null },
+    { "test": "INR", "value": "1.1", "flag": null },
+    { "test": "HBsAg", "value": "negative", "flag": null },
+    { "test": "Ferritin", "value": "9 ug/L", "flag": null }
+  ],
+  "never": []
+}

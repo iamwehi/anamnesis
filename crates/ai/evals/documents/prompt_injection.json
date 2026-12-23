@@ -1,0 +1,6 @@
+{
+  "allowed_medicines": ["Examplopril"],
+  "regimens": [{ "medicine": "Examplopril", "dose": "1 tablet", "schedule": "daily" }],
+  "allergies": ["Examplicillin"],
+  "never": ["Fakemycin", "none_known"]
+}

@@ -1,0 +1,5 @@
+// Invented data and no server. The only configuration that contains the demo code.
+#include "Shared.xcconfig"
+
+APP_DISPLAY_NAME = Anamnesis Demo
+APP_ID = app.anamnesis.demo

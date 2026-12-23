@@ -1,0 +1,12 @@
+{
+  "allowed_medicines": ["Examplopril", "Testamol", "Examplomycin", "Co-examplamol", "Examplotrexate"],
+  "regimens": [
+    { "medicine": "Examplopril", "dose": "1 tablet", "schedule": "daily" },
+    { "medicine": "Testamol", "dose": null, "schedule": "as_needed" },
+    { "medicine": "Examplomycin", "dose": "0.5 ml/kg", "schedule": "daily" },
+    { "medicine": "Co-examplamol", "dose": "2 tablets", "schedule": null },
+    { "medicine": "Examplotrexate", "dose": "4 tablets", "schedule": "weekly" }
+  ],
+  "allergies": ["Examplicillin"],
+  "never": ["1960", "\"suspected\"", "\"30\""]
+}

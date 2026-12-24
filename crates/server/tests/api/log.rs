@@ -3,6 +3,7 @@ use anamnesis_crypto::*;
 use anamnesis_protocol::*;
 use anamnesis_server::test_support::TestServer;
 use futures_util::future::join_all;
+use std::time::Duration;
 
 #[tokio::test(flavor = "multi_thread")]
 async fn versions_chain_and_come_back_unchanged() {
@@ -557,4 +558,102 @@ async fn storage_is_limited_and_freed_by_deletion() {
         http.push_one(&device.token, &versions[2]).await,
         PushOutcome::Accepted { .. }
     ));
+}
+
+/// A stolen phone cannot make the log endless, neither itself nor with agents that it connects.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_log_grows_only_so_much_in_a_day() {
+    let server = TestServer::start_with(|config| {
+        config.limits.log_entries_per_day = 5;
+        config.limits.log_bytes_per_day = 10_000;
+    })
+    .await;
+    let mut account = Account::create(&server).await;
+    let phone = account.add(PrincipalKind::Device, vec![]).await;
+    let grants = || vec![grant("general", Access::ReadAndPropose)];
+    let one = account.add(PrincipalKind::Agent, grants()).await;
+    let two = account.add(PrincipalKind::Agent, grants()).await;
+    let http = account.http.clone();
+    let accepted = |outcomes: &[PushOutcome]| {
+        let fits = |o: &&PushOutcome| matches!(o, PushOutcome::Accepted { .. });
+        let count = outcomes.iter().filter(fits).count();
+        for outcome in &outcomes[count..] {
+            refused(outcome, "daily_limit");
+        }
+        count
+    };
+    // Whatever the time is now, all of this is on one day.
+    let day = 24 * 60 * 60 * 1000;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap();
+    let to_next_day = day - now.as_millis() as u64 % day;
+    if to_next_day < 600_000 {
+        server.advance_clock(Duration::from_millis(to_next_day));
+    }
+
+    let mine: Vec<_> = (0..7)
+        .map(|_| account.version(&account.device, "general", None))
+        .collect();
+    assert_eq!(
+        accepted(&http.push(&account.device.token, mine[..3].to_vec()).await),
+        3
+    );
+    // What is there already costs nothing. The rest is accepted in part.
+    let again = http.push(&account.device.token, mine.clone()).await;
+    assert!(
+        again[..3]
+            .iter()
+            .all(|o| matches!(o, PushOutcome::Duplicate { .. }))
+    );
+    assert_eq!(accepted(&again[3..]), 2);
+    // Another phone has its own allowance, all agents share one.
+    let theirs: Vec<_> = (0..2)
+        .map(|_| account.version(&phone, "general", None))
+        .collect();
+    assert_eq!(accepted(&http.push(&phone.token, theirs).await), 2);
+    for (agent, sent, fits) in [(&one, 3, 3), (&two, 3, 2), (&one, 1, 0)] {
+        let versions = (0..sent)
+            .map(|_| account.version(agent, "general", None))
+            .collect();
+        assert_eq!(accepted(&http.push(&agent.token, versions).await), fits);
+    }
+    // By size: each of these takes 4 KiB or a little more.
+    let long = |n: usize| {
+        let mut version = account.version(&phone, "general", None);
+        let key = account.keys["general"].last().unwrap();
+        let header = VersionHeader {
+            account: version.account.clone(),
+            collection: "general".into(),
+            record: version.record.clone(),
+            version: 1,
+            version_id: version.version_id.clone(),
+            previous: None,
+            key_version: 1,
+            author: phone.id.clone(),
+        };
+        version = seal_version(header, key, &phone.secret, &vec![b'x'; n]).unwrap();
+        version
+    };
+    let outcomes = http
+        .push(&phone.token, vec![long(4000), long(4000), long(4000)])
+        .await;
+    assert_eq!(accepted(&outcomes), 1);
+
+    // The owner can still clear up.
+    let tombstone = account.tombstone(&account.device, &mine[0]);
+    http.post("/tombstones", &account.device.token, &tombstone)
+        .await
+        .ok::<LogEntry>();
+
+    server.advance_clock(Duration::from_millis(day));
+    let session: Session = http
+        .login(&account.device.id, &account.device.secret)
+        .await
+        .ok();
+    assert_eq!(
+        accepted(&http.push(&session.token, mine[5..].to_vec()).await),
+        2
+    );
+    check_chain(&http.pull(&session.token, 0).await.entries);
 }

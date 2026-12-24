@@ -12,7 +12,7 @@ here="$(cd "$(dirname "$0")/.." && pwd)"
 repo="$(cd "$here/../.." && pwd)"
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$repo/target-ios}"
 export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-2}"
-export IPHONEOS_DEPLOYMENT_TARGET=18.0
+export IPHONEOS_DEPLOYMENT_TARGET=18.4
 export MACOSX_DEPLOYMENT_TARGET=15.0
 
 mode=""; profile=release

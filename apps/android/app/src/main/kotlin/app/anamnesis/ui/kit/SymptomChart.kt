@@ -100,9 +100,28 @@ fun SymptomChart(from: LocalDate, to: LocalDate, days: Map<LocalDate, Int>, chan
         }
         picked?.let { day ->
             Text(
-                format.day(day) + ": " + (days[day]?.let { stringResource(R.string.severity_of_ten, it) } ?: stringResource(R.string.dose_not_logged)),
+                format.day(day) + ": " + (days[day]?.let { stringResource(R.string.severity_of_ten, it) } ?: stringResource(R.string.not_noted)),
                 style = MaterialTheme.typography.bodyMedium,
             )
+        }
+    }
+}
+
+/** The same line in small, to be read at a glance. Gaps stay gaps here too. */
+@Composable
+fun SmallChart(from: LocalDate, to: LocalDate, days: Map<LocalDate, Int>, modifier: Modifier = Modifier) {
+    val colours = MaterialTheme.colorScheme
+    val total = ChronoUnit.DAYS.between(from, to).toInt() + 1
+    val runs = remember(days) { loggedRuns(days) }
+    val spoken = pluralStringResource(R.plurals.small_chart_spoken, days.size, days.size, total)
+    Canvas(modifier.semantics { contentDescription = spoken }) {
+        val edge = 3.dp.toPx()
+        val step = (size.width - 2 * edge) / (total - 1).coerceAtLeast(1)
+        fun at(point: Pair<LocalDate, Int>) = Offset(edge + ChronoUnit.DAYS.between(from, point.first) * step, size.height - edge - (size.height - 2 * edge) * point.second / 10f)
+        drawLine(colours.outlineVariant, Offset(0f, size.height - edge), Offset(size.width, size.height - edge), 1.dp.toPx())
+        for (run in runs) {
+            run.zipWithNext { a, b -> drawLine(colours.primary, at(a), at(b), 2.dp.toPx(), StrokeCap.Round) }
+            for (point in run) drawCircle(colours.primary, 2.dp.toPx(), at(point))
         }
     }
 }

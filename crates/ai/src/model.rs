@@ -11,6 +11,8 @@ pub enum Task {
     Extract,
     /// Records to an answer or a brief.
     Answer,
+    /// One step of a chat: look something up, or answer.
+    Chat,
 }
 
 /// An image as sent to the model.

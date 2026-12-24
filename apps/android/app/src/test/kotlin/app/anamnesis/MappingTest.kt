@@ -1,5 +1,9 @@
 package app.anamnesis
 
+import com.google.zxing.qrcode.QRCodeWriter
+import com.google.zxing.EncodeHintType
+import com.google.zxing.BarcodeFormat
+import androidx.core.graphics.createBitmap
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
@@ -16,7 +20,6 @@ import app.anamnesis.text.Format
 import app.anamnesis.ui.kit.cleanJpeg
 import app.anamnesis.ui.kit.decodeQr
 import app.anamnesis.ui.kit.loggedRuns
-import app.anamnesis.ui.kit.qrBitmap
 import app.anamnesis.ui.screens.serverAddress
 import java.io.File
 import java.time.LocalDate
@@ -143,4 +146,11 @@ class MappingTest {
         assertEquals("https://records.example", serverAddress(" https://records.example/ "))
         listOf("http://records.example", "records.example", "https://", "https://a@b.example", "ftp://b.example", "https://b.example?q").forEach { assertNull(it, serverAddress(it)) }
     }
+}
+
+/** What a scanner sees. */
+private fun qrBitmap(text: String): Bitmap {
+    val matrix = QRCodeWriter().encode(text, BarcodeFormat.QR_CODE, 0, 0, mapOf(EncodeHintType.MARGIN to 0))
+    val pixels = IntArray(matrix.width * matrix.height) { if (matrix[it % matrix.width, it / matrix.width]) Color.BLACK else Color.WHITE }
+    return createBitmap(matrix.width, matrix.height).apply { setPixels(pixels, 0, width, 0, 0, width, height) }
 }

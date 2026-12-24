@@ -57,11 +57,14 @@ class MainActivity : FragmentActivity() {
 
     override fun onStop() {
         super.onStop()
-        if (!isChangingConfigurations) lock.left()
+        if (isChangingConfigurations) return
+        lock.left()
+        // A change made just now must reach the reminders, also when the app is left at once.
+        (application as AnamnesisApp).run { scope.launch { keepUp() } }
     }
 
     companion object {
         const val PAGE = "page"
-        private val PAGES = Regex("record/[A-Za-z0-9-]{1,64}")
+        private val PAGES = Regex("scan|chat|feel|record/[A-Za-z0-9-]{1,64}")
     }
 }

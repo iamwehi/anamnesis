@@ -100,6 +100,7 @@ fn full() -> Store {
     s.add(Body::Condition { value: Condition { began: Some(on("2018")), ended: Some(on("2019-01-05")), ..condition("Anaemia", ConditionStatus::Resolved) } });
     s.add(Body::Condition { value: condition("Coeliac disease", ConditionStatus::RuledOut) });
     s.add(Body::Condition { value: condition("Asthma", ConditionStatus::Suspected) });
+    s.add(Body::Condition { value: Condition { ended: Some(on("2021")), ..condition("Epilepsy", ConditionStatus::Unknown) } });
 
     // One course per way of writing a schedule.
     let kinds = [
@@ -161,6 +162,10 @@ fn a_full_summary() {
     assert!(dust["verificationStatus"].is_null() && dust["clinicalStatus"].is_object());
     let refuted: Vec<_> = resources(&v, "AllergyIntolerance").into_iter().filter(|a| a["verificationStatus"]["coding"][0]["code"] == "refuted").collect();
     assert_eq!(refuted.len(), 1);
+    // A status that nobody knows gets no code, and FHIR allows no end without one. The text still says both.
+    let epilepsy = resources(&v, "Condition").into_iter().find(|c| c["code"]["text"] == "Epilepsy").expect("an unknown status is not left out");
+    assert!(["clinicalStatus", "verificationStatus", "abatementDateTime"].iter().all(|k| epilepsy[k].is_null()), "{epilepsy}");
+    assert!(v.to_string().contains("Epilepsy: status unknown, ended 2021"));
 }
 
 #[test]

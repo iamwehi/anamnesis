@@ -90,6 +90,15 @@ pub struct RateLimits {
     pub pairing_lookup_per_day: u32,
     /// Per account and server instance: changes of keys and principals, and passkey additions.
     pub account_changes: u32,
+    /// Log entries that one device may add in a day (UTC), and all agents of an account together.
+    /// A thief can write until they are signed out, and whoever does that has to read it all.
+    ///
+    /// A first import is about 120 records. 40 scans in a day, each a document with 40 results that
+    /// are all corrected once, are about 3,300. This is three times that.
+    pub log_entries_per_day: u32,
+    /// Their ciphertext. Most records are padded to 1 KiB; 40 long letters with their text take a
+    /// few MiB.
+    pub log_bytes_per_day: u32,
 }
 impl Default for RateLimits {
     fn default() -> Self {
@@ -101,6 +110,8 @@ impl Default for RateLimits {
             pairing_lookup_per_minute: 10,
             pairing_lookup_per_day: 100,
             account_changes: 30,
+            log_entries_per_day: 10_000,
+            log_bytes_per_day: 64 * 1024 * 1024,
         }
     }
 }

@@ -76,7 +76,11 @@ dependencies = [
  "anamnesis-core",
  "anamnesis-protocol",
  "anamnesis-server",
+ "base64 0.23.1",
+ "p256",
  "serde_json",
+ "sha2",
+ "sqlx",
  "tempfile",
  "tokio",
 ]

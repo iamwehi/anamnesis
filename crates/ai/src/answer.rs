@@ -1,7 +1,7 @@
 //! Questions about the records, and the checks that every AI-written sentence must pass.
 use crate::config::MAX_QUESTION_BYTES;
 use crate::model::{ChatRequest, Model, Task};
-use crate::retrieve::{Facts, Numbers, Selection, select};
+use crate::retrieve::{COVERAGE_UNKNOWN, Facts, Numbers, Selection, select};
 use crate::text::{Text, nonce, one_line, quoted};
 use crate::{AiError, Answer, Result};
 use anamnesis_core::model::*;
@@ -19,6 +19,7 @@ Rules:
 - Every statement lists the ids (such as "r3") of the records that it rests on. Never write an id in the text itself. Leave out anything you cannot support with a record.
 - Copy numbers, units, names and dates from the records. Do not calculate, convert, count or round.
 - Missing information is unknown, not "none". No entry on a day means "not logged".
+- When the coverage of a daily summary says that the source does not say how much of the day was measured, the day may be measured in full or in part: do not call it complete, incomplete or poorly measured. Low values, such as few steps, are only what was recorded: never say that the person was inactive or moved little.
 - For a recommendation of kind return_if, cite it with an empty text: the app shows the clinician's exact words.
 - Write short, plain sentences."#;
 
@@ -73,7 +74,7 @@ pub async fn ask(model: &dyn Model, question: &str, records: &[Record], today: &
         schema: Some(("answer", schema)),
     };
     let reply: Reply = parse(&model.chat(request).await?)?;
-    let checked = check(&facts, &selection, reply.statements);
+    let checked = check(&selection, reply.statements);
     let supported = !checked.lines.is_empty();
     let mut lines = if supported { checked.lines } else { vec![NOT_FOUND.to_string()] };
     if reply.asks_for_medical_judgement {
@@ -96,7 +97,9 @@ pub struct Checked {
 
 /// Keep a statement only if every record it cites was sent, every number in it is in one of them with
 /// the same unit, and it does not speak for the app.
-pub fn check(facts: &Facts, selection: &Selection, statements: Vec<Statement>) -> Checked {
+///
+/// What is not a confirmed, current record is never stated as fact: the statement gets a fixed label.
+pub fn check(selection: &Selection, statements: Vec<Statement>) -> Checked {
     let mut out = Checked::default();
     for s in statements {
         let cited: Option<Vec<_>> = s.records.iter().map(|a| selection.get(a.trim())).collect();
@@ -104,18 +107,16 @@ pub fn check(facts: &Facts, selection: &Selection, statements: Vec<Statement>) -
             out.removed = true;
             continue;
         };
-        let warnings: Vec<&str> = cited
-            .iter()
-            .filter_map(|c| match &facts.find(&c.id)?.body {
-                Body::Recommendation { value } if value.kind == RecommendationKind::ReturnIf => Some(value.text.text.as_str()),
-                _ => None,
-            })
-            .collect();
+        let warnings: Vec<&str> = cited.iter().filter_map(|c| c.warning.as_deref()).collect();
+        let mut labels: Vec<&str> = cited.iter().filter_map(|c| c.label).collect();
+        labels.sort_unstable();
+        labels.dedup();
         let line = if warnings.is_empty() {
             let text = one_line(&s.text);
             let mut known = Numbers::default();
             cited.iter().for_each(|c| known.add(c));
-            (known.support(&text) && !text.is_empty() && !mentions_alias(&text, selection) && !pretends(&text)).then_some(text)
+            let guesses = cited.iter().any(|c| c.text.contains(COVERAGE_UNKNOWN)) && calls_inactive(&text);
+            (known.support(&text) && !guesses && !text.is_empty() && !mentions_alias(&text, selection) && !pretends(&text)).then_some(text)
         } else {
             // Warning signs are shown word for word, never in the model's words.
             Some(warnings.iter().map(|w| format!("{COME_BACK}{}", quoted(w))).collect::<Vec<_>>().join("\n"))
@@ -124,6 +125,7 @@ pub fn check(facts: &Facts, selection: &Selection, statements: Vec<Statement>) -
             out.removed = true;
             continue;
         };
+        let line = if labels.is_empty() { line } else { format!("[{}] {line}", labels.join(", ")) };
         if !out.lines.contains(&line) {
             out.lines.push(line);
         }
@@ -142,6 +144,17 @@ fn pretends(text: &str) -> bool {
     let norm = text.norm();
     let ours = |s: &str| norm.starts_with(Text::new(s).norm());
     [COME_BACK, NOT_FOUND, "This app"].into_iter().any(ours) || ["://", "www.", "http:", "https:", "mailto:"].iter().any(|l| norm.contains(l))
+}
+
+/// Few steps on a day of unknown coverage can be a watch left on the table. English only, like the word
+/// lists for urgent signs; for other languages it is up to the rule in the prompt.
+fn calls_inactive(text: &str) -> bool {
+    const WORDS: &[&str] = &[
+        "inactiv", "sedentary", "not active", "n't active", "less active", "not very active", "low activity", "little activity", "no activity", "lack of activity", "lack of movement", "barely moved",
+        "hardly moved", "barely walked", "hardly walked", "moved little", "moved very little", "walked little", "did not move", "didn't move", "did not walk", "didn't walk",
+    ];
+    let text = Text::new(&text.replace('\u{2019}', "'"));
+    WORDS.iter().any(|w| text.norm().contains(w))
 }
 
 /// "r12" means nothing to the reader.

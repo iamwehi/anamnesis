@@ -27,14 +27,6 @@ struct CalendarScreen: View {
             } footer: {
                 Text("Appointments that you still have to book, and advice with a date.")
             }
-            if choices.events {
-                Section {
-                    Toggle("Medicine times", isOn: option(\.doses))
-                    Toggle("Symptom check-ins", isOn: option(\.checkIns))
-                } header: { Text("Also in the calendar") } footer: {
-                    Text("Two weeks ahead, without names and without alerts. For alerts, use the reminders of Anamnesis.")
-                }
-            }
             if choices.any {
                 Section {
                     Toggle("Show details", isOn: option(\.details)).disabled(choices.allowsCopies)
@@ -50,18 +42,14 @@ struct CalendarScreen: View {
                 Section { FootnoteRow("Changes go one way: from Anamnesis to the calendar. If you change or delete an entry there, it is left alone, and the appointment here shows it.") }
             }
         }
-        .formStyle(.grouped)
+        .formStyle(.grouped).scrollDismissesKeyboard(.interactively)
         .disabled(isWorking)
-        .navigationTitle("Calendar and reminders")
+        .navigationTitle("Reminders and calendar")
         .inlineTitle()
         .problemAlert($problem)
         .task(id: model.revision) { await look() }
         .alert("Copy entries to \(asking?.account ?? "")?", isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }), presenting: asking) { asking in
-            Button("Go on with hidden details") {
-                model.settings.calendar.allowsCopies = true
-                model.settings.calendar.details = false
-                turnOn(asking.kind)
-            }
+            Button("Go on with hidden details") { work { try await turnOn(asking.kind, allowingCopies: true) } }
             Button("Do not use the calendar", role: .cancel) {}
         } message: { asking in
             Text("This device has no calendar of its own. Every entry would be copied to your account “\(asking.account)” and to all devices that use it. Entries would only say “Health appointment”, with date and time.")
@@ -99,24 +87,16 @@ struct CalendarScreen: View {
         Binding(get: { choices.isOn(kind) }, set: { new in
             guard new else { turningOff = kind; return }
             work {
-                guard await model.requestCalendar(kind) else { refused.insert(kind); return }
-                switch await model.calendarPlace(kind) {
-                case .copied(let account) where !choices.allowsCopies: asking = Copying(kind: kind, account: account)
-                case .none: throw Problem(title: String(localized: "There is no calendar on this device"), message: String(localized: "Open the Calendar or Reminders app once, then try again."))
-                default: turnOn(kind)
-                }
+                try await turnOn(kind)
             }
         })
     }
 
-    private func turnOn(_ kind: CalendarKind) {
-        if kind == .event { model.settings.calendar.events = true } else { model.settings.calendar.reminders = true }
-        work {
-            do { try await model.updateCalendar() } catch {
-                if kind == .event { model.settings.calendar.events = false } else { model.settings.calendar.reminders = false }
-                // A device can have a calendar of its own and still refuse a new one in it.
-                throw Problem(title: String(localized: "The calendar could not be made"), message: String(localized: "Nothing was added. You can try again."))
-            }
+    private func turnOn(_ kind: CalendarKind, allowingCopies: Bool = false) async throws {
+        switch try await model.turnOnCalendar(kind, allowingCopies: allowingCopies) {
+        case .done: break
+        case .refused: refused.insert(kind)
+        case .copied(let account): asking = Copying(kind: kind, account: account)
         }
     }
 
@@ -125,6 +105,40 @@ struct CalendarScreen: View {
             model.settings.calendar[keyPath: key] = new
             work { try await model.updateCalendar() }
         })
+    }
+}
+
+/// After a scan that found an appointment.
+struct CalendarOffer: View {
+    @Environment(AppModel.self) private var model
+    @State private var account: String?
+    @State private var isRefused = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if model.settings.calendar.events {
+                Label("It is in your calendar too.", systemImage: "calendar.badge.checkmark").font(.body)
+            } else {
+                AsyncButton { try await turnOn() } label: { Label("Add to calendar", systemImage: "calendar.badge.plus").labelStyle(RowLabels()).frame(maxWidth: .infinity) }.buttonStyle(.bordered).buttonBorderShape(.roundedRectangle(radius: 20)).controlSize(.large)
+                Text("Your calendar then shows “Health appointment” for this one and later ones.").font(.footnote).foregroundStyle(.secondary)
+            }
+            if isRefused {
+                Text("Anamnesis has no full access to your calendar.").font(.footnote)
+                Button("Open Settings") { Platform.openSettings() }
+            }
+        }
+        .alert("Copy entries to \(account ?? "")?", isPresented: Binding(get: { account != nil }, set: { if !$0 { account = nil } })) {
+            Button("Go on with hidden details") { model.run(withoutCore: { try await turnOn(allowingCopies: true) }) }
+            Button("Do not use the calendar", role: .cancel) {}
+        } message: { Text("This phone has no calendar of its own, so your account gets a copy of every entry. Entries only say “Health appointment”.") }
+    }
+
+    private func turnOn(allowingCopies: Bool = false) async throws {
+        switch try await model.turnOnCalendar(.event, allowingCopies: allowingCopies) {
+        case .done: isRefused = false
+        case .refused: isRefused = true
+        case .copied(let name): account = name
+        }
     }
 }
 

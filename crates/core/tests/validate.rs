@@ -452,14 +452,14 @@ fn rules_15_and_16_daily_summaries() {
     let device = DeviceInfo { maker: "M".into(), model: "1".into(), body_position: None };
     let stream = |metric: &str| Body::Stream { value: Stream { metric: metric.into(), device: device.clone(), via: StreamVia::File, priority: 1, keep_raw_for_days: None } };
     let (steps, heart) = (s.add(stream("steps")), s.add(stream("heart_rate")));
-    let good = DailySummary { metric: "steps".into(), day: "2026-03-15".into(), time_zone: "Asia/Singapore".into(), minimum: None, maximum: None, average: None, total: Some(qty("9000", "steps")), coverage: 80, streams: vec![steps.clone()], method: "sum v1".into() };
+    let good = DailySummary { metric: "steps".into(), day: "2026-03-15".into(), time_zone: "Asia/Singapore".into(), minimum: None, maximum: None, average: None, total: Some(qty("9000", "steps")), coverage: Some(80), streams: vec![steps.clone()], method: "sum v1".into() };
     let mut try_ = |f: &dyn Fn(&mut DailySummary)| {
         let mut v = good.clone();
         f(&mut v);
         s.try_add(Body::DailySummary { value: v })
     };
-    refused(try_(&|v| v.coverage = 101), 0, "coverage");
-    refused(try_(&|v| v.coverage = 0), 16, "coverage");
+    refused(try_(&|v| v.coverage = Some(101)), 0, "coverage");
+    refused(try_(&|v| v.coverage = Some(0)), 16, "coverage");
     refused(try_(&|v| v.time_zone = "Nowhere".into()), 0, "time_zone");
     refused(try_(&|v| v.streams = vec![heart.clone()]), 0, "streams");
     refused(try_(&|v| v.streams = vec![steps.clone(), steps.clone()]), 0, "streams");
@@ -487,4 +487,23 @@ fn messages_never_repeat_the_record() {
     r.envelope.id = secret.into();
     let v = validate(&r, None, Device, &s).unwrap_err();
     assert!(v.len() >= 4 && !format!("{v:?}").contains(secret), "{v:?}");
+}
+
+#[test]
+fn a_day_is_over_at_its_own_midnight() {
+    // 2026-03-01 17:00 UTC is midnight in Bangkok.
+    let midnight = 1_772_384_400_000;
+    let over = |ends, now| anamnesis_core::rules::day_is_over(&"2026-03-01".into(), "Asia/Bangkok", ends, now);
+    assert_eq!((over(None, midnight - 1), over(None, midnight)), (Some(false), Some(true)));
+    let six = midnight - 6 * 3_600_000;
+    assert_eq!((over(Some("18:00"), six - 1), over(Some("18:00"), six)), (Some(false), Some(true)));
+    assert_eq!(over(Some("25:00"), midnight), None);
+    assert_eq!(anamnesis_core::rules::day_is_over(&"2026-02-30".into(), "Asia/Bangkok", None, midnight), None);
+}
+
+#[test]
+fn unknown_coverage_is_not_low() {
+    let summary = |coverage| DailySummary { metric: "steps".into(), day: "2026-03-01".into(), time_zone: "UTC".into(), minimum: None, maximum: None, average: None, total: None, coverage, streams: vec![], method: "x v1".into() };
+    let low = |c| anamnesis_core::rules::has_low_coverage(&summary(c));
+    assert_eq!((low(None), low(Some(49)), low(Some(50))), (false, true, false));
 }

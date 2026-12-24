@@ -1,10 +1,11 @@
 pub mod account;
 pub mod blobs;
+pub mod closing;
+pub mod deleted_blobs;
 pub mod key_login;
-pub mod lock;
 pub mod log;
 pub mod pairing;
 pub mod passkey;
 pub mod relay;
-pub mod replace_key;
+pub mod sign_out;
 pub mod well_known;

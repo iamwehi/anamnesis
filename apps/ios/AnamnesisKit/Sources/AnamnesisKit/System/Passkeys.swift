@@ -65,9 +65,9 @@ import Foundation
             switch error.code {
             case .canceled: throw CancellationError()
             case .matchedExcludedCredential:
-                throw Problem(title: String(localized: "You already have a passkey"), message: String(localized: "Your phone or password manager already keeps a passkey for this account. Sign in with it, or choose another place for a new one."))
+                throw Problem(title: String(localized: "You already have a passkey here"), message: String(localized: "You do not need another one in the same place."))
             default:
-                throw Problem(title: String(localized: "The passkey did not work"), message: String(localized: "Check that this server is set up for the app and that a screen lock is turned on, then try again."))
+                throw Problem(title: String(localized: "The passkey did not work"), message: String(localized: "Check that your phone has a passcode, then try again."))
             }
         }
     }

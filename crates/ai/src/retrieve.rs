@@ -127,7 +127,7 @@ const STOP: &[&str] = &[
 ];
 
 /// Words of a question: stems of up to five letters, or pairs of letters for scripts without spaces.
-fn terms(question: &str) -> HashSet<String> {
+pub fn terms(question: &str) -> HashSet<String> {
     let norm = Text::new(question);
     let mut out = HashSet::new();
     for word in norm.norm().split(|c: char| !(c.is_alphanumeric() || spaceless(c))).filter(|w| !w.is_empty()) {
@@ -149,7 +149,18 @@ pub struct Shown {
     pub id: Id,
     /// "r1", "r2"...: short, and easy to check.
     pub alias: String,
+    /// What the model saw of it: JSON objects, one on each line.
     pub text: String,
+    /// Warning signs of a clinician, which are shown word for word.
+    pub warning: Option<String>,
+    /// Why this is not a plain fact, such as "not confirmed".
+    pub label: Option<&'static str>,
+}
+pub fn warning_of(body: &Body) -> Option<String> {
+    match body {
+        Body::Recommendation { value } if value.kind == RecommendationKind::ReturnIf => Some(value.text.text.clone()),
+        _ => None,
+    }
 }
 /// The numbers that records hold, apart from aliases and links.
 #[derive(Default)]
@@ -159,7 +170,7 @@ pub struct Numbers {
 }
 impl Numbers {
     pub fn add(&mut self, shown: &Shown) {
-        self.walk(&serde_json::from_str(&shown.text).unwrap_or_default());
+        shown.text.lines().for_each(|l| self.walk(&serde_json::from_str(l).unwrap_or_default()));
     }
     fn walk(&mut self, value: &Value) {
         let is_alias = |s: &str| s.strip_prefix('r').is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
@@ -256,7 +267,7 @@ pub fn select(facts: &Facts, question: &str, first: &[usize]) -> Selection {
         if !seen.insert(i) {
             continue;
         }
-        let size = render(facts, i, &HashMap::new(), &terms).len() + 32;
+        let size = render(facts.all[i], &HashMap::new(), &terms).len() + 32;
         if used + size > MAX_RECORD_BYTES && !is_allergy(facts.all[i]) {
             left_out |= n < relevant;
             continue;
@@ -267,7 +278,7 @@ pub fn select(facts: &Facts, question: &str, first: &[usize]) -> Selection {
     chosen.sort_by_key(|i| (!is_allergy(facts.all[*i]), date_of(&facts.all[*i].body), *i));
     let id = |i: usize| facts.all[i].envelope.id.as_str();
     let aliases: HashMap<&str, String> = chosen.iter().enumerate().map(|(n, i)| (id(*i), format!("r{}", n + 1))).collect();
-    let shown = chosen.iter().map(|i| Shown { id: id(*i).into(), alias: aliases[id(*i)].clone(), text: render(facts, *i, &aliases, &terms) }).collect();
+    let shown = chosen.iter().map(|i| Shown { id: id(*i).into(), alias: aliases[id(*i)].clone(), text: render(facts.all[*i], &aliases, &terms), warning: warning_of(&facts.all[*i].body), label: None }).collect();
     Selection { shown, left_out }
 }
 
@@ -282,24 +293,46 @@ fn plain(r: &Record) -> String {
     words
 }
 
+fn render(r: &Record, aliases: &HashMap<&str, String>, terms: &HashSet<String>) -> String {
+    let own = aliases.get(r.envelope.id.as_str()).cloned().unwrap_or_default();
+    line(r, &own, &Style { alias: &|id| aliases.get(id).cloned(), terms, most: 4_000, unknown: Some("(a record not shown)") }, &[], vec![])
+}
+
+pub struct Style<'a> {
+    pub alias: &'a dyn Fn(&str) -> Option<String>,
+    /// Long text is cut to the part around these words.
+    pub terms: &'a HashSet<String>,
+    /// Bytes of one text.
+    pub most: usize,
+    /// What stands for a link to a record that has no alias. None: nothing shows that there is a link.
+    pub unknown: Option<&'static str>,
+}
+
+/// Stands where a daily summary has no coverage. Without it the model would take the day for complete.
+pub const COVERAGE_UNKNOWN: &str = "The source does not say how much of the day was measured";
+
 /// One JSON object on one line: aliases for ids, no empty fields, readable times.
-fn render(facts: &Facts, i: usize, aliases: &HashMap<&str, String>, terms: &HashSet<String>) -> String {
-    let r = facts.all[i];
+pub fn line(r: &Record, alias: &str, style: &Style, without: &[&str], extra: Vec<(&str, Value)>) -> String {
     let mut out = Map::new();
-    out.insert("id".into(), Value::from(aliases.get(r.envelope.id.as_str()).cloned().unwrap_or_default()));
+    out.insert("id".into(), Value::from(alias));
     out.insert("record".into(), serde_json::to_value(r.body.kind()).unwrap_or_default());
     let mut body = serde_json::to_value(&r.body).unwrap_or_default();
-    if let Value::Object(fields) = tidy(body["data"]["value"].take(), facts, aliases, terms) {
-        out.extend(fields.into_iter().filter(|(k, _)| k != "files"));
+    if let Value::Object(fields) = tidy(body["data"]["value"].take(), style) {
+        out.extend(fields.into_iter().filter(|(k, _)| k != "files" && !without.contains(&k.as_str())));
+    }
+    if let Body::DailySummary { value } = &r.body {
+        let words = value.coverage.map_or(COVERAGE_UNKNOWN.to_string(), |c| format!("{c} % of the day was measured"));
+        out.insert("coverage".into(), Value::from(words));
     }
     out.insert("source".into(), serde_json::to_value(r.envelope.source.kind).unwrap_or_default());
     if let Some(note) = &r.envelope.note {
-        out.insert("note".into(), tidy(Value::from(note.clone()), facts, aliases, terms));
+        out.insert("note".into(), tidy(Value::from(note.clone()), style));
     }
+    out.extend(extra.into_iter().map(|(k, v)| (k.to_string(), v)));
     Value::Object(out).to_string()
 }
 
-fn tidy(value: Value, facts: &Facts, aliases: &HashMap<&str, String>, terms: &HashSet<String>) -> Value {
+fn tidy(value: Value, style: &Style) -> Value {
     let empty = |v: &Value| match v {
         Value::Null => true,
         Value::Array(a) => a.is_empty(),
@@ -311,18 +344,20 @@ fn tidy(value: Value, facts: &Facts, aliases: &HashMap<&str, String>, terms: &Ha
         Value::Object(mut o) if o.contains_key("value") && o.get("unit").and_then(Value::as_str) == Some("1") => {
             // "1" stands for "no unit".
             o.remove("unit");
-            tidy(Value::Object(o), facts, aliases, terms)
+            tidy(Value::Object(o), style)
         }
-        Value::Object(o) => Value::Object(o.into_iter().map(|(k, v)| (k, tidy(v, facts, aliases, terms))).filter(|(_, v)| !empty(v)).collect()),
-        Value::Array(a) => Value::Array(a.into_iter().map(|v| tidy(v, facts, aliases, terms)).filter(|v| !empty(v)).collect()),
+        // {"kind":"symptom","id":...}: the kind alone would still tell that there is one.
+        Value::Object(o) if style.unknown.is_none() && o.get("id").and_then(Value::as_str).is_some_and(|id| is_uuid(id) && (style.alias)(id).is_none()) => Value::Null,
+        Value::Object(o) => Value::Object(o.into_iter().map(|(k, v)| (k, tidy(v, style))).filter(|(_, v)| !empty(v)).collect()),
+        Value::Array(a) => Value::Array(a.into_iter().map(|v| tidy(v, style)).filter(|v| !empty(v)).collect()),
         // Timestamps; no other number in the schema is this large.
         Value::Number(n) if n.as_i64().is_some_and(|n| n.abs() > 100_000_000_000) => Value::from(dates::from_millis(n.as_i64().unwrap_or(0))),
-        Value::String(s) => Value::from(match aliases.get(s.as_str()) {
-            Some(alias) => alias.clone(),
-            None if facts.by_id.contains_key(s.as_str()) || is_uuid(&s) => "(a record not shown)".into(),
+        Value::String(s) => match (style.alias)(&s) {
+            Some(alias) => Value::from(alias),
+            None if is_uuid(&s) => style.unknown.map_or(Value::Null, Value::from),
             // Hidden characters could carry instructions that the user never saw.
-            None => clip(text::visible(&s), terms),
-        }),
+            None => Value::from(clip(&text::visible(&s), style.terms, style.most)),
+        },
         v => v,
     }
 }
@@ -331,20 +366,28 @@ fn is_uuid(s: &str) -> bool {
 }
 
 /// Long text, such as a scanned letter, is cut to the part around the first match.
-fn clip(s: String, terms: &HashSet<String>) -> String {
-    const MOST: usize = 4_000;
-    if s.len() <= MOST {
-        return s;
+fn clip(s: &str, terms: &HashSet<String>, most: usize) -> String {
+    if s.len() <= most {
+        return s.to_string();
     }
     let lower = s.to_lowercase();
     let hit = terms.iter().filter_map(|t| lower.find(t.as_str())).min().unwrap_or(0).min(s.len());
-    let mut start = hit.saturating_sub(MOST / 4);
-    while !s.is_char_boundary(start) {
-        start -= 1;
-    }
-    let mut end = (start + MOST).min(s.len());
-    while !s.is_char_boundary(end) {
-        end -= 1;
-    }
+    let start = break_before(s, hit.saturating_sub(most / 4));
+    let end = break_before(s, (start + most).min(s.len()));
     format!("{}{}{}", if start > 0 { "[cut] " } else { "" }, &s[start..end], if end < s.len() { " [cut]" } else { "" })
+}
+
+/// The last place up to `at` where text can be cut without changing a number: half of "150 mg" is "50 mg".
+pub fn break_before(s: &str, at: usize) -> usize {
+    if at >= s.len() {
+        return s.len();
+    }
+    let part_of_number = |c: char| c.is_numeric() || matches!(c, '.' | ',' | '/' | '-' | '\u{2013}' | '\u{2212}' | '<' | '>' | '=' | '\u{2264}' | '\u{2265}' | '%' | '\u{d7}');
+    let fits = |i: &usize| {
+        let (before, after) = s.split_at(*i);
+        let (Some(last), Some(next)) = (before.trim_end().chars().next_back(), after.trim_start().chars().next()) else { return true };
+        let apart = before.ends_with(char::is_whitespace) || spaceless(last) || spaceless(next);
+        apart && !part_of_number(next) && (!part_of_number(last) || before.ends_with('\n') || (last == '.' && before.ends_with(' ')))
+    };
+    (0..=at).rev().filter(|i| s.is_char_boundary(*i)).find(fits).unwrap_or(0)
 }

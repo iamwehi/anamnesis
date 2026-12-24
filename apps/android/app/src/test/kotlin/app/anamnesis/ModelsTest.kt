@@ -1,30 +1,37 @@
 package app.anamnesis
 
+import app.anamnesis.data.fuzzy
+import app.anamnesis.ui.screens.entry
+import app.anamnesis.ui.screens.feltLately
+import app.anamnesis.ui.screens.StrengthModel
+import app.anamnesis.ui.kit.loggedRuns
+import app.anamnesis.forms.forms
+import uniffi.anamnesis_ffi.ScanFile
+import app.anamnesis.ui.screens.comingUp
+import app.anamnesis.ui.screens.ScanModel
+import app.anamnesis.ui.screens.RecordsModel
+import app.anamnesis.ui.screens.HomeModel
+import app.anamnesis.ui.screens.paper
+import app.anamnesis.ui.screens.thingsFound
+import app.anamnesis.ui.screens.Thing
+import app.anamnesis.ui.screens.GroupModel
+import app.anamnesis.ui.screens.Group
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import app.anamnesis.data.Backend
-import app.anamnesis.ui.screens.PasskeysModel
-import kotlinx.coroutines.CompletableDeferred
 import uniffi.anamnesis_ffi.Proposal
-import uniffi.anamnesis_ffi.SecureStore
 import uniffi.anamnesis_ffi.SecureStoreException
 import app.anamnesis.data.noteAgent
 import app.anamnesis.data.save
 import uniffi.anamnesis_ffi.Reviewed
-import app.anamnesis.data.dayOrNull
 import app.anamnesis.data.id
 import app.anamnesis.data.kind
 import app.anamnesis.text.UiText
 import app.anamnesis.ui.screens.AddMedicineModel
 import app.anamnesis.ui.screens.ApproveModel
-import app.anamnesis.ui.screens.AskModel
 import app.anamnesis.ui.screens.ChangeMedicineModel
 import app.anamnesis.ui.screens.OnboardingModel
-import app.anamnesis.ui.screens.PENDING_WORDS
 import app.anamnesis.ui.screens.RecordFormModel
 import app.anamnesis.ui.screens.ReviewModel
-import app.anamnesis.ui.screens.SectionModel
 import app.anamnesis.ui.screens.SymptomModel
-import app.anamnesis.ui.screens.TodayModel
 import java.time.Duration
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -45,42 +52,6 @@ import uniffi.anamnesis_ffi.SessionState
 class ModelsTest {
     @get:Rule val main = MainThreadRule()
     private val repo = filled()
-    private fun todayModel() = TodayModel(repo, { noon }, zone)
-
-    @Test fun `taking a planned dose links it to its plan`() = runTest {
-        val model = todayModel()
-        val dose = model.ready().doses.first { it.name == "Examplol" }
-        assertEquals(DoseState.NOT_LOGGED, dose.state)
-        model.log(dose, IntakeStatus.TAKEN, dose.dose, null, atPlannedTime = false)
-        val intake = (repo.lastDrafts.single().body as Body.Intake).value
-        assertEquals(listOf(dose.course, dose.regimen, dose.plannedFor, "p1"), listOf(intake.course, intake.regimen, intake.plannedFor, intake.product))
-        assertEquals(DoseState.TAKEN, model.ready { d -> d.doses.any { it.intake != null } }.doses.first { it.name == "Examplol" }.state)
-    }
-
-    @Test fun `changing a logged dose makes a new version, not a second dose`() = runTest {
-        val model = todayModel()
-        val dose = model.ready().doses.first { it.name == "Examplol" }
-        model.log(dose, IntakeStatus.TAKEN, dose.dose, null, false)
-        val logged = model.ready { d -> d.doses.any { it.intake != null } }.doses.first { it.name == "Examplol" }
-        model.log(logged, IntakeStatus.SKIPPED, null, "Felt sick", true)
-        assertEquals(2, repo.history(logged.intake!!).size)
-        assertEquals(DoseState.SKIPPED, model.ready { d -> d.doses.any { it.state == DoseState.SKIPPED } }.doses.first { it.name == "Examplol" }.state)
-    }
-
-    @Test fun `a failed save says so and changes nothing`() = runTest {
-        val model = todayModel()
-        val dose = model.ready().doses.first()
-        val before = repo.versions.size
-        repo.failure = AppException.Offline()
-        model.log(dose, IntakeStatus.TAKEN, null, null, false)
-        assertEquals(UiText(R.string.error_offline), model.message.value)
-        assertEquals(before, repo.versions.size)
-        assertFalse(model.busy.value)
-    }
-
-    @Test fun `only symptoms with a check-in are asked about`() = runTest {
-        assertEquals(listOf("dizzy"), todayModel().ready().checkIns.map { it.symptom.id })
-    }
 
     @Test fun `a new medicine is saved as linked records`() = runTest {
         val model = AddMedicineModel(repo)
@@ -91,7 +62,7 @@ class ModelsTest {
         model.set("name", "Newdrug")
         model.set("schedule", Schedule(ScheduleKind.Daily(listOf("08:00"), emptyList()), null))
         var saved: Record? = null
-        model.save(sensitive = true) { saved = it }
+        model.save(sensitive = true) { all -> saved = all.first { it.body is Body.Course } }
         val regimen = (repo.lastDrafts[2].body as Body.Regimen).value
         assertEquals("@1" to "@0", regimen.course to regimen.product)
         assertNull("an unknown dose stays empty", regimen.dose)
@@ -131,45 +102,67 @@ class ModelsTest {
         assertEquals(UiText(R.string.error_conflict), model.message.value)
     }
 
+    private fun entries() = repo.versions.values.map { it.last() }.filter { it.envelope.state == RecordState.CONFIRMED && it.body is Body.SymptomEntry }
+    private fun symptoms() = repo.versions.values.map { it.last() }.filter { it.envelope.state == RecordState.CONFIRMED && it.body is Body.Symptom }
+
+    @Test fun `one tap on a number saves one entry, and another number corrects it`() = runTest {
+        val (before, known) = entries().size to symptoms().size
+        val model = StrengthModel(repo, null, "Nausea") { noon }
+        model.choose(4)
+        assertEquals(listOf(before + 1, known + 1), listOf(entries().size, symptoms().size))
+        assertEquals(fuzzy(noon), model.noted.value.entry!!.entry.happenedAt)
+        model.choose(7)
+        assertEquals("not a second entry", listOf(before + 1, known + 1), listOf(entries().size, symptoms().size))
+        assertEquals(7, model.noted.value.severity)
+        model.finish("After lunch", null) {}
+        assertEquals("After lunch", model.noted.value.entry!!.envelope.note)
+        model.undo()
+        assertEquals("nothing stays of a symptom made by mistake", listOf(before, known), listOf(entries().size, symptoms().size))
+        assertNull(model.message.value)
+        model.choose(2)
+        assertEquals(before + 1, entries().size)
+    }
+
+    @Test fun `a symptom that is gone keeps its strength, and feeling it again means it is not over`() = runTest {
+        fun ended() = (repo.versions.getValue("dizzy").last().body as Body.Symptom).value.ended
+        val model = StrengthModel(repo, "dizzy", null) { noon }
+        model.choose(5)
+        model.gone()
+        assertEquals(5, model.noted.value.severity)
+        assertEquals(fuzzy(today), ended())
+        model.undo()
+        assertNull(ended())
+        val count = entries().size
+        StrengthModel(repo, "dizzy", null) { noon }.gone()
+        assertEquals("gone without a number is an entry of zero", 0, entries().maxBy { it.envelope.recordedAt }.entry.severity!!.toInt())
+        StrengthModel(repo, "dizzy", null) { noon }.choose(3)
+        assertNull(ended())
+        assertEquals(count + 2, entries().size)
+    }
+
+    @Test fun `an entry of a sensitive symptom is sensitive too`() = runTest {
+        repo.put("private-symptom", Body.Symptom(Symptom(Term("Test", null, emptyList()), null, null, null, null, emptyList(), null)), Collection.SENSITIVE)
+        val model = StrengthModel(repo, "private-symptom", null) { noon }
+        model.choose(3)
+        assertEquals(Collection.SENSITIVE, model.noted.value.entry!!.envelope.collection)
+    }
+
+    @Test fun `home shows what was noted in the last 30 days, and leaves empty days empty`() = runTest {
+        val from = today.minusDays(29)
+        val felt = repo.feltLately(from, today)
+        assertEquals(listOf("dizzy", "headache", "sleep"), felt.map { it.symptom.id })
+        assertEquals(4, felt[1].days[today.minusDays(2)])
+        assertFalse(today.minusDays(3) in felt[1].days)
+        assertTrue(loggedRuns(felt[1].days).none { run -> run.zipWithNext().any { (a, b) -> a.first.plusDays(1) != b.first } })
+        assertTrue("longer ago is not now", repo.feltLately(today.plusDays(40), today.plusDays(69)).isEmpty())
+    }
+
     @Test fun `the chart leaves days without an entry out`() = runTest {
         val data = SymptomModel(repo, "dizzy") { today }.ready()!!
         assertFalse(today.minusDays(18) in data.days)
         assertEquals("0 is an entry", 0, data.days[today.minusDays(1)])
         assertTrue(today.minusDays(12) in data.changes.map { it.day })
         assertEquals(data.days.size, data.stats.daysLogged.toInt())
-    }
-
-    @Test fun `none known is recorded and then changed, not repeated`() = runTest {
-        val model = SectionModel(repo, RecordKind.VACCINATION)
-        assertEquals(Known.NOT_ASKED, model.ready().known)
-        model.answer(Known.NONE_KNOWN)
-        model.ready { it.known == Known.NONE_KNOWN }
-        model.answer(Known.DECLINED)
-        model.ready { it.known == Known.DECLINED }
-        assertEquals(1, repo.list(RecordKind.SECTION_STATUS).count { (it.body as Body.SectionStatus).value.section == RecordKind.VACCINATION })
-    }
-
-    @Test fun `linked suggestions are grouped and only the ticked ones accepted`() = runTest {
-        val model = ReviewModel(repo, "doc")
-        val group = model.ready().groups.single()
-        assertEquals(listOf(RecordKind.PRODUCT, RecordKind.COURSE, RecordKind.REGIMEN), group.map { it.proposed.body.kind() })
-        assertEquals("the instructions wait for the box and the medicine", 2, model.ready().missing.getValue(group[2].proposed.id).size)
-        group.take(2).forEach { model.check(it.proposed.envelope.versionId, true) }
-        model.acceptChecked(group)
-        assertNotNull(repo.get(group[0].proposed.id))
-        assertNull(repo.get(group[2].proposed.id))
-        assertTrue(model.ready { it.groups.single().size == 1 }.missing[group[2].proposed.id].isNullOrEmpty())
-    }
-
-    @Test fun `a corrected suggestion is accepted with the correction`() = runTest {
-        val model = ReviewModel(repo, null)
-        val proposal = model.ready().groups.flatten().first { it.authorIsAgent }
-        model.startEdit(proposal)
-        model.set("method", "Corrected")
-        model.accept(proposal)
-        val result = (repo.get("lab")!!.body as Body.LabResult).value
-        assertEquals("Corrected", result.method)
-        assertEquals("the lab is kept", "clinic", result.lab)
     }
 
     @Test fun `an agent gets only the chosen collections and an end`() = runTest {
@@ -181,139 +174,14 @@ class ModelsTest {
         assertEquals(FakeRepository.FINGERPRINT, (model.step.value as ApproveModel.Step.Done).words)
     }
 
-    @Test fun `answers show the records they rely on`() = runTest {
-        val model = AskModel(repo)
-        model.ask("why?", false) {}
-        assertEquals(setOf("r2", "dizzy"), model.answers.value.single().records.map { it.id }.toSet())
-        repo.failure = AppException.Attestation("detail")
-        model.ask("again?", false) {}
-        assertEquals(UiText(R.string.error_attestation), model.message.value)
-        assertEquals(1, model.answers.value.size)
-    }
-
     private val fresh = FakeRepository(SessionState.NO_ACCOUNT)
     private val backend = fakeBackend(fresh)
     private val activity = android.app.Activity()
-
-    @Test fun `sign-up is finished only when the words were typed back`() {
-        val model = OnboardingModel(backend)
-        model.begin()
-        model.signUp(activity)
-        assertEquals(12, model.state.value.words.size)
-        // Closing the app here must not lose the words.
-        val again = OnboardingModel(backend)
-        again.begin()
-        assertEquals(OnboardingModel.Step.WORDS, again.state.value.step)
-        again.wordsWritten()
-        val asked = again.state.value.asked
-        again.checkWords(asked.associateWith { "wrong" })
-        assertFalse(again.state.value.finished)
-        again.checkWords(asked.associateWith { " " + again.state.value.words[it].uppercase() })
-        assertTrue(again.state.value.finished)
-        assertNull("the words are not kept", backend.secure.get(PENDING_WORDS))
-    }
-
-    @Test fun `joining waits for the words to be compared`() {
-        val model = OnboardingModel(backend)
-        model.begin()
-        model.signIn(activity)
-        assertEquals(OnboardingModel.Step.LOCKED, model.state.value.step)
-        model.join()
-        assertEquals(OnboardingModel.Step.COMPARE, model.state.value.step)
-        assertFalse(model.state.value.finished)
-        val restarted = OnboardingModel(backend)
-        restarted.begin()
-        assertEquals("also after a restart", OnboardingModel.Step.COMPARE, restarted.state.value.step)
-        model.wordsMatch()
-        assertTrue(model.state.value.finished)
-    }
-
-    @Test fun `different words connect nothing and explain`() {
-        val model = OnboardingModel(backend)
-        model.signIn(activity)
-        model.join()
-        model.wordsDiffer()
-        assertEquals(SessionState.NO_ACCOUNT, fresh.session)
-        assertEquals(OnboardingModel.Step.TAMPERED, model.state.value.step)
-    }
-
-    @Test fun `a dose logged later keeps the day it was planned for`() = runTest {
-        val model = todayModel()
-        model.show(today.minusDays(6))
-        val dose = model.ready { it.day == today.minusDays(6) }.doses.first { it.name == "Examplol" }
-        assertEquals(DoseState.NOT_LOGGED, dose.state)
-        model.log(dose, IntakeStatus.TAKEN, dose.dose, null, atPlannedTime = true)
-        assertEquals(today.minusDays(6), (repo.lastDrafts.single().body as Body.Intake).value.happenedAt.dayOrNull())
-    }
 
     // Round 2: what was on the screen is what counts.
 
     private val Proposal.version get() = proposed.envelope.versionId
     private fun Proposal.regimen() = (proposed.body as Body.Regimen).value
-
-    @Test fun `a suggestion that changes loses its tick and must be checked again`() = runTest {
-        val model = ReviewModel(repo, "doc")
-        val group = model.ready().groups.single()
-        group.forEach { model.check(it.version, true) }
-        val changed = group.last()
-        repo.replaceProposal(changed.proposed.id, Body.Regimen(changed.regimen().copy(dose = Quantity("5000", "mg", null))))
-        val now = model.ready { it.groups.single().last().version != changed.version }.groups.single()
-        assertEquals(UiText(R.string.suggestion_changed), model.message.value)
-        assertEquals(group.take(2).map { it.version }.toSet(), model.checked.value)
-        model.acceptChecked(now)
-        assertNull("the new dose was never seen, so it is not accepted", repo.get(changed.proposed.id))
-    }
-
-    @Test fun `accepting an old version changes nothing and says why`() = runTest {
-        val model = ReviewModel(repo, "doc")
-        val group = model.ready().groups.single()
-        // The list on the screen is one step behind.
-        repo.waiting.replaceAll { p -> if (p.proposed.id != group[0].proposed.id) p else p.copy(proposed = p.proposed.copy(envelope = p.proposed.envelope.copy(versionId = "newer"))) }
-        model.accept(group[0])
-        assertEquals(UiText(R.string.suggestion_changed), model.message.value)
-        assertNull(repo.get(group[0].proposed.id))
-        model.messageShown()
-        model.reject(group[0])
-        assertEquals(UiText(R.string.suggestion_changed), model.message.value)
-        assertEquals("nothing was rejected either", 4, repo.waiting.size)
-    }
-
-    @Test fun `corrections are accepted together with the linked suggestions`() = runTest {
-        val model = ReviewModel(repo, "doc")
-        val group = model.ready().groups.single()
-        val regimen = group.last()
-        model.startEdit(regimen)
-        model.set("dose", Quantity("1", "capsule", null))
-        model.keepCorrection(regimen)
-        assertTrue("a correction counts as checked", regimen.version in model.checked.value)
-        group.take(2).forEach { model.check(it.version, true) }
-        model.acceptChecked(group)
-        assertEquals(Quantity("1", "capsule", null), (repo.get(regimen.proposed.id)!!.body as Body.Regimen).value.dose)
-        assertNotNull(repo.get(group[0].proposed.id))
-    }
-
-    @Test fun `a correction does not carry over to a changed suggestion`() = runTest {
-        val model = ReviewModel(repo, "doc")
-        val regimen = model.ready().groups.single().last()
-        model.startEdit(regimen)
-        model.set("dose", Quantity("1", "capsule", null))
-        model.keepCorrection(regimen)
-        repo.replaceProposal(regimen.proposed.id, regimen.proposed.body)
-        model.ready { it.groups.single().last().version != regimen.version }
-        assertTrue(model.corrections.value.isEmpty())
-        assertTrue(model.checked.value.isEmpty())
-    }
-
-    @Test fun `clearing a dose that changed elsewhere is refused`() = runTest {
-        val model = todayModel()
-        model.show(today.minusDays(2))
-        val dose = model.ready { it.day == today.minusDays(2) }.doses.first { it.intake != null }
-        val body = repo.get(dose.intake!!)!!.body
-        repo.put(dose.intake!!, body)
-        model.clear(dose) { error("must not succeed") }
-        assertEquals(UiText(R.string.error_conflict), model.message.value)
-        assertNotNull(repo.get(dose.intake!!))
-    }
 
     @Test fun `erasing is offered only when the key is really gone`() {
         fun stepAfter(failure: Exception) = FakeRepository(SessionState.READY).let { broken ->
@@ -326,68 +194,16 @@ class ModelsTest {
         }
     }
 
-    @Test fun `recovery words are shown even when they cannot be kept`() {
-        val failing = object : SecureStore by FakeSecureStore() {
-            override fun set(name: String, value: ByteArray) = throw SecureStoreException.Failed()
-        }
-        val model = OnboardingModel(Backend(fresh, FakePasskeys, failing, isDemo = true))
-        model.signUp(activity)
-        assertEquals(12, model.state.value.words.size)
-        assertEquals(OnboardingModel.Step.WORDS, model.state.value.step)
-    }
-
-    @Test fun `a new device can join without signing in, also after a restart`() {
-        fresh.pending = "7Q4K-2MXD-9TRA-HW3P"
-        fresh.answer = CompletableDeferred()
-        val model = OnboardingModel(backend)
-        model.begin()
-        assertEquals(OnboardingModel.Step.JOIN, model.state.value.step)
-        assertEquals("the same code is shown again", "7Q4K-2MXD-9TRA-HW3P", model.state.value.qr)
-        fresh.answer.complete(true)
-        assertEquals(OnboardingModel.Step.COMPARE, model.state.value.step)
-        assertEquals(FakeRepository.FINGERPRINT, model.state.value.fingerprint)
-    }
-
-    @Test fun `cancelling a join goes back without an error`() {
-        fresh.answer = CompletableDeferred()
-        val model = OnboardingModel(backend)
-        model.begin()
-        model.join()
-        model.cancelJoin()
-        assertEquals(OnboardingModel.Step.WELCOME, model.state.value.step)
-        assertNull(model.message.value)
-        assertFalse(model.busy.value)
-    }
-
-    @Test fun `an account can be deleted before its records are opened`() {
-        val model = OnboardingModel(backend)
-        model.signIn(activity)
-        model.askDelete()
-        model.deleteAccount()
-        assertEquals(SessionState.CLOSING, fresh.session)
-        assertEquals(OnboardingModel.Step.ENDED, model.state.value.step)
-        assertNotNull(model.state.value.closesAt)
-    }
-
-    @Test fun `adding a passkey says what it can do`() {
-        val model = PasskeysModel(repo)
-        model.add(fakeBackend(repo), activity)
-        assertEquals(UiText(R.string.passkey_added), model.message.value)
-        repo.passkeyUnlocks = false
-        model.add(fakeBackend(repo), activity)
-        assertEquals(UiText(R.string.passkey_added_sign_in_only), model.message.value)
-    }
-
     @Test fun `a note belongs to whoever first wrote it`() = runTest {
         suspend fun agentOf(id: String) = repo.noteAgent(repo.get(id)!!)
-        val lab = repo.waiting.first { it.authorIsAgent }
+        val lab = repo.waiting.first { it.agentName != null }
         assertEquals("Desk assistant", repo.noteAgent(lab.proposed))
         repo.accept(Reviewed(lab.proposed.id, lab.version, null))
         assertEquals("accepting does not make it the person's own", "Desk assistant", agentOf("lab"))
         val now = repo.get("lab")!!
         repo.save(now, now.body, "My own words")
         assertNull(agentOf("lab"))
-        assertNull("the app's own scan", repo.noteAgent(repo.waiting.first { !it.authorIsAgent && it.proposed.envelope.note != null }.proposed))
+        assertNull("the app's own scan", repo.noteAgent(repo.waiting.first { it.agentName == null && it.proposed.envelope.note != null }.proposed))
     }
 
     @Test fun `an agent that repeats a person's note does not become its author`() = runTest {
@@ -398,13 +214,152 @@ class ModelsTest {
         assertNull(repo.noteAgent(copied))
     }
 
-    @Test fun `a replaced suggestion is marked even when nothing was ticked`() = runTest {
+
+    // Scanning and checking.
+
+    @Test fun `none known is recorded and then changed, not repeated`() = runTest {
+        repo.versions.keys.removeAll(setOf("allergy", "latex"))
+        val model = GroupModel(repo, Group.ALLERGIES)
+        assertEquals(Known.NOT_ASKED, model.ready().allergies)
+        model.answerAllergies(Known.NONE_KNOWN)
+        model.ready { it.allergies == Known.NONE_KNOWN }
+        model.answerAllergies(Known.DECLINED)
+        model.ready { it.allergies == Known.DECLINED }
+        assertEquals(1, repo.list(RecordKind.SECTION_STATUS).count { (it.body as Body.SectionStatus).value.section == RecordKind.ALLERGY })
+    }
+
+    private val Thing.kinds get() = parts.map { it.proposed.body.kind() }
+    private val Thing.last get() = parts.last()
+
+    @Test fun `a medicine is one thing, and a dose nobody could read is asked about`() = runTest {
+        val model = ReviewModel(repo, "doc")
+        val data = model.ready()
+        assertEquals(listOf(listOf(RecordKind.APPOINTMENT)), data.clear.map { it.kinds })
+        val medicine = data.unsure.single()
+        assertEquals(listOf(RecordKind.COURSE, RecordKind.PRODUCT, RecordKind.REGIMEN), medicine.kinds)
+        // One tap saves what is clear, and only that.
+        model.save(data.clear)
+        assertEquals(1, model.saved.value.size)
+        assertNull(repo.get(medicine.last.proposed.id))
+        val next = model.ready { it.clear.isEmpty() }.unsure.single()
+        model.askDose(next)
+        assertTrue(model.editing.value!!.doseOnly)
+        model.set(next.last.version, "dose", Quantity("1", "capsule", null))
+        model.save(listOf(next))
+        assertEquals(Quantity("1", "capsule", null), (repo.get(next.last.proposed.id)!!.body as Body.Regimen).value.dose)
+        assertNotNull(repo.get(next.main.proposed.id))
+        assertTrue(model.ready { it.unsure.isEmpty() }.clear.isEmpty())
+        assertEquals(4, model.saved.value.size)
+    }
+
+    @Test fun `a dose that is not known is saved as unknown`() = runTest {
+        val model = ReviewModel(repo, "doc")
+        val medicine = model.ready().unsure.single()
+        model.askDose(medicine)
+        model.save(listOf(medicine))
+        assertNull((repo.get(medicine.last.proposed.id)!!.body as Body.Regimen).value.dose)
+    }
+
+    @Test fun `only what is new and without doubt is clear`() = runTest {
+        fun clear() = thingsFound(repo.waiting.filter { it.paper() == "doc" }).filter { it.isClear }.size
+        assertEquals(1, clear())
+        repo.waiting.replaceAll { p -> if (p.proposed.body !is Body.Appointment) p else p.copy(proposed = p.proposed.copy(envelope = p.proposed.envelope.copy(note = "The year was guessed."))) }
+        assertEquals("a guess is asked about", 0, clear())
+        assertTrue("an agent's suggestion is always asked about", thingsFound(repo.waiting.filter { it.agentName != null }).none { it.isClear })
+        repo.waiting.replaceAll { p -> if (p.proposed.body !is Body.Appointment) p else p.copy(proposed = p.proposed.copy(envelope = p.proposed.envelope.copy(note = null)), current = p.proposed) }
+        assertEquals("so is a change to what is already known", 0, clear())
+    }
+
+    @Test fun `what needs something unclear waits for it`() = runTest {
+        val medicine = repo.waiting.first { it.proposed.body is Body.Course }.proposed.id
+        repo.waiting.replaceAll { p -> (p.proposed.body as? Body.Appointment)?.let { p.copy(proposed = p.proposed.copy(body = Body.Appointment(it.value.copy(reasons = listOf(medicine))))) } ?: p }
+        val data = ReviewModel(repo, "doc").ready()
+        assertTrue(data.clear.isEmpty())
+        assertEquals("the medicine is asked about first", medicine, data.unsure.first().main.proposed.id)
+    }
+
+    @Test fun `a corrected suggestion is saved with the correction`() = runTest {
         val model = ReviewModel(repo, null)
-        val old = model.ready().groups.flatten().first { it.authorIsAgent }
-        assertTrue("nothing is marked at first", model.changed.value.isEmpty())
-        repo.replaceProposal(old.proposed.id, old.proposed.body)
-        val new = model.ready { d -> d.groups.flatten().none { it.version == old.version } }.groups.flatten().first { it.authorIsAgent }
-        assertEquals(setOf(new.version), model.changed.value)
+        val thing = model.ready().unsure.single()
+        model.startEdit(thing)
+        model.set(thing.main.version, "method", "Corrected")
+        model.save(listOf(thing))
+        val result = (repo.get("lab")!!.body as Body.LabResult).value
+        assertEquals("Corrected", result.method)
+        assertEquals("the lab is kept", "clinic", result.lab)
+    }
+
+    @Test fun `a suggestion that changes underneath is asked about, without the old corrections`() = runTest {
+        val model = ReviewModel(repo, "doc")
+        val visit = model.ready().clear.single()
+        model.startEdit(visit)
+        model.keepCorrection(visit)
+        assertEquals(visit.versions.toSet(), model.corrections.value.keys)
+        repo.replaceProposal(visit.main.proposed.id, visit.main.proposed.body)
+        val now = model.ready { d -> d.clear.isEmpty() }
         assertEquals(UiText(R.string.suggestion_changed), model.message.value)
+        assertTrue(model.corrections.value.isEmpty())
+        assertEquals(1, model.changed.value.size)
+        // The list on the screen was one step behind.
+        model.messageShown()
+        model.save(listOf(visit))
+        assertEquals(UiText(R.string.suggestion_changed), model.message.value)
+        assertNull("the new one was never seen, so it is not saved", repo.get(visit.main.proposed.id))
+        model.messageShown()
+        model.leaveOut(visit)
+        assertEquals(UiText(R.string.suggestion_changed), model.message.value)
+        assertEquals("nothing was thrown away either", 5, repo.waiting.size)
+        assertEquals(2, now.unsure.size)
+    }
+
+    @Test fun `leaving out a medicine leaves out its box and instructions`() = runTest {
+        val model = ReviewModel(repo, "doc")
+        model.leaveOut(model.ready().unsure.single())
+        assertEquals(setOf(RecordKind.APPOINTMENT), repo.waiting.filter { it.agentName == null }.map { it.proposed.body.kind() }.toSet())
+    }
+
+    @Test fun `home shows what waits and at most three things to come`() = runTest {
+        val data = HomeModel(repo) { today }.ready()
+        assertEquals("one paper, one agent, one record in two versions", 3, data.waiting.count)
+        assertEquals(2, data.waiting.papers.single().second)
+        assertEquals("the next visit first; a planned test is not named twice", listOf("a1", "a2"), data.coming.map { it.id })
+        val many = (1..5).map { repo.put("more-$it", Body.Appointment((repo.get("a2")!!.body as Body.Appointment).value)) }
+        assertEquals(3, comingUp(repo.list(RecordKind.APPOINTMENT) + many, emptyList(), today).size)
+        assertEquals("yesterday is not coming up", emptyList<String>(), comingUp(listOf(repo.get("a1")!!), emptyList(), today.plusDays(10)).map { it.id })
+    }
+
+    @Test fun `an empty account shows only the two buttons`() = runTest {
+        assertTrue(HomeModel(FakeRepository()) { today }.ready().empty)
+        assertFalse(HomeModel(repo) { today }.ready().empty)
+    }
+
+    @Test fun `records name no empty group but allergies, and no stopped medicine`() = runTest {
+        assertEquals(listOf(Group.ALLERGIES), RecordsModel(FakeRepository()).ready().lines.map { it.group })
+        val medicines = RecordsModel(repo).ready().lines.first { it.group == Group.MEDICINES }
+        assertEquals(setOf("c1", "c2", "c3"), medicines.short.map { it.id }.toSet())
+    }
+
+    @Test fun `every kind that can be added is in one group`() {
+        val grouped = Group.entries.flatMap { it.kinds }
+        assertEquals(grouped.size, grouped.toSet().size)
+        // These come with a medicine or a symptom. Doses are no longer written down by hand.
+        assertEquals(forms.keys - setOf(RecordKind.PRODUCT, RecordKind.REGIMEN, RecordKind.INTAKE, RecordKind.SYMPTOM_ENTRY), grouped.toSet() - setOf(RecordKind.COURSE, RecordKind.DOCUMENT) - (setOf(RecordKind.COURSE, RecordKind.DOCUMENT) - forms.keys) + (setOf(RecordKind.COURSE, RecordKind.DOCUMENT) intersect forms.keys))
+    }
+
+    @Test fun `a scan that fails keeps the pages`() = runTest {
+        val model = ScanModel(repo)
+        model.add(ScanFile("a.jpg", "image/jpeg", byteArrayOf(1)))
+        repo.failure = AppException.Offline()
+        model.read(false) { error("must not succeed") }
+        assertFalse(model.reading.value)
+        assertEquals(1, model.files.value.size)
+        assertEquals("the reason stays on the page", UiText(R.string.error_offline), model.problem.value)
+        assertNull("not said twice", model.message.value)
+        repo.failure = null
+        model.read(false) {}
+        assertNull("gone with the next try", model.problem.value)
+        var kept: String? = null
+        model.keep("Document", "Document", true) { kept = it }
+        assertEquals(Collection.SENSITIVE, repo.get(kept!!)!!.envelope.collection)
     }
 }

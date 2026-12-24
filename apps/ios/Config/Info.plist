@@ -2,6 +2,10 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>BGTaskSchedulerPermittedIdentifiers</key>
+	<array>
+		<string>$(APP_ID).refresh</string>
+	</array>
 	<key>AnamnesisAppGroup</key>
 	<string>group.$(APP_ID)</string>
 	<key>AnamnesisServerURL</key>
@@ -29,16 +33,20 @@
 	<key>NSCalendarsFullAccessUsageDescription</key>
 	<string>Anamnesis makes its own calendar for your appointments, keeps it up to date and removes it when you ask. iOS allows that only with full access. It does not use your other calendars.</string>
 	<key>NSCameraUsageDescription</key>
-	<string>The camera scans documents and the codes that add your other devices.</string>
+	<string>The camera takes pictures of the papers you scan, and reads the code of an AI agent you connect.</string>
 	<key>NSFaceIDUsageDescription</key>
 	<string>Face ID opens the app when you turn on the app lock.</string>
 	<key>NSRemindersFullAccessUsageDescription</key>
-	<string>Anamnesis makes its own list for things you still have to book or do. It does not use your other lists.</string>
+	<string>Anamnesis makes its own list for your medicines and for things you still have to do. It corrects or removes them when your records change. It does not use your other lists.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>
 		<false/>
 	</dict>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>fetch</string>
+	</array>
 	<key>UILaunchScreen</key>
 	<dict/>
 	<key>UISupportedInterfaceOrientations</key>

@@ -1,11 +1,6 @@
 package app.anamnesis.ui.screens
 
-import app.anamnesis.ui.kit.Item
-import androidx.compose.material.icons.rounded.History
-import androidx.compose.material.icons.rounded.PhonelinkErase
-import androidx.compose.runtime.produceState
 import uniffi.anamnesis_ffi.AppException
-import app.anamnesis.ui.LocalAccount
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,7 +13,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.SmartToy
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Button
@@ -65,7 +59,6 @@ import app.anamnesis.ui.kit.ListPage
 import app.anamnesis.ui.kit.MainButton
 import app.anamnesis.ui.kit.Notice
 import app.anamnesis.ui.kit.QrScanner
-import app.anamnesis.ui.kit.SectionTitle
 import app.anamnesis.ui.kit.SwitchRow
 import app.anamnesis.ui.kit.TextInput
 import app.anamnesis.ui.kit.WithCamera
@@ -77,16 +70,12 @@ import kotlinx.coroutines.launch
 import uniffi.anamnesis_core.Collection
 import uniffi.anamnesis_ffi.AgentGrant
 import uniffi.anamnesis_ffi.PairingPreview
-import uniffi.anamnesis_ffi.Principal
+import uniffi.anamnesis_ffi.Agent
 
-class AccessModel(repo: HealthRepository) : ScreenModel<List<Principal>>(repo) {
-    /** The device just revoked, while its warning is on screen. */
-    private val _revokedDevice = MutableStateFlow<String?>(null)
-    val revokedDevice: StateFlow<String?> = _revokedDevice
+class AccessModel(repo: HealthRepository) : ScreenModel<List<Agent>>(repo) {
+    override suspend fun load() = repo.agents().sortedWith(compareBy<Agent> { it.ended }.thenByDescending { it.issuedAt })
 
-    override suspend fun load() = repo.principals().sortedWith(compareByDescending<Principal> { it.isThisDevice }.thenBy { it.isAgent }.thenBy { it.ended }.thenByDescending { it.issuedAt })
-
-    fun revoke(principal: Principal) = act(done = { if (!principal.isAgent) _revokedDevice.value = principal.name }) { repo.revoke(principal.id) }
+    fun end(agent: Agent) = act { repo.endAccess(agent.id) }
 }
 
 @Composable
@@ -95,57 +84,37 @@ fun AccessScreen() {
     val nav = LocalNav.current
     val model = viewModel { AccessModel(repo) }
     val state by model.state.collectAsStateWithLifecycle()
-    val revoked by model.revokedDevice.collectAsStateWithLifecycle()
-    var asking by remember { mutableStateOf<Principal?>(null) }
-    val door = LocalAccount.current
-    val removed by produceState(false, state) { value = try { repo.removedDevices().isNotEmpty() } catch (_: AppException) { false } }
+    var asking by remember { mutableStateOf<Agent?>(null) }
     ListPage(
-        stringResource(R.string.access), nav::back, state, model,
+        stringResource(R.string.agents), nav::back, state, model,
         floating = { MainAction(stringResource(R.string.approve_new), Icons.Rounded.Add) { nav.to("approve") } },
-    ) { principals ->
-        revoked?.let { name ->
-            item(key = "revoked") { Notice(stringResource(R.string.revoked_device_text), Icons.Rounded.Warning, title = stringResource(R.string.revoked_device_title, name), serious = true, action = stringResource(R.string.stolen), onAction = door.stolen) }
-        }
-        val (agents, devices) = principals.partition { it.isAgent }
-        listOf(R.string.devices to devices, R.string.agents to agents).forEach { (heading, group) ->
-            item(key = heading) { SectionTitle(stringResource(heading)) }
-            if (group.none { !it.ended }) item(key = "none-$heading") { Grouped(0, 1) { Text(stringResource(R.string.no_agents), Modifier.padding(16.dp)) } }
-            group.forEachIndexed { i, principal -> item(key = principal.id) { PrincipalRow(principal, i, group.size) { asking = principal } } }
-        }
-        item(key = "stolen") { Column(Modifier.padding(top = 22.dp), Arrangement.spacedBy(2.dp)) {
-            Item(stringResource(R.string.stolen), 0, if (removed) 2 else 1, stringResource(R.string.stolen_help), icon = Icons.Rounded.PhonelinkErase, onClick = door.stolen)
-            if (removed) Item(stringResource(R.string.review_changes), 1, 2, stringResource(R.string.review_changes_help), icon = Icons.Rounded.History) { nav.to("changes") }
-        } }
+    ) { agents ->
+        item(key = "about") { Text(stringResource(R.string.agents_text), Modifier.padding(4.dp, 0.dp, 4.dp, 12.dp), style = MaterialTheme.typography.bodyLarge) }
+        if (agents.none { !it.ended }) item(key = "none") { Grouped(0, 1, Modifier.padding(bottom = 12.dp)) { Text(stringResource(R.string.no_agents), Modifier.padding(16.dp)) } }
+        agents.forEachIndexed { i, agent -> item(key = agent.id) { AgentRow(agent, i, agents.size) { asking = agent } } }
     }
-    asking?.let { principal ->
-        Confirm(
-            stringResource(R.string.revoke_title, principal.name), stringResource(if (principal.isAgent) R.string.revoke_agent_text else R.string.revoke_device_text),
-            stringResource(R.string.revoke), onDismiss = { asking = null },
-        ) { model.revoke(principal) }
+    asking?.let { agent ->
+        Confirm(stringResource(R.string.revoke_title, agent.name), stringResource(R.string.revoke_agent_text), stringResource(R.string.revoke), onDismiss = { asking = null }) { model.end(agent) }
     }
 }
 
 @Composable
-private fun PrincipalRow(principal: Principal, index: Int, count: Int, onRevoke: () -> Unit) = Grouped(index, count) {
+private fun AgentRow(agent: Agent, index: Int, count: Int, onEnd: () -> Unit) = Grouped(index, count) {
     val format = rememberFormat()
     Row(Modifier.padding(16.dp), Arrangement.spacedBy(16.dp)) {
-        Icon(if (principal.isAgent) Icons.Rounded.SmartToy else Icons.Rounded.PhoneAndroid, null, tint = MaterialTheme.colorScheme.primary)
+        Icon(Icons.Rounded.SmartToy, null, tint = MaterialTheme.colorScheme.primary)
         Column(Modifier.weight(1f), Arrangement.spacedBy(2.dp)) {
-            Text(principal.name, style = MaterialTheme.typography.titleMedium)
-            if (principal.isThisDevice) Text(stringResource(R.string.this_device), style = MaterialTheme.typography.bodyMedium)
-            Text(stringResource(R.string.added_on, format.timestamp(principal.issuedAt)), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            if (!principal.ended) principal.grants.forEach { grant ->
-                Text(
-                    stringResource(if (grant.canPropose) R.string.grant_propose else R.string.grant_read, stringResource(grant.collection.label())),
-                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+            Text(agent.name, style = MaterialTheme.typography.titleMedium)
+            val quiet = MaterialTheme.colorScheme.onSurfaceVariant
+            Text(stringResource(R.string.added_on, format.timestamp(agent.issuedAt)), style = MaterialTheme.typography.bodyMedium, color = quiet)
+            if (agent.ended) Text(stringResource(R.string.access_ended), style = MaterialTheme.typography.bodyMedium)
+            else {
+                agent.grants.forEach { grant ->
+                    Text(stringResource(if (grant.canPropose) R.string.grant_propose else R.string.grant_read, stringResource(grant.collection.label())), style = MaterialTheme.typography.bodyMedium, color = quiet)
+                }
+                Text(agent.expiresAt?.let { stringResource(R.string.expires_on, format.timestamp(it)) } ?: stringResource(R.string.expires_never), style = MaterialTheme.typography.bodyMedium, color = quiet)
+                TextButton(onEnd) { Text(stringResource(R.string.revoke), color = MaterialTheme.colorScheme.error) }
             }
-            if (principal.ended) Text(stringResource(R.string.access_ended), style = MaterialTheme.typography.bodyMedium)
-            else if (principal.isAgent) Text(
-                principal.expiresAt?.let { stringResource(R.string.expires_on, format.timestamp(it)) } ?: stringResource(R.string.expires_never),
-                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            if (!principal.isThisDevice && !principal.ended) TextButton(onRevoke) { Text(stringResource(R.string.revoke), color = MaterialTheme.colorScheme.error) }
         }
     }
 }
@@ -158,6 +127,8 @@ class ApproveModel(private val repo: HealthRepository, private val now: () -> In
         data object Find : Step
         class Decide(val preview: PairingPreview) : Step
         class Done(val preview: PairingPreview, val words: String?) : Step
+        /** Nothing can be added before all other phones are signed out. */
+        class Others(val preview: PairingPreview) : Step
     }
 
     private val _step = MutableStateFlow<Step>(Step.Find)
@@ -168,12 +139,17 @@ class ApproveModel(private val repo: HealthRepository, private val now: () -> In
 
     /** Each chosen collection, with whether the agent may suggest changes there. Nothing chosen lets nobody in. */
     fun approve(preview: PairingPreview, collections: Set<Collection>, canPropose: Boolean, days: Int?) = act {
-        val grants = if (preview.isAgent) collections.sorted().map { AgentGrant(it, canPropose) } else emptyList()
-        require(!preview.isAgent || grants.isNotEmpty())
-        val expires = days?.takeIf { preview.isAgent }?.let { now().plus(Duration.ofDays(it.toLong())).toEpochMilli() }
-        repo.approvePairing(preview.pairing, grants, expires)
-        _step.value = Step.Done(preview, repo.fingerprint())
+        val grants = collections.sorted().map { AgentGrant(it, canPropose) }
+        require(grants.isNotEmpty())
+        val expires = days?.let { now().plus(Duration.ofDays(it.toLong())).toEpochMilli() }
+        _step.value = try {
+            repo.approvePairing(preview.pairing, grants, expires)
+            Step.Done(preview, repo.fingerprint())
+        } catch (_: AppException.OthersMustSignOut) {
+            Step.Others(preview)
+        }
     }
+    fun again(preview: PairingPreview) { _step.value = Step.Decide(preview) }
 
     fun decline(preview: PairingPreview, done: () -> Unit) = act(done) { repo.declinePairing(preview.pairing) }
 }
@@ -200,24 +176,29 @@ fun ApproveScreen() {
             TextInput(stringResource(R.string.or_type_code), code, { code = it }, capital = KeyboardCapitalization.Characters)
             MainButton(stringResource(R.string.next_step), busy, code.isNotBlank()) { model.find(code) }
         }
-        is ApproveModel.Step.Decide -> ColumnPage(stringResource(if (now.preview.isAgent) R.string.approve_agent_title else R.string.approve_device_title), model::startOver, model) {
+        is ApproveModel.Step.Decide -> ColumnPage(stringResource(R.string.approve_agent_title), model::startOver, model) {
             Decide(now.preview, busy, { collections, propose, days ->
                 scope.launch { if (lock == null || lock.confirm(R.string.confirm_approve)) model.approve(now.preview, collections, propose, days) }
             }) { model.decline(now.preview, nav::back) }
         }
-        is ApproveModel.Step.Done -> ColumnPage(stringResource(if (now.preview.isAgent) R.string.give_words else R.string.compare_words), nav::back, model) {
-            Text(stringResource(if (now.preview.isAgent) R.string.compare_agent_help else R.string.compare_device_help, now.preview.name), style = MaterialTheme.typography.bodyLarge)
+        is ApproveModel.Step.Others -> {
+            val backend = LocalBackend.current
+            val account = viewModel(key = "others") { AccountModel(backend) }
+            SignOutElsewhere(account, R.string.others_before_agent, { account.restart(); model.again(now.preview) }, addPasskey = null, justUsed = false)
+        }
+        is ApproveModel.Step.Done -> ColumnPage(stringResource(R.string.give_words), nav::back, model) {
+            Text(stringResource(R.string.compare_agent_help, now.preview.name), style = MaterialTheme.typography.bodyLarge)
             now.words?.let { Fingerprint(it) }
-            Text(stringResource(if (now.preview.isAgent) R.string.give_words_note else R.string.compare_differ_here), style = MaterialTheme.typography.bodyMedium)
+            Text(stringResource(R.string.give_words_note), style = MaterialTheme.typography.bodyMedium)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(nav::back) { Text(stringResource(R.string.done)) }
-                OutlinedButton({ nav.replace("access") }) { Text(stringResource(R.string.access)) }
+                OutlinedButton({ nav.replace("access") }) { Text(stringResource(R.string.agents)) }
             }
         }
     }
 }
 
-/** The account's six words. Two devices that show the same ones hold the same account. */
+/** The account's six words. An agent that was given them can tell that it reads the right account. */
 @Composable
 fun Fingerprint(words: String, modifier: Modifier = Modifier) = Surface(modifier.fillMaxWidth(), RoundedCornerShape(20.dp), MaterialTheme.colorScheme.primaryContainer) {
     Text(words, Modifier.padding(24.dp), style = MaterialTheme.typography.headlineSmall, fontFamily = FontFamily.Monospace)
@@ -235,21 +216,19 @@ private fun Decide(preview: PairingPreview, busy: Boolean, onApprove: (Set<Colle
             Text(preview.code, style = MaterialTheme.typography.headlineMedium, fontFamily = FontFamily.Monospace)
         }
     }
-    if (preview.isAgent) {
-        Notice(stringResource(R.string.agent_warning), Icons.Rounded.Warning, title = stringResource(R.string.agent_warning_title), serious = true)
-        Text(stringResource(R.string.may_read), style = MaterialTheme.typography.titleMedium)
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Collection.entries.forEachIndexed { i, collection ->
-                Grouped(i, Collection.entries.size) {
-                    SwitchRow(stringResource(collection.label()), collection in collections, { on -> collections = if (on) collections + collection else collections - collection }, support = stringResource(collection.explained()))
-                }
+    Notice(stringResource(R.string.agent_warning), Icons.Rounded.Warning, title = stringResource(R.string.agent_warning_title), serious = true)
+    Text(stringResource(R.string.may_read), style = MaterialTheme.typography.titleMedium)
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Collection.entries.forEachIndexed { i, collection ->
+            Grouped(i, Collection.entries.size) {
+                SwitchRow(stringResource(collection.label()), collection in collections, { on -> collections = if (on) collections + collection else collections - collection }, support = stringResource(collection.explained()))
             }
         }
-        Grouped(0, 1) { SwitchRow(stringResource(R.string.may_propose), propose, { propose = it }, support = stringResource(R.string.may_propose_help)) }
-        Text(stringResource(R.string.access_ends), style = MaterialTheme.typography.titleMedium)
-        Chips(EXPIRY_DAYS, { it == days }, { if (it == null) stringResource(R.string.expires_never) else pluralStringResource(R.plurals.after_days, it, it) }) { days = it }
-        Text(stringResource(R.string.cannot_recall), style = MaterialTheme.typography.bodyMedium)
-    } else Notice(stringResource(R.string.device_warning), Icons.Rounded.Warning, title = stringResource(R.string.device_warning_title), serious = true)
-    MainButton(stringResource(R.string.approve), busy, !preview.isAgent || collections.isNotEmpty()) { onApprove(collections, propose, days) }
+    }
+    Grouped(0, 1) { SwitchRow(stringResource(R.string.may_propose), propose, { propose = it }, support = stringResource(R.string.may_propose_help)) }
+    Text(stringResource(R.string.access_ends), style = MaterialTheme.typography.titleMedium)
+    Chips(EXPIRY_DAYS, { it == days }, { if (it == null) stringResource(R.string.expires_never) else pluralStringResource(R.plurals.after_days, it, it) }) { days = it }
+    Text(stringResource(R.string.cannot_recall), style = MaterialTheme.typography.bodyMedium)
+    MainButton(stringResource(R.string.approve), busy, collections.isNotEmpty()) { onApprove(collections, propose, days) }
     OutlinedButton(onDecline, Modifier.fillMaxWidth(), enabled = !busy) { Text(stringResource(R.string.decline)) }
 }

@@ -50,7 +50,7 @@ The second command copies a running store. Stop `objects` for a moment to be saf
 
 - Restore the objects, then the database with `pg_restore --clean --if-exists`, and test this before you need it.
 - **Deleted records live on in backups.** Decide how long you keep them, delete older ones, and tell your users the period. After a restore, deletions made since the backup have to be repeated.
-- **A restore also undoes freezes and key replacements** made since the backup, so a stolen device gets in again. Tell your users to check. A deleted account is erased 7 days after its deletion, by the running server; one that was past its date in the backup is erased within a minute of the restore.
+- **A restore also undoes every "Sign out everywhere else"** made since the backup, so a stolen device gets in again. Tell your users to repeat it. In the same way, an agent whose access was ended after the backup can read the restored records again until the user next signs in. A deleted account is erased 7 days after its deletion, by the running server; one that was past its date in the backup is erased within a minute of the restore.
 - After a restore, apps report that the log went back. That is intended: they cannot tell a restore from an attack.
 - Keep `.env` in a safe place as well. It is not in these backups.
 

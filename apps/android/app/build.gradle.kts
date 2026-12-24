@@ -1,3 +1,5 @@
+import com.android.build.api.artifact.SingleArtifact
+import java.util.zip.ZipFile
 import javax.inject.Inject
 import org.gradle.process.ExecOperations
 
@@ -59,6 +61,28 @@ abstract class BuildRustLibraries @Inject constructor(private val exec: ExecOper
                     listOf("-P", minSdk.get().toString(), "-o", outputDir.get().asFile.path) +
                     listOf("build", "--release", "-p", "anamnesis-ffi"),
             )
+        }
+    }
+}
+
+/** Proves that the software passkey for tests is in the debug app, and in no release app. */
+abstract class CheckSoftwarePasskey : DefaultTask() {
+    @get:InputFiles @get:PathSensitive(PathSensitivity.RELATIVE) abstract val apps: ConfigurableFileCollection
+    @get:Input abstract val expected: Property<Boolean>
+    @get:Input abstract val marker: Property<String>
+
+    @TaskAction
+    fun check() {
+        val found = apps.asFileTree.files.filter { it.extension == "apk" || it.extension == "aab" }
+        if (found.isEmpty()) throw GradleException("There is no app to check")
+        val wanted = marker.get()
+        for (app in found) {
+            val has = ZipFile(app).use { zip ->
+                val code = zip.entries().asSequence().filter { it.name.endsWith(".dex") }.toList()
+                if (code.isEmpty()) throw GradleException("${app.name} has no code to check")
+                code.any { entry -> String(zip.getInputStream(entry).use { it.readBytes() }, Charsets.ISO_8859_1).contains(wanted) }
+            }
+            if (has != expected.get()) throw GradleException("${app.name}: the software passkey is ${if (has) "in this app. It must not be released." else "missing, so the check itself is broken."}")
         }
     }
 }
@@ -155,11 +179,31 @@ val buildRustLibraries = tasks.register<BuildRustLibraries>("buildRustLibraries"
     targetDir = cargoTarget
     mustRunAfter(generateBindings)
 }
+val softwarePasskeyChecks = mutableListOf<TaskProvider<CheckSoftwarePasskey>>()
 androidComponents.onVariants { variant ->
     variant.sources.kotlin?.addGeneratedSourceDirectory(generateBindings, GenerateBindings::outputDir)
     if (variant.flavorName == "real") {
         variant.sources.jniLibs?.addGeneratedSourceDirectory(buildRustLibraries, BuildRustLibraries::outputDir)
+        val release = variant.buildType == "release"
+        fun checks(what: String, app: Provider<out FileSystemLocation>) = tasks.register<CheckSoftwarePasskey>("checkSoftwarePasskeyIn${what}Real${if (release) "Release" else "Debug"}") {
+            apps.from(app)
+            expected = !release
+            marker = "anamnesis-software-passkey-for-debug-builds-only"
+        }.also { softwarePasskeyChecks.add(it) }
+        val apk = checks("Apk", variant.artifacts.get(SingleArtifact.APK))
+        // Building an app to give away always runs the check on it.
+        if (release) {
+            val bundle = checks("Bundle", variant.artifacts.get(SingleArtifact.BUNDLE))
+            tasks.configureEach {
+                if (name == "assembleRealRelease") dependsOn(apk)
+                if (name == "bundleRealRelease") dependsOn(bundle)
+            }
+        }
     }
+}
+tasks.register("checkSoftwarePasskey") {
+    description = "Looks into the finished real apps: the software passkey may only be in the debug one."
+    dependsOn(provider { softwarePasskeyChecks.filter { "Apk" in it.name } })
 }
 
 dependencies {
@@ -176,6 +220,7 @@ dependencies {
     implementation(libs.core.ktx)
     implementation(libs.biometric)
     implementation(libs.glance.appwidget)
+    implementation(libs.work)
     implementation(libs.glance.material3)
     implementation(libs.camera.camera2)
     implementation(libs.camera.lifecycle)
@@ -192,6 +237,7 @@ dependencies {
     testImplementation(platform(libs.compose.bom))
     testImplementation(libs.compose.test)
     testImplementation(libs.junit.ext)
+    testImplementation(libs.work.testing)
     testImplementation(libs.robolectric)
     testImplementation(libs.roborazzi)
     testImplementation(libs.roborazzi.compose)

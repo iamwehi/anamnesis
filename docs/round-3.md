@@ -1,5 +1,7 @@
 # Round 3: recovering from a stolen device
 
+> **Changed on 2026-12-24:** accounts use passkeys only. [accounts.md](accounts.md) wins where this document disagrees.
+
 Status: design ready to build, 2026-12-23, except the two points marked **waiting for the user** in section 9. It adds to `contracts.md` and `round-2.md` and wins where they differ. Apart from the crypto functions in section 3, nothing here is built or tested yet.
 
 **Goal:** after a device is stolen while unlocked, the user can lock the thief out of everything written from then on, without starting a new account.

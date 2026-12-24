@@ -267,8 +267,32 @@ impl io::Write for Buffer {
     }
 }
 
+/// Everything that the database holds, as text.
+async fn everything_stored(server: &TestServer) -> String {
+    let tables: Vec<(String,)> = sqlx::query_as(
+        "SELECT table_name::text FROM information_schema.tables WHERE table_schema = 'public'",
+    )
+    .fetch_all(server.database())
+    .await
+    .unwrap();
+    assert!(tables.len() > 10);
+    let mut all = String::new();
+    for (table,) in tables {
+        let sql = sqlx::AssertSqlSafe(format!("SELECT to_jsonb(t)::text FROM {table} t"));
+        let rows: Vec<(String,)> = sqlx::query_as(sql)
+            .fetch_all(server.database())
+            .await
+            .unwrap();
+        for (row,) in rows {
+            all += &format!("{table} {row}\n");
+        }
+    }
+    all
+}
+
+/// Requests as phones send them, with a user agent and through a proxy that adds the address.
 #[tokio::test(flavor = "multi_thread")]
-async fn logs_hold_no_ids_tokens_or_queries() {
+async fn tables_and_logs_hold_nothing_about_devices() {
     let buffer = Buffer::default();
     let writer = buffer.clone();
     // For the whole test program, at the most detailed level that the server offers.
@@ -277,27 +301,103 @@ async fn logs_hold_no_ids_tokens_or_queries() {
         .with_env_filter("off,anamnesis_server=trace")
         .with_writer(move || writer.clone())
         .init();
-    let server = TestServer::start().await;
-    let account = Account::create(&server).await;
-    let version = account.version(&account.device, "general", None);
-    account.http.push_one(&account.device.token, &version).await;
-    crate::blobs::put(
-        &account.http,
-        &account.device.token,
-        "blob-in-path",
-        "general",
-        vec![1],
-    )
-    .await;
+    let server = TestServer::start_with(|c| c.trusted_proxies = 1).await;
+    let mut headers = reqwest::header::HeaderMap::new();
+    headers.insert("x-forwarded-for", "203.0.113.77".parse().unwrap());
+    headers.insert("sec-ch-ua-model", "\"Pixel 9 Pro\"".parse().unwrap());
+    let phone = reqwest::Client::builder()
+        .user_agent("Anamnesis/1.0 (Android 16; Pixel 9 Pro; Anna's phone)")
+        .default_headers(headers)
+        .build()
+        .unwrap();
+    let http = Http {
+        client: phone,
+        ..Http::new(&server)
+    };
+
+    // Sign up and set up with a real passkey. The phone says how it is connected.
+    let start: PasskeyStart = http.post("/passkey/register/start", "", &()).await.ok();
+    let (passkey, credential) = SoftPasskey::register(&start, &server.url);
+    let body = json!({ "ceremony": start.ceremony, "credential": credential });
+    let session: Session = http.post("/passkey/register/finish", "", &body).await.ok();
+    let (mut account, setup) = Account::prepare_for(&server, session).await;
+    account.http = http.clone();
+    account.set_up(&setup).await.ok::<AccountState>();
+    account.current = Some(setup.manifest);
+    let device = &mut account.device;
+    let session: Session = http.login(&device.id, &device.secret).await.ok();
+    device.token = session.token;
+    // A device with a name does not get in.
+    let mut named = cert(
+        &account.id,
+        &Principal::new(),
+        PrincipalKind::Device,
+        vec![],
+    );
+    named.name = "Anna's phone".into();
+    let update = account.next_update(vec![account.key.sign_cert(&named)], vec![], vec![]);
+    http.post("/account/update", &account.passkey_token, &update)
+        .await
+        .fails(400, "bad_cert");
+
+    // Then everything a phone does.
+    account.add(PrincipalKind::Device, vec![]).await;
     account
-        .http
-        .get("/pairings?prefix=QUERY1", &account.device.token)
+        .add(PrincipalKind::Agent, vec![grant("general", Access::Read)])
         .await;
+    let login: PasskeyStart = http.post("/passkey/login/start", "", &()).await.ok();
+    let body = json!({ "ceremony": login.ceremony, "credential": passkey.login(&login) });
+    http.post("/passkey/login/finish", "", &body)
+        .await
+        .ok::<Session>();
+    for path in ["/passkey/login/start", "/passkey/register/start"] {
+        http.post(path, "", &()).await.ok::<PasskeyStart>();
+    }
+    http.post("/passkey/add/start", &account.passkey_token, &())
+        .await
+        .ok::<PasskeyStart>();
+    http.post("/auth/challenge", "", &())
+        .await
+        .ok::<Challenge>();
+    let version = account.version(&account.device, "general", None);
+    let token = account.device.token.clone();
+    http.push_one(&token, &version).await;
+    for blob in ["blob-in-path", "gone"] {
+        crate::blobs::put(&http, &token, blob, "general", vec![1]).await;
+    }
+    http.delete("/blobs/gone?collection=general", &token).await;
+    http.get("/pairings?prefix=QUERY1", &token).await;
+    http.post("/account/hold", &account.passkey_token, &())
+        .await;
+
     let log = String::from_utf8(buffer.0.lock().unwrap().clone()).unwrap();
     assert!(
         log.contains("\"route\":\"/v1/blobs/{id}\"") && log.contains("\"status\":200"),
         "{log}"
     );
+    let stored = everything_stored(&server).await;
+    assert!(stored.contains(&account.device.id) && stored.contains("blob-in-path"));
+    for word in [
+        "Pixel",
+        "Android",
+        "Anna",
+        "phone",
+        "203.0.113",
+        "127.0.0.1",
+        "internal",
+        "hybrid",
+        "user_agent",
+        "user-agent",
+        "reqwest",
+        "platform",
+        "model",
+        "last_used",
+    ] {
+        let line = stored.lines().find(|line| line.contains(word));
+        assert_eq!(line, None, "{word}");
+        // The log has a level called so in no case, but "internal" is an error code there.
+        assert!(word == "internal" || !log.contains(word), "{word}");
+    }
     for secret in [
         &account.id,
         &account.device.id,
@@ -307,7 +407,7 @@ async fn logs_hold_no_ids_tokens_or_queries() {
     ] {
         assert!(!log.contains(secret.as_str()));
     }
-    for secret in ["blob-in-path", "QUERY1", "127.0.0.1", "?"] {
+    for secret in ["blob-in-path", "QUERY1", "?"] {
         assert!(!log.contains(secret), "{secret}");
     }
 }

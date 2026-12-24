@@ -7,3 +7,7 @@ build/
 local.properties
 *.xcuserstate
 DerivedData/
+
+# Pictures that the test scripts draw again
+/apps/ios/screens/
+/apps/android/e2e/screens/

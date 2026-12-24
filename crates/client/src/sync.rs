@@ -1,14 +1,15 @@
 //! Sync. The server is not trusted: every page is checked before any of it is stored.
-use crate::{Client, client::*, db, http::{Payload, Route}, keys::*, types::*};
+use crate::{Client, account::Fresh, client::*, db, http::{Payload, Route}, keys::*, types::*};
 use anamnesis_core::model::{AuthorKind, Record, RecordState};
 use anamnesis_crypto as crypto;
-use anamnesis_protocol::{AccountState, B64, LogEntry, LogItem, Manifest, PrincipalCert, PrincipalKind, PullResponse, PurgedVersion, PushOutcome, PushRequest, PushResponse, SealedVersion, SignedCert, SignedManifest, SignedRevocation, Tombstone};
+use anamnesis_protocol::{AccountState, B64, LogEntry, LogItem, Manifest, PrincipalCert, PrincipalKind, PullResponse, KeyCopies, PurgedVersion, PushOutcome, PushRequest, PushResponse, SealedVersion, SignedCert, SignedManifest, SignedRevocation, Tombstone};
 use reqwest::Method;
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 use std::{cell::Cell, collections::HashSet};
 
 const PAGE: &str = "500";
+const FILES: &str = "1000";
 const MAX_PUSH: usize = 100;
 const MAX_PUSH_BYTES: usize = 4 << 20;
 
@@ -31,15 +32,14 @@ struct Plain<R> {
     seen_manifest: B64,
     seen_seq: u64,
     seen_hash: B64,
-    /// Only on versions copied from another account of the user: how many there will be in all, so that
-    /// nobody takes half of a copy for the whole.
+    /// `db::IMPORTED` or `db::WITHDRAWN`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    copy_total: Option<u32>,
+    made: Option<String>,
     record: R,
 }
 
 /// The server no longer shows what it, or the account, showed before. Trying again does not help.
-const LOG_CHANGED: [&str; 5] = [
+pub(crate) const LOG_CHANGED: [&str; 5] = [
     "the server changed its log",
     "the server lost records that it had before",
     "the log is not the one that the account signed",
@@ -51,10 +51,8 @@ pub(crate) fn tampered(m: &str) -> ClientError {
 }
 
 /// Checks that an account state is complete and signed: the certs and revocations are exactly the
-/// ones that its manifest lists. `known` is the last manifest accepted. `recovery` is the recovery key
-/// seen before, and is filled in the first time: it never changes, because whoever steals the account
-/// key could otherwise lock the user out.
-pub(crate) fn verify_state(state: &AccountState, account: &str, sign_public: &str, known: Option<&SignedManifest>, recovery: &mut Option<String>) -> Result<Manifest> {
+/// ones that its manifest lists. `known` is the last manifest accepted.
+pub(crate) fn verify_state(state: &AccountState, account: &str, sign_public: &str, known: Option<&SignedManifest>) -> Result<Manifest> {
     if state.account != account || state.account_sign_public != sign_public {
         return Err(tampered("the server sent another account"));
     }
@@ -77,12 +75,8 @@ pub(crate) fn verify_state(state: &AccountState, account: &str, sign_public: &st
         return Err(tampered("the list of devices and agents is not the signed one"));
     }
     let mut principals = HashSet::new();
-    let mut spares = Vec::new();
     for c in &state.certs {
         let cert = crypto::verify_cert(sign_public, c).map_err(|_| tampered("a certificate is not signed by the account"))?;
-        if cert.kind == PrincipalKind::Recovery {
-            spares.push((cert.principal.clone(), recovery_pin(&cert)));
-        }
         if cert.account != account || cert.principal == crypto::ACCOUNT_PRINCIPAL || !principals.insert(cert.principal) {
             return Err(tampered("a certificate does not fit the account"));
         }
@@ -92,33 +86,17 @@ pub(crate) fn verify_state(state: &AccountState, account: &str, sign_public: &st
         if r.account != account || !principals.contains(&r.principal) {
             return Err(tampered("a revocation does not fit the account"));
         }
-        spares.retain(|(principal, _)| *principal != r.principal);
-    }
-    let [(_, spare)] = spares.as_slice() else {
-        return Err(tampered("the account does not have exactly one recovery key"));
-    };
-    if recovery.get_or_insert_with(|| spare.clone()) != spare {
-        return Err(tampered("the recovery key was replaced"));
     }
     Ok(manifest)
 }
-/// What a device remembers of the recovery key.
-pub(crate) fn recovery_pin(cert: &PrincipalCert) -> String {
-    format!("{} {} {}", cert.principal, cert.sign_public, cert.kem_public)
-}
-
 /// Verifies and stores an account state. Returns the keys it leaves this principal with.
 pub(crate) fn absorb_state(tx: &Transaction, me: &Me, state: &AccountState) -> Result<(Manifest, Keyring)> {
     let known = known_manifest(tx)?;
-    let mut recovery = db::meta(tx, "recovery")?;
-    let manifest = verify_state(state, &me.account, &me.account_sign_public, known.as_ref(), &mut recovery)?;
-    db::set_meta(tx, "recovery", recovery.as_deref())?;
+    let manifest = verify_state(state, &me.account, &me.account_sign_public, known.as_ref())?;
+    // A cert cannot change: the signed lists only grow, and each principal is in them once.
     for c in &state.certs {
         let cert = crypto::verify_cert(&me.account_sign_public, c).map_err(|_| tampered("a certificate is not signed by the account"))?;
         tx.execute("INSERT OR IGNORE INTO certs (principal, cert) VALUES (?1, ?2)", params![cert.principal, c.cert])?;
-        if db::cert(tx, &cert.principal)?.as_ref() != Some(&cert) {
-            return Err(tampered("a certificate has changed"));
-        }
     }
     for r in &state.revocations {
         let r = crypto::verify_revocation(&me.account_sign_public, r).map_err(|_| tampered("a revocation is not signed by the account"))?;
@@ -133,6 +111,11 @@ pub(crate) fn absorb_state(tx: &Transaction, me: &Me, state: &AccountState) -> R
     let cert = db::cert(tx, &me.principal)?.ok_or_else(|| tampered("this device or agent is not in the account"))?;
     let ring = Keyring::load(tx, me)?;
     ring.check(&manifest, |c| db::may_read(&cert, c))?;
+    if let Some(key) = &me.account_key {
+        let copies = Keyring::open_account_copies(key, &me.account, &state.wrapped_keys, &manifest);
+        let bad = copies.missing(&manifest).len();
+        db::set_meta(tx, "bad_copies", (bad > 0).then(|| bad.to_string()).as_deref())?;
+    }
 
     let hash = crypto::manifest_hash(&state.manifest);
     let mut epochs = vec![(manifest.epoch, &hash)];
@@ -141,9 +124,6 @@ pub(crate) fn absorb_state(tx: &Transaction, me: &Me, state: &AccountState) -> R
     }
     for (epoch, hash) in epochs {
         tx.execute("INSERT OR IGNORE INTO manifests (epoch, hash) VALUES (?1, ?2)", params![epoch, hash])?;
-        if manifest_at(tx, epoch)?.as_ref() != Some(hash) {
-            return Err(tampered("two different account states have the same number"));
-        }
     }
     let text = serde_json::to_string(&state.manifest).map_err(|_| ClientError::Other("the account state cannot be stored".into()))?;
     db::set_meta(tx, "manifest", Some(&text))?;
@@ -188,17 +168,34 @@ impl NextState<'_> {
 /// How the client judges one version.
 struct Judged {
     data: Option<Record>,
+    made: Option<String>,
     problem: Option<(&'static str, String)>,
     /// A later account state may settle the problem, so the sealed version is kept to look again.
     later: bool,
 }
 impl Judged {
     fn refuse(kind: &'static str, why: &str) -> Self {
-        Self { data: None, problem: Some((kind, why.into())), later: false }
+        Self { data: None, made: None, problem: Some((kind, why.into())), later: false }
     }
     fn refuse_for_now(kind: &'static str, why: &str) -> Self {
         Self { later: true, ..Self::refuse(kind, why) }
     }
+}
+
+/// A file as the server lists it.
+#[derive(Deserialize)]
+pub(crate) struct StoredBlob {
+    pub id: String,
+    pub collection: String,
+    /// What its uploader said. A thief can say anything, but only about files of their own.
+    pub record: Option<String>,
+    pub size: u64,
+    pub key_version: u32,
+}
+#[derive(Deserialize)]
+struct BlobPage {
+    blobs: Vec<StoredBlob>,
+    has_more: bool,
 }
 
 /// Some entries, inside one transaction. Any error drops all of them.
@@ -210,8 +207,6 @@ struct Page<'a> {
     reloaded: bool,
     /// Set when reloading the account may help.
     reload: &'a Cell<bool>,
-    /// The `copy_total` of the version judged last.
-    copied: Cell<Option<u32>>,
 }
 impl Page<'_> {
     fn missing(&self, m: &str) -> ClientError {
@@ -240,9 +235,10 @@ impl Page<'_> {
         }
         match &entry.item {
             LogItem::Version { sealed } => self.version(entry, sealed)?,
-            LogItem::Purged { purged } => self.purged(purged)?,
+            LogItem::Purged { purged } => self.purged(entry, purged)?,
             LogItem::Deleted { tombstone } => self.deleted(entry, tombstone)?,
         }
+        self.tx.execute("INSERT OR IGNORE INTO authors (principal) VALUES (?1)", [author_of(&entry.item)])?;
         self.tx.execute("INSERT INTO chain (seq, hash) VALUES (?1, ?2)", params![entry.seq, entry.hash])?;
         Ok(())
     }
@@ -266,31 +262,35 @@ impl Page<'_> {
         if !follows {
             return Err(tampered("a record's history does not fit together"));
         }
+        let own = db::version_by_id(self.tx, &sealed.version_id)?;
+        if own.is_none() && !queued.is_empty() {
+            // Written here at the same time as this one. Kept until the user picks (rule 4), and out of the way of
+            // the rules: after a restore two phones may both write a record anew.
+            self.tx.execute(
+                "UPDATE versions SET branch = 1, against = ?2 WHERE record = ?1 AND branch = 0 AND seq IS NULL",
+                params![sealed.record, sealed.version_id],
+            )?;
+            db::refresh_record(self.tx, &sealed.record)?;
+        }
         let judged = self.judge(sealed, &author, &stored, entry.seq, Some(entry.uploaded_at))?;
-        note_copy(self.tx, self.copied.take())?;
 
-        if let Some(mine) = db::version_by_id(self.tx, &sealed.version_id)? {
+        if let Some(mine) = own {
             // Our own upload came back. Its content must be what this device wrote.
             if mine.seq.is_some() || sealed.author != self.me.principal || mine.data.is_none() || mine.data != judged.data {
                 return Err(tampered("a version this device wrote came back changed"));
             }
-            self.tx.execute("UPDATE versions SET seq = ?2, uploaded_at = ?3, refused = NULL WHERE n = ?1", params![mine.n, entry.seq, entry.uploaded_at])?;
+            self.tx.execute("UPDATE versions SET seq = ?2, refused = NULL WHERE n = ?1", params![mine.n, entry.seq])?;
             return Ok(());
         }
         if let Some(mine) = queued.last() {
-            // Written here at the same time as this one. Kept until the user picks (rule 4), unless
-            // both say the same.
+            // Nothing to pick when both say the same.
             let same = match (&mine.data, &judged.data) {
-                (Some(a), Some(b)) if judged.problem.is_none() => {
-                    let (x, y) = (&a.envelope, &b.envelope);
-                    a.body == b.body && x.state == y.state && x.source == y.source && x.documents == y.documents && x.note == y.note
-                }
+                (Some(a), Some(b)) if judged.problem.is_none() => says_the_same(a, b),
                 _ => false,
             };
-            self.tx.execute(
-                "UPDATE versions SET branch = ?2, against = ?3 WHERE record = ?1 AND branch = 0 AND seq IS NULL",
-                params![sealed.record, if same { 2 } else { 1 }, sealed.version_id],
-            )?;
+            if same {
+                self.tx.execute("UPDATE versions SET branch = 2 WHERE against = ?1 AND branch = 1", [&sealed.version_id])?;
+            }
         }
         if judged.problem.as_ref().is_some_and(|p| p.0 == "seen") {
             // Outlives the record, which that device could delete.
@@ -309,43 +309,58 @@ impl Page<'_> {
                 problem: judged.problem,
                 sealed: judged.later.then_some(sealed),
                 data: judged.data.as_ref(),
+                uploaded_at: Some(entry.uploaded_at),
             },
         )?;
-        self.tx.execute("UPDATE versions SET uploaded_at = ?2 WHERE version_id = ?1", params![sealed.version_id, entry.uploaded_at])?;
+        db::set_made(self.tx, &sealed.version_id, judged.made.as_deref())?;
         db::refresh_record(self.tx, &sealed.record)
     }
 
     /// `earlier` is the history before this version. An error means tampering; a problem means that
     /// the version is kept and not trusted.
     fn judge(&self, sealed: &SealedVersion, author: &PrincipalCert, earlier: &[db::VersionRow], seq: u64, uploaded_at: Option<i64>) -> Result<Judged> {
-        if !self.had_access(author, seq)? {
-            return Ok(Judged::refuse("trust", "written after its author's access was revoked, or the revocation was dated too early"));
-        }
         if !db::may_write(author, &sealed.collection) {
             return Ok(Judged::refuse("trust", "its author may not write in this collection"));
+        }
+        if !self.had_access(author, seq)? {
+            const WHY: &str = "written after its author's access was revoked, or the revocation was dated too early";
+            // Only on a server that was restored from a backup. It may be a phone of the user that knew nothing of it, so
+            // the user can look at it (`late_entries`).
+            let judged = self.content(sealed, author, earlier, seq, true)?;
+            return Ok(match judged.problem.as_ref().map(|p| p.0) {
+                None => Judged { problem: Some(("cut", WHY.into())), ..judged },
+                Some("junk" | "key") => Judged::refuse("junk", WHY),
+                Some(_) => Judged::refuse("trust", WHY),
+            });
         }
         if let (Some(at), Some(end)) = (uploaded_at, author.expires_at)
             && at > end
         {
             return Ok(Judged::refuse("trust", "written after its author's access ended"));
         }
+        self.content(sealed, author, earlier, seq, false)
+    }
+    fn content(&self, sealed: &SealedVersion, author: &PrincipalCert, earlier: &[db::VersionRow], seq: u64, late: bool) -> Result<Judged> {
         let Some(key) = self.ring.get(&sealed.collection, sealed.key_version) else {
+            // The signed list of keys was checked: one between others that is not here is lost for good.
+            if self.ring.latest(&sealed.collection).is_some_and(|(newest, _)| sealed.key_version < newest) {
+                return Ok(Judged::refuse("junk", "it cannot be decrypted"));
+            }
             // A newer key means a newer account state.
             return if self.reloaded { Ok(Judged::refuse_for_now("key", "its encryption key has not arrived")) } else { Err(self.missing("an encryption key is missing")) };
         };
         let Ok(plain) = crypto::open_version(sealed, key, &author.sign_public) else {
-            return Ok(Judged::refuse("trust", "it cannot be decrypted"));
+            return Ok(Judged::refuse("junk", "it cannot be decrypted"));
         };
         let plain = zeroize::Zeroizing::new(plain);
         let Ok(plain) = serde_json::from_slice::<Plain<Record>>(&plain) else {
             return Ok(Judged::refuse("trust", "its content cannot be read"));
         };
         let from_agent = author.kind == PrincipalKind::Agent;
-        let copied = plain.copy_total.filter(|_| !from_agent);
-        self.copied.set(copied);
         if !from_agent && let Some(refused) = self.check_seen(&plain, seq)? {
             return Ok(refused);
         }
+        let made = plain.made.filter(|_| !from_agent);
         let mut record = plain.record;
         let e = &record.envelope;
         let header_fits = e.id == sealed.record
@@ -363,8 +378,8 @@ impl Page<'_> {
         }
         let kind = if from_agent { AuthorKind::Agent } else { AuthorKind::Device };
         // An agent sees only part of the records, so a reference may look broken to it. The devices judge.
-        let broken = if self.me.is_agent() { None } else { db::check_stored(self.tx, &record, db::base(earlier).as_ref(), kind, copied.is_some())? };
-        Ok(Judged { problem: broken.map(|v| ("rule", crate::records::describe(&v))), data: Some(record), later: false })
+        let broken = if self.me.is_agent() { None } else { db::check_stored(self.tx, &record, db::base_for(earlier, &record, kind).as_ref(), kind, late)? };
+        Ok(Judged { problem: broken.map(|v| ("rule", crate::records::describe(&v))), data: Some(record), made, later: false })
     }
 
     /// Another device's view of the log and the account must be the one the server shows us. If not,
@@ -389,14 +404,18 @@ impl Page<'_> {
     }
 
     /// Counts only with a tombstone, which comes later in the log.
-    fn purged(&self, p: &PurgedVersion) -> Result<()> {
+    fn purged(&self, entry: &LogEntry, p: &PurgedVersion) -> Result<()> {
         let author = self.author(&p.author)?;
         if p.account != self.me.account || crypto::verify_purged(p, &author.sign_public).is_err() {
             return Err(tampered("a deleted version has a bad signature"));
         }
+        if !self.had_access(&author, entry.seq)? {
+            // It never counted, so nothing has to explain it. Whoever wrote it still has it.
+            self.tx.execute("DELETE FROM carried WHERE version_id = ?1 AND NOT own", [&p.version_id])?;
+            return Ok(());
+        }
         self.tx.execute("INSERT OR IGNORE INTO purged (record, collection) VALUES (?1, ?2)", [&p.record, &p.collection])?;
-        // It may have been a copied one.
-        add_copies(self.tx, 1)
+        Ok(())
     }
 
     fn deleted(&self, entry: &LogEntry, t: &Tombstone) -> Result<()> {
@@ -405,14 +424,27 @@ impl Page<'_> {
             return Err(tampered("a deletion was not signed by a device"));
         }
         if !self.had_access(&author, entry.seq)? {
-            // Does not count. If the server deleted anything for it, `finish` reports that.
+            // Does not count, but the server has erased the content. What is readable here is written again: with that
+            // revocation the server let go of the ID, too.
+            self.tx.execute(
+                "INSERT INTO carried (record, version_id, branch, previous, json, made, own)
+                 SELECT record, version_id, branch, json ->> '$.envelope.previous', json, made, 1 FROM versions
+                 WHERE record = ?1 AND problem IS NULL AND branch IN (0, 1) AND json IS NOT NULL
+                   AND version_id NOT IN (SELECT version_id FROM carried) ORDER BY n",
+                [&t.record],
+            )?;
+            self.tx.execute("INSERT OR IGNORE INTO erased (record) SELECT DISTINCT record FROM purged WHERE record = ?1", [&t.record])?;
+            for sql in ["DELETE FROM versions WHERE record = ?1", "DELETE FROM purged WHERE record = ?1", "DELETE FROM records WHERE id = ?1"] {
+                self.tx.execute(sql, [&t.record])?;
+            }
+            // This phone had obeyed it.
+            self.tx.execute("DELETE FROM deleted_before WHERE record = ?1 AND author = ?2", [&t.record, &t.author])?;
             return Ok(());
         }
         if db::main_line(self.tx, &t.record)?.first().is_some_and(|r| r.collection != t.collection) {
             return Err(tampered("a deletion names the wrong collection"));
         }
-        db::purge(self.tx, &t.record, &t.collection, false)?;
-        db::set_deleted_by(self.tx, &t.record, &t.author, entry.uploaded_at)
+        db::purge(self.tx, &t.record, &t.collection, &t.author, t.author == self.me.principal)
     }
 }
 
@@ -421,6 +453,17 @@ fn signed_head(db: &Connection, me: &Me) -> Result<Option<(u64, String)>> {
     let Some(m) = known_manifest(db)?.filter(|_| !me.is_agent()) else { return Ok(None) };
     let m = crypto::verify_signed_manifest(&me.account_sign_public, &m).map_err(|_| tampered("the account state is not signed by the account"))?;
     Ok(Some((m.log_seq, m.log_hash)))
+}
+pub(crate) fn says_the_same(a: &Record, b: &Record) -> bool {
+    let (x, y) = (&a.envelope, &b.envelope);
+    a.body == b.body && x.state == y.state && x.source == y.source && x.documents == y.documents && x.note == y.note
+}
+pub(crate) fn author_of(item: &LogItem) -> &str {
+    match item {
+        LogItem::Version { sealed } => &sealed.author,
+        LogItem::Purged { purged } => &purged.author,
+        LogItem::Deleted { tombstone } => &tombstone.author,
+    }
 }
 /// Whether some deleted versions have no tombstone yet. Such entries are not stored: the server could
 /// leave it at that.
@@ -445,15 +488,6 @@ fn finish(db: &Connection, me: &Me, end: bool) -> Result<()> {
     if me.is_agent() {
         return Ok(());
     }
-    // Before it joined again, this device saw this.
-    if let Some((seq, hash)) = db::meta(db, "seen")?.as_deref().and_then(|s| s.split_once(' ')) {
-        match db::chain_at(db, seq.parse().unwrap_or(u64::MAX))? {
-            Some(here) if here == hash => db::set_meta(db, "seen", None)?,
-            Some(_) => return Err(tampered("the server changed its log")),
-            None if end => return Err(tampered("the server lost records that it had before")),
-            None => {}
-        }
-    }
     let mut signed: Vec<(u64, String)> = signed_head(db, me)?.into_iter().collect();
     let mut q = db.prepare_cached("SELECT log_seq, log_hash FROM revocations")?;
     signed.extend(q.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?);
@@ -467,24 +501,23 @@ fn finish(db: &Connection, me: &Me, end: bool) -> Result<()> {
     Ok(())
 }
 
-fn add_copies(db: &Connection, more: i64) -> Result<()> {
-    let seen = db::meta_i64(db, "copy_seen")?.unwrap_or(0) + more;
-    db::set_meta(db, "copy_seen", Some(&seen.to_string()))
+/// After it became another principal, until the log was read again.
+fn carried(db: &Connection) -> Result<Option<String>> {
+    let any: bool = db.query_row("SELECT EXISTS (SELECT 1 FROM carried)", [], |r| r.get(0))?;
+    Ok(any.then(|| "the records of this device are kept, and come back when the next sync has finished".into()))
 }
-fn note_copy(db: &Connection, total: Option<u32>) -> Result<()> {
-    let Some(total) = total else { return Ok(()) };
-    db::set_meta(db, "copy_total", Some(&total.to_string()))?;
-    add_copies(db, 1)
+/// Whoever holds the account key can store a false copy of a new key. The devices can still read, but a new
+/// one cannot.
+fn bad_copies(db: &Connection) -> Result<Option<String>> {
+    let bad = db::meta_i64(db, "bad_copies")?.unwrap_or(0);
+    Ok((bad > 0).then(|| {
+        format!("a new phone could not open {bad} of the account's encryption keys. This one can, but could not repair it yet. Keep this phone. A stolen phone may have caused this: if so, sign out everywhere else on this one")
+    }))
 }
-/// A warning while the account is still being filled from another one.
-fn half_copied(db: &Connection) -> Result<Option<String>> {
-    let seen = db::meta_i64(db, "copy_seen")?.unwrap_or(0);
-    let total = db::meta_i64(db, "copy_total")?.unwrap_or(0);
-    // The device that copies knows, and shows its progress.
-    let missing = seen < total && db::meta(db, "copying")?.is_none();
-    Ok(missing.then(|| format!("this account is not complete: {seen} of {total} record versions were copied from the old account. Continue the move on the device where it was started, and keep the old account")))
+fn missing_files(db: &Connection) -> Result<Option<String>> {
+    let missing = db::meta_i64(db, "files_missing")?.unwrap_or(0);
+    Ok((missing > 0).then(|| format!("{missing} document file(s) are missing on the server and on this device. Another of your phones may still have them: open the app there")))
 }
-
 /// Followed by the ID of a device whose claims did not fit.
 const SUSPECT: &str = "suspect:";
 /// The claim turned out to be true, or to be false after all.
@@ -493,26 +526,20 @@ fn settle_suspects(tx: &Transaction, sealed: Option<&SealedVersion>, kind: Optio
     let suspect = kind == Some("seen") || tx.query_row("SELECT EXISTS (SELECT 1 FROM versions WHERE author = ?1 AND problem_kind = 'seen')", [author], |r| r.get(0))?;
     db::set_meta(tx, &format!("{SUSPECT}{author}"), suspect.then_some(""))
 }
-/// A warning about the devices whose claims did not fit, until they are removed.
-fn suspects(db: &Connection, me: &Me) -> Result<Option<String>> {
-    let mut names = Vec::new();
+/// A warning about devices whose claims did not fit, until their access ends.
+fn suspects(db: &Connection) -> Result<Option<String>> {
     for c in db::certs(db)? {
         if db::meta(db, &format!("{SUSPECT}{}", c.principal))?.is_some() && db::revoked_after(db, &c.principal)?.is_none() {
-            names.push(format!("“{}”", crate::client::shown_name(&c.name)));
+            return Ok(Some("records from one of the user's phones do not fit what was shown here, and were refused: either that phone or the server is not honest. If a phone was lost or stolen, sign out everywhere else".into()));
         }
     }
-    if names.is_empty() {
-        return Ok(None);
-    }
-    // An agent could take a device's name for an instruction.
-    let who = if me.is_agent() { "a device".into() } else { names.join(", ") };
-    Ok(Some(format!("records from {who} do not fit what this device was shown, and were refused: either that device or the server is not honest. If it was lost or stolen, remove it")))
+    Ok(None)
 }
 
 /// Looks again at versions whose problem may have gone: a key or a related record has arrived.
 fn recheck(tx: &Transaction, me: &Me, ring: &Keyring) -> Result<()> {
     let reload = Cell::new(false);
-    let page = Page { tx, me, ring, reloaded: true, reload: &reload, copied: Cell::new(None) };
+    let page = Page { tx, me, ring, reloaded: true, reload: &reload };
     for _ in 0..8 {
         let mut settled = false;
         for row in db::versions(tx, "branch = 0 AND problem_kind IN ('rule', 'key', 'seen') ORDER BY n", [])? {
@@ -525,25 +552,21 @@ fn recheck(tx: &Transaction, me: &Me, ring: &Keyring) -> Result<()> {
                 }
                 (None, Some(data)) => {
                     let kind = if row.agent { AuthorKind::Agent } else { AuthorKind::Device };
-                    let broken = db::check_stored(tx, &data, db::base(&earlier).as_ref(), kind, false)?;
-                    Judged { problem: broken.map(|v| ("rule", crate::records::describe(&v))), data: Some(data), later: false }
+                    let broken = db::check_stored(tx, &data, db::base_for(&earlier, &data, kind).as_ref(), kind, false)?;
+                    Judged { problem: broken.map(|v| ("rule", crate::records::describe(&v))), data: Some(data), made: row.made, later: false }
                 }
                 (None, None) => continue,
             };
-            let copied = page.copied.take();
             let kind = judged.problem.as_ref().map(|p| p.0);
             if kind == row.problem_kind.as_deref() {
                 continue;
             }
             settled = true;
-            if row.problem_kind.as_deref() == Some("key") {
-                // Read for the first time.
-                note_copy(tx, copied)?;
-            }
             tx.execute(
                 "UPDATE versions SET problem_kind = ?2, problem = ?3, json = ?4, sealed = CASE WHEN ?5 THEN sealed END WHERE n = ?1",
                 params![row.n, kind, judged.problem.as_ref().map(|p| &p.1), judged.data.as_ref().map(db::to_json).transpose()?, judged.later],
             )?;
+            db::set_made(tx, &row.version_id, judged.made.as_deref())?;
             settle_suspects(tx, row.sealed.as_ref(), kind)?;
             db::refresh_record(tx, &row.record)?;
         }
@@ -571,17 +594,13 @@ impl Client {
                    WHERE n.record = v.record AND n.branch = 0 AND n.version > v.version AND n.problem IS NULL))
                    OR (problem IS NULL AND refused IS NOT NULL AND seq IS NULL))",
             )?;
-            let suspects = match self.member() {
-                Some(me) => suspects(db, &me)?,
-                None => None,
-            };
             let backdated = count(db, &format!("SELECT count(*) FROM ({})", db::BACKDATED))?;
             let untrusted = untrusted + backdated;
             Ok(SyncStatus {
                 last_synced: db::meta_i64(db, "last_synced")?,
-                waiting: count(db, "SELECT (SELECT count(*) FROM versions WHERE seq IS NULL AND branch = 0) + (SELECT count(*) FROM blobs WHERE todo <> 0)")?,
+                waiting: count(db, "SELECT (SELECT count(*) FROM versions WHERE seq IS NULL AND branch = 0) + (SELECT count(*) FROM blobs WHERE todo <> 0) + (SELECT count(*) FROM carried)")?,
                 conflicts: count(db, "SELECT count(*) FROM (SELECT DISTINCT record, against FROM versions WHERE branch = 1)")?,
-                problem: db::meta(db, "problem")?.or(half_copied(db)?).or(suspects).or_else(|| (untrusted > 0).then(|| format!("{untrusted} record version(s) need attention"))),
+                problem: db::meta(db, "problem")?.or(carried(db)?).or(bad_copies(db)?).or(suspects(db)?).or(missing_files(db)?).or_else(|| (untrusted > 0).then(|| format!("{untrusted} record version(s) need attention"))),
             })
         });
         match read {
@@ -619,17 +638,38 @@ impl Client {
         for _ in 0..3 {
             self.refresh_account(me).await?;
             self.pull(me).await?;
-            self.bring_over(me).await?;
+            // Before anything is uploaded.
+            self.delete_again(me).await?;
+            self.bring_over(me)?;
             self.end_expired(me).await?;
-            problem = self.push_blobs(me).await?;
-            let again = self.push_versions(me).await?;
+            let unchecked = self.look_for_files(me).await?;
+            let blobs = self.push_blobs(me).await?;
+            let (retry, full) = self.push_versions(me).await?;
+            problem = full.or(blobs).or(unchecked);
             // An upload leaves the queue only when it shows up in the verified log.
             self.pull(me).await?;
-            if !again {
+            if !retry {
                 break;
             }
         }
         Ok(problem)
+    }
+
+    /// A restored server may show records again that were deleted for good. Then they are deleted there once more.
+    async fn delete_again(&self, me: &Me) -> Result<()> {
+        if me.is_agent() {
+            return Ok(());
+        }
+        let back = self.transact(|tx| {
+            tx.execute("DELETE FROM deleted_before WHERE record IN (SELECT record FROM tombstones)", [])?;
+            let mut q = tx.prepare("SELECT DISTINCT record, v.collection FROM deleted_before JOIN versions v USING (record) WHERE v.seq IS NOT NULL")?;
+            Ok(q.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<Vec<(String, String)>>>()?)
+        })?;
+        for (record, collection) in &back {
+            let tombstone = crypto::sign_tombstone(&me.account, collection, record, &me.principal, &me.secret);
+            self.authed::<serde_json::Value>(Method::POST, "/tombstones", &[], Some(&tombstone)).await?;
+        }
+        Ok(())
     }
 
     /// An agent whose time is over still holds the keys. The first device that notices revokes it, which
@@ -649,9 +689,37 @@ impl Client {
 
     /// Loads, verifies and stores the account state.
     pub(crate) async fn refresh_account(&self, me: &Me) -> Result<(AccountState, Manifest)> {
-        let state: AccountState = self.authed(Method::GET, "/account", &[], None::<&()>).await?;
-        let manifest = self.absorb(me, &state)?;
-        Ok((state, manifest))
+        let mut repaired = false;
+        loop {
+            let state: AccountState = self.authed(Method::GET, "/account", &[], None::<&()>).await?;
+            let manifest = self.absorb(me, &state)?;
+            if repaired || !self.repair_copies(me, &state, &manifest).await? {
+                return Ok((state, manifest));
+            }
+            repaired = true;
+        }
+    }
+    /// Adds a good account copy of each key that a new phone could not open. This device has them all, because
+    /// `absorb` has just checked that. True when something was added.
+    async fn repair_copies(&self, me: &Me, state: &AccountState, manifest: &Manifest) -> Result<bool> {
+        let Some(key) = &me.account_key else { return Ok(false) };
+        let ring = read(&self.ring);
+        let mut lost = Keyring::default();
+        for (collection, version) in Keyring::open_account_copies(key, &me.account, &state.wrapped_keys, manifest).missing(manifest) {
+            if let Some(key) = ring.get(&collection, version) {
+                lost.add(&collection, version, key.clone());
+            }
+        }
+        if lost.is_empty() {
+            return Ok(false);
+        }
+        let copies = KeyCopies { wrapped_keys: lost.account_copies(key, &me.account)? };
+        match self.authed::<serde::de::IgnoredAny>(Method::POST, "/account/key-copies", &[], Some(&copies)).await {
+            Ok(_) => Ok(true),
+            Err(e @ (ClientError::Offline | ClientError::SignedOut)) => Err(e),
+            // The warning stays, and this device refuses to sign out.
+            Err(_) => Ok(false),
+        }
     }
     pub(crate) fn absorb(&self, me: &Me, state: &AccountState) -> Result<Manifest> {
         let (manifest, ring) = self.transact(|tx| absorb_state(tx, me, state))?;
@@ -690,7 +758,7 @@ impl Client {
             let ring = read(&self.ring);
             let reload = Cell::new(false);
             let stored = self.transact(|tx| {
-                let work = Page { tx, me, ring: &ring, reloaded, reload: &reload, copied: Cell::new(None) };
+                let work = Page { tx, me, ring: &ring, reloaded, reload: &reload };
                 entries.iter().try_for_each(|e| work.take(e))?;
                 finish(tx, me, !more)
             });
@@ -708,13 +776,18 @@ impl Client {
             (after, overlap, reloaded) = (last, false, false);
         }
         let ring = read(&self.ring);
-        self.transact(|tx| recheck(tx, me, &ring))
+        self.transact(|tx| {
+            recheck(tx, me, &ring)?;
+            // The importer's days were refused here as doubles of ours. Now they fit.
+            if self.withdraw_doubles(tx, me)? { recheck(tx, me, &ring) } else { Ok(()) }
+        })
     }
 
-    /// True when another round may get more through.
-    async fn push_versions(&self, me: &Me) -> Result<bool> {
+    /// True when another round may get more through. Also returns why the rest has to wait.
+    async fn push_versions(&self, me: &Me) -> Result<(bool, Option<String>)> {
         let mut last = 0;
         let mut again = false;
+        let mut full = false;
         let mut stopped: HashSet<String> = HashSet::new();
         loop {
             let ring = read(&self.ring);
@@ -724,16 +797,13 @@ impl Client {
                 let (seen_seq, seen_hash) = db::head(tx)?;
                 let seen_epoch = epoch(tx)?;
                 let seen_manifest = manifest_at(tx, seen_epoch)?.unwrap_or_default();
-                // With those that were copied and deleted again.
-                let copies: i64 = tx.query_row("SELECT count(*) FROM versions WHERE copied AND branch = 0", [], |r| r.get(0))?;
-                let copies = u32::try_from(copies + db::meta_i64(tx, "copies_deleted")?.unwrap_or(0)).ok();
                 for row in db::versions(tx, "seq IS NULL AND branch = 0 AND n > ?1 ORDER BY n LIMIT ?2", params![last, MAX_PUSH as i64])? {
                     if bytes > MAX_PUSH_BYTES {
                         break;
                     }
                     last = row.n;
                     let Some(record) = row.data.filter(|_| !stopped.contains(&row.record)) else { continue };
-                    let plain = Plain { seen_epoch, seen_manifest: seen_manifest.clone(), seen_seq, seen_hash: seen_hash.clone(), copy_total: copies.filter(|_| row.copied), record: &record };
+                    let plain = Plain { seen_epoch, seen_manifest: seen_manifest.clone(), seen_seq, seen_hash: seen_hash.clone(), made: row.made, record: &record };
                     let plain = zeroize::Zeroizing::new(serde_json::to_vec(&plain).map_err(|_| ClientError::Other("the record cannot be encoded".into()))?);
                     // Always sealed anew: the key may have changed since the last try.
                     let (key_version, key) = ring.latest(&row.collection).ok_or_else(|| ClientError::NotAllowed("no key for this collection".into()))?;
@@ -759,7 +829,7 @@ impl Client {
                 if more {
                     continue;
                 }
-                return Ok(again);
+                return Ok((again, None));
             }
             let request = PushRequest { versions: batch };
             let reply: PushResponse = self.authed(Method::POST, "/versions", &[], Some(&request)).await?;
@@ -773,6 +843,11 @@ impl Client {
                             stopped.insert(sent.record.clone());
                             None
                         }
+                        // Nothing is wrong with it.
+                        PushOutcome::Refused { reason } if reason == "daily_limit" => {
+                            full = true;
+                            None
+                        }
                         PushOutcome::Refused { reason } => {
                             stopped.insert(sent.record.clone());
                             let retry = ["stale_key", "version_id_in_use"].contains(&reason.as_str());
@@ -784,51 +859,141 @@ impl Client {
                 }
                 Ok(())
             })?;
+            if full {
+                return Ok((false, Some("much was added today, so the server takes the rest tomorrow. It is safe on this device until then".into())));
+            }
+        }
+    }
+
+    /// Whether the server still has the files that this device has: whoever deletes one there leaves no trace
+    /// in the log. What is missing is uploaded again. At once after it signed in again, then daily.
+    async fn look_for_files(&self, me: &Me) -> Result<Option<String>> {
+        const DAY: i64 = 86_400_000;
+        let due = |db: &mut Connection| {
+            let last = db::meta_i64(db, "files_checked")?.unwrap_or(0);
+            if (last..last.saturating_add(DAY)).contains(&now()) {
+                return Ok(None);
+            }
+            let named = db::files_in_use(db)?;
+            let mut q = db.prepare_cached("SELECT id FROM blobs WHERE todo = 0 AND data IS NOT NULL")?;
+            let mut here = q.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<HashSet<String>>>()?;
+            // The user can delete files that only older versions name.
+            let older = db::older_files(db)?;
+            here.retain(|id| !older.contains_key(id));
+            Ok(Some((here, named)))
+        };
+        let Some((here, named)) = (if me.is_agent() { None } else { self.with_db(due)? }) else { return Ok(None) };
+        // Files under a lost key count as missing: whoever has the content uploads it again.
+        let ring = read(&self.ring);
+        let mut there: HashSet<String> = HashSet::new();
+        if !(here.is_empty() && named.is_empty()) {
+            let lists = async {
+                let live = self.list_files(None, "/blobs").await?;
+                there.extend(live.into_iter().filter(|b| ring.get(&b.collection, b.key_version).is_some()).map(|b| b.id));
+                if named.is_subset(&there) { Ok(vec![]) } else { self.list_files(None, "/blobs/deleted").await }
+            };
+            let deleted = match lists.await {
+                Ok(deleted) => deleted,
+                Err(e @ (ClientError::Offline | ClientError::SignedOut)) => return Err(e),
+                Err(e) => return Ok(Some(format!("the server's list of files could not be read: {e}"))),
+            };
+            // Deleted there, or set aside when this phone was signed out, but kept for a while.
+            for blob in deleted.into_iter().filter(|b| named.contains(&b.id) && ring.get(&b.collection, b.key_version).is_some()) {
+                if self.restore_blob(&blob.id).await? {
+                    there.insert(blob.id);
+                }
+            }
+        }
+        self.transact(|tx| {
+            for id in here.difference(&there) {
+                tx.execute("UPDATE blobs SET todo = 1 WHERE id = ?1 AND todo = 0", [id])?;
+            }
+            let mut missing = 0;
+            for id in named.difference(&there) {
+                let has: bool = tx.query_row("SELECT EXISTS (SELECT 1 FROM blobs WHERE id = ?1 AND data IS NOT NULL)", [id], |r| r.get(0))?;
+                missing += u32::from(!has);
+            }
+            db::set_meta(tx, "files_missing", (missing > 0).then(|| missing.to_string()).as_deref())?;
+            // While one is missing, every sync looks: another phone may bring it.
+            db::set_meta(tx, "files_checked", (missing == 0).then(|| now().to_string()).as_deref())
+        })?;
+        Ok(None)
+    }
+    /// False: the server does not have it any more.
+    async fn restore_blob(&self, id: &str) -> Result<bool> {
+        match self.authed_bytes(Method::POST, Route::id("/blobs/", id, "/restore"), &[], Payload::None).await {
+            Ok(_) => Ok(true),
+            Err(e @ (ClientError::Offline | ClientError::SignedOut)) => Err(e),
+            Err(_) => Ok(false),
+        }
+    }
+    /// The files that the server has. With a passkey also those that it keeps for a while after they were deleted.
+    pub(crate) async fn list_files(&self, passkey: Option<&Fresh>, route: &'static str) -> Result<Vec<StoredBlob>> {
+        let (mut all, mut after): (Vec<StoredBlob>, String) = (Vec::new(), String::new());
+        loop {
+            let query = [("after", after.as_str()), ("limit", FILES)];
+            let page: BlobPage = match passkey {
+                Some(fresh) => self.protected_get(fresh, Method::GET, route, &query, None::<&()>).await?,
+                None => self.authed(Method::GET, route, &query, None::<&()>).await?,
+            };
+            let last = page.blobs.last().map(|b| b.id.clone()).unwrap_or_default();
+            if page.has_more && last <= after {
+                return Err(tampered("the server's list of files does not end"));
+            }
+            all.extend(page.blobs);
+            if !page.has_more {
+                return Ok(all);
+            }
+            after = last;
         }
     }
 
     /// Returns a message when a file could not be stored for a reason that is not the network.
     async fn push_blobs(&self, me: &Me) -> Result<Option<String>> {
         let mut problem = None;
-        let waiting: Vec<(String, String, i64)> = self.with_db(|db| {
-            let mut q = db.prepare_cached("SELECT id, collection, todo FROM blobs WHERE todo <> 0 ORDER BY rowid")?;
-            Ok(q.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<rusqlite::Result<_>>()?)
+        let waiting: Vec<(String, String, i64, String)> = self.with_db(|db| {
+            let mut q = db.prepare_cached("SELECT id, collection, todo, record FROM blobs WHERE todo <> 0 ORDER BY rowid")?;
+            Ok(q.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?.collect::<rusqlite::Result<_>>()?)
         })?;
-        for (id, collection, todo) in waiting {
-            let route = Route::id("/blobs/", &id, "");
-            let query = [("collection", collection.as_str())];
+        for (id, collection, todo, record) in waiting {
             let done = if todo == 2 {
-                self.authed_bytes(Method::DELETE, route, &query, Payload::None).await.map(|_| ())
+                self.authed_bytes(Method::DELETE, Route::id("/blobs/", &id, ""), &[("collection", collection.as_str())], Payload::None).await.map(|_| ())
             } else {
-                self.upload_blob(me, &id, route, &query).await
+                self.upload_blob(me, &id, &collection, &record).await
             };
             match done {
-                Ok(()) | Err(ClientError::NotFound) if todo == 2 => {
+                Ok(_) | Err(ClientError::NotFound) if todo == 2 => {
                     self.with_db(|db| Ok(db.execute("DELETE FROM blobs WHERE id = ?1 AND todo = 2", [&id])?))?;
                 }
                 Ok(()) => {
                     self.with_db(|db| Ok(db.execute("UPDATE blobs SET todo = 0 WHERE id = ?1 AND todo = 1", [&id])?))?;
                 }
                 Err(e @ (ClientError::Offline | ClientError::SignedOut)) => return Err(e),
+                // The server says that the document was deleted for good. It goes from here with the signed
+                // deletion, and not before.
+                Err(ClientError::NotFound) => {}
+                Err(e) if todo == 2 => problem = Some(format!("a file could not be deleted: {e}")),
                 Err(e) => problem = Some(format!("a file could not be uploaded: {e}")),
             }
         }
         Ok(problem)
     }
-    async fn upload_blob(&self, me: &Me, id: &str, route: Route<'_>, query: &[(&str, &str)]) -> Result<()> {
+    async fn upload_blob(&self, me: &Me, id: &str, collection: &str, record: &str) -> Result<()> {
         let data: Option<Vec<u8>> = self.with_db(|db| Ok(db.query_row("SELECT data FROM blobs WHERE id = ?1", [id], |r| r.get(0)).optional()?.flatten()))?;
         let Some(data) = data.map(zeroize::Zeroizing::new) else { return Ok(()) };
         let ring = read(&self.ring);
-        let (_, key) = ring.latest(query[0].1).ok_or_else(|| ClientError::NotAllowed("no key for this collection".into()))?;
+        let (version, key) = ring.latest(collection).ok_or_else(|| ClientError::NotAllowed("no key for this collection".into()))?;
         let sealed = crypto::seal_blob(&me.account, id, key, &data).map_err(|_| ClientError::Other("it cannot be sealed".into()))?;
-        match self.authed_bytes(Method::PUT, route, query, Payload::Bytes(&sealed)).await {
-            // An earlier upload got through and its answer was lost. Its bytes differ, its content may not.
-            Err(ClientError::Conflict) => {
-                let there = self.authed_bytes(Method::GET, route, query, Payload::None).await?;
-                let same = ring.all(query[0].1).any(|k| crypto::open_blob(&me.account, id, k, &there).is_ok_and(|d| d == *data));
-                if same { Ok(()) } else { Err(tampered("another file is stored under its name")) }
-            }
-            r => r.map(|_| ()),
+        let route = Route::id("/blobs/", id, "");
+        let query = [("collection", collection), ("record", record), ("key_version", &version.to_string())];
+        match self.authed_bytes(Method::PUT, route, &query, Payload::Bytes(&sealed)).await {
+            Err(ClientError::Conflict) => {}
+            r => return r.map(|_| ()),
         }
+        // An earlier upload got through and its answer was lost: its bytes differ, its content does not. The server replaces
+        // a file only when its key is lost.
+        let there = self.authed_bytes(Method::GET, route, &query[..1], Payload::None).await?;
+        let same = ring.all(collection).any(|k| crypto::open_blob(&me.account, id, k, &there).is_ok_and(|d| d == *data));
+        if same { Ok(()) } else { Err(ClientError::NotAllowed("the server has another file of that name; this one is safe on this device".into())) }
     }
 }

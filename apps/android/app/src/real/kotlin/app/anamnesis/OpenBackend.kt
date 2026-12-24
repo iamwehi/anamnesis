@@ -2,8 +2,6 @@ package app.anamnesis
 
 import android.app.Activity
 import android.app.Application
-import android.os.Build
-import android.provider.Settings
 import androidx.credentials.CreatePublicKeyCredentialRequest
 import androidx.credentials.CreatePublicKeyCredentialResponse
 import androidx.credentials.CredentialManager
@@ -31,18 +29,18 @@ fun openBackend(app: Application, settings: AppSettings): Backend {
     return Backend(
         repository = CoreRepository(
             dataDir = app.noBackupFilesDir.resolve("vault"),
-            deviceName = Settings.Global.getString(app.contentResolver, Settings.Global.DEVICE_NAME) ?: Build.MODEL,
             secure = secure,
             server = settings.serverUrl,
             rememberServer = { settings.serverUrl = it },
         ),
-        passkeys = CredentialManagerPasskeys(app),
+        passkeys = passkeysFor(app, settings),
         secure = secure,
         isDemo = false,
     )
 }
 
-private class CredentialManagerPasskeys(app: Application) : Passkeys {
+/** The passkeys of the phone and its password managers. */
+class CredentialManagerPasskeys(app: Application) : Passkeys {
     private val manager = CredentialManager.create(app)
 
     override suspend fun create(activity: Activity, optionsJson: String): String = try {

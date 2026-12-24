@@ -1,4 +1,5 @@
 import AnamnesisCore
+import AnamnesisGlance
 import SwiftUI
 
 /// The fields of any record the user can write. The same form adds, corrects and checks a proposal.
@@ -66,7 +67,7 @@ struct BodyForm: View {
 
     @ViewBuilder private func provider(_ r: Binding<Provider>) -> some View {
         Section {
-            LabelledField("Name") { TextField("Name", text: r.name) }
+            NeededField("Name") { TextField("Name", text: r.name) }
             ChoicePicker("Kind", r.kind)
             OptionalField("Specialty", r.specialty)
             ReferenceField("Works at", [.provider], r.partOf)
@@ -90,8 +91,8 @@ struct BodyForm: View {
 
     @ViewBuilder private func recommendation(_ r: Binding<Recommendation>) -> some View {
         Section {
+            NeededField("In their words", r.text)
             ChoicePicker("Kind", r.kind)
-            TermField("In their words", r.text)
         } footer: {
             if r.wrappedValue.kind == .returnIf { Text("Write the warning signs exactly as the clinician gave them.") }
         }
@@ -112,7 +113,7 @@ struct BodyForm: View {
 
     @ViewBuilder private func allergy(_ r: Binding<Allergy>) -> some View {
         Section {
-            TermField("Substance", r.substance)
+            NeededField("Substance", r.substance)
             ChoicePicker("Kind", r.kind)
             OptionalField("Reaction", r.reaction)
         } footer: {
@@ -128,7 +129,7 @@ struct BodyForm: View {
 
     @ViewBuilder private func condition(_ r: Binding<Condition>) -> some View {
         Section {
-            TermField("Name", r.name)
+            NeededField("Name", r.name)
             ChoicePicker("Status", r.status)
             OptionalField("Part of the body", r.bodySite)
         }
@@ -150,18 +151,11 @@ struct BodyForm: View {
             DateField("Ended", r.ended)
             ReferencesField("Suspected cause", [.course, .intake], r.suspectedCauses)
         }
-        Section {
-            ScheduleFields(schedule: r.checkIn, choices: [.none, .daily, .everyDays, .weekly])
-        } header: {
-            Text("Check-in")
-        } footer: {
-            Text("The app can ask how this symptom is on these days.")
-        }
     }
 
     @ViewBuilder private func measurement(_ r: Binding<HealthMeasurement>) -> some View {
         Section {
-            TermField("What was measured", r.kind)
+            NeededField("What was measured", hint: "This and the value are enough. The rest is optional.", r.kind)
             QuantityField("Value", Binding(
                 get: { r.wrappedValue.value.value.isEmpty ? nil : r.wrappedValue.value },
                 set: { r.wrappedValue.value = $0 ?? Quantity(value: "", unit: r.wrappedValue.value.unit, comparator: nil) }), units: ["kg", "lb", "cm", "°C", "°F", "mmHg", "bpm", "%"], allowsNoUnit: true)
@@ -171,7 +165,7 @@ struct BodyForm: View {
 
     @ViewBuilder private func vaccination(_ r: Binding<Vaccination>) -> some View {
         Section {
-            TermField("Vaccine", r.vaccine)
+            NeededField("Vaccine", r.vaccine)
             DateField("When", r.givenAt)
             CountField("Dose number", r.doseNumber)
             OptionalField("Lot", r.lot)
@@ -183,7 +177,7 @@ struct BodyForm: View {
 
     @ViewBuilder private func procedure(_ r: Binding<Procedure>) -> some View {
         Section {
-            TermField("Name", r.name)
+            NeededField("Name", r.name)
             DateField("When", r.happenedAt)
             ReferenceField("Done by", [.provider], r.provider)
             OptionalField("Part of the body", r.bodySite)
@@ -194,7 +188,7 @@ struct BodyForm: View {
 
     @ViewBuilder private func imaging(_ r: Binding<Imaging>) -> some View {
         Section {
-            TermField("Kind, such as X-ray or MRI", r.kind)
+            NeededField("Kind, such as X-ray or MRI", r.kind)
             OptionalField("Part of the body", r.bodySite)
             DateField("When", r.happenedAt)
             OptionalField("Report", r.report)
@@ -204,7 +198,7 @@ struct BodyForm: View {
 
     @ViewBuilder private func implant(_ r: Binding<Implant>) -> some View {
         Section {
-            TermField("Name", r.name)
+            NeededField("Name", r.name)
             OptionalField("Model", r.model)
             OptionalField("Serial number", r.serial)
             OptionalField("Part of the body", r.bodySite)
@@ -215,7 +209,7 @@ struct BodyForm: View {
 
     @ViewBuilder private func familyHistory(_ r: Binding<FamilyHistory>) -> some View {
         Section {
-            LabelledField("Relation") { TextField("For example: mother", text: r.relation) }
+            NeededField("Relation", hint: "This and the condition are enough. The rest is optional.") { TextField("For example: mother", text: r.relation) }
             TermField("Condition", r.condition)
             CountField("Age when it began", r.ageAtOnset)
         } footer: {
@@ -225,7 +219,7 @@ struct BodyForm: View {
 
     @ViewBuilder private func habit(_ r: Binding<Habit>) -> some View {
         Section {
-            TermField("Kind, such as smoking or exercise", r.kind)
+            NeededField("Kind, such as smoking or exercise", r.kind)
             OptionalField("Amount", r.amount)
             DateField("From", r.from)
             DateField("Until", r.until)
@@ -248,7 +242,7 @@ struct ProductFields: View {
 
     var body: some View {
         Section {
-            OptionalField("Name on the box", $record.brand)
+            NeededField("Name on the box") { TextField("Name on the box", text: .optionalText($record.brand), axis: .vertical) }
             ChoicePicker("Form", $record.form)
             ChoicePicker("How you get it", $record.category)
             CountryField("Bought in", $record.country)
@@ -318,15 +312,18 @@ struct RegimenFields: View {
 
 struct AppointmentFields: View {
     @Binding var record: Appointment
+    @Environment(\.isNewRecord) private var isNew
 
     var body: some View {
         Section {
-            ChoicePicker("Kind", $record.kind)
-            ReferenceField("With", [.provider], $record.provider)
             DateField("When", $record.plannedFor)
+                // Somebody who types a date in has booked it. "To book" can still be chosen.
+                .onChange(of: record.plannedFor?.start) { before, now in if isNew, before == nil, now != nil, record.status == .toBook { record.status = .booked } }
+            ReferenceField("With", [.provider], $record.provider)
+            ChoicePicker("Kind", $record.kind)
             ChoicePicker("Status", $record.status)
             ReferencesField("Reason", [.condition, .symptom, .recommendation], $record.reasons)
-        }
+        } footer: { if isNew { Text("Fill in what you know. All of it is optional.") } }
         Section("Questions to ask") {
             ForEach(record.questions.indices, id: \.self) { index in
                 TextField("Question", text: Binding(
@@ -376,7 +373,7 @@ struct SeverityField: View {
                     let isChosen = severity == UInt8(level)
                     Button { severity = isChosen ? nil : UInt8(level) } label: {
                         Text(verbatim: level.formatted()).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7).frame(maxWidth: .infinity, minHeight: 44)
-                            .background(isChosen ? AnyShapeStyle(.tint) : AnyShapeStyle(.quaternary), in: .rect(cornerRadius: 10))
+                            .background(isChosen ? AnyShapeStyle(Brand.fill) : AnyShapeStyle(.quaternary), in: .rect(cornerRadius: 10))
                             .foregroundStyle(isChosen ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
                     }
                     .buttonStyle(.plain)
@@ -407,7 +404,7 @@ struct LabResultFields: View {
 
     var body: some View {
         Section {
-            TermField("Test", $record.test)
+            NeededField("Test", hint: "This and the result are enough. The rest is optional.", $record.test)
             Picker("Result is", selection: Binding(get: { kind }, set: { new in
                 asksNumber = new == .number
                 switch new {

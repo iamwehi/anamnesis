@@ -10,7 +10,7 @@ workspace = true
 
 [dependencies]
 anamnesis-core = { workspace = true, features = ["uniffi"] }
-anamnesis-client.workspace = true
+anamnesis-client = { workspace = true, features = ["ai"] }
 anamnesis-ai.workspace = true
 thiserror.workspace = true
 tokio.workspace = true

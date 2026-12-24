@@ -26,7 +26,7 @@ for kind in ${1:-phone pad}; do
   current="$(xcrun simctl create "$name" "$(type "$model")" "$runtime")"; made+=("$current")
   xcrun simctl bootstatus "$current" -b >/dev/null
   tour "$current" "$kind-light" light large
-  tour "$current" "$kind-dark" dark large -only-testing:AnamnesisUITests/ScreenTour/testMainScreens
-  tour "$current" "$kind-largest" light accessibility-extra-extra-extra-large -skip-testing:AnamnesisUITests/ScreenTour/testScanAndAccept -skip-testing:AnamnesisUITests/ScreenTour/testWidgets
+  tour "$current" "$kind-dark" dark large -only-testing:AnamnesisUITests/ScreenTour/testMainScreens -only-testing:AnamnesisUITests/ScreenTour/testSettings -only-testing:AnamnesisUITests/ScreenTour/testChat -only-testing:AnamnesisUITests/ScreenTour/testFirstScan -only-testing:AnamnesisUITests/ScreenTour/testWaysBackIn -only-testing:AnamnesisUITests/ScreenTour/testSymptoms -only-testing:AnamnesisUITests/ScreenTour/testAdd
+  tour "$current" "$kind-largest" light accessibility-extra-extra-extra-large -skip-testing:AnamnesisUITests/ScreenTour/testWidgets
 done
 exit $failed

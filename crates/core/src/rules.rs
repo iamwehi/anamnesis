@@ -29,12 +29,16 @@ pub use plan::needs_exact_start;
 pub use refs::missing_references;
 pub use summary::clinician_summary;
 pub use symptoms::symptom_stats;
-pub use wearables::{LOW_COVERAGE_PERCENT, StreamSpan, has_low_coverage, resolve_overlaps};
+pub use wearables::{LOW_COVERAGE_PERCENT, StreamSpan, day_is_over, has_low_coverage, resolve_overlaps};
 
 /// Read access to the current facts (see `fact`), implemented by the store.
 pub trait RecordView {
     fn get(&self, id: &str) -> Option<Record>;
     fn list(&self, kind: RecordKind) -> Vec<Record>;
+    /// Daily summaries of one day. A store with years of them should look the day up.
+    fn summaries_on(&self, day: &LocalDate) -> Vec<Record> {
+        self.list(RecordKind::DailySummary).into_iter().filter(|r| matches!(&r.body, Body::DailySummary { value } if value.day == *day)).collect()
+    }
 }
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 #[error("rule {rule}: {message}")]

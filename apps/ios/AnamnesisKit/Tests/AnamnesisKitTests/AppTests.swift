@@ -22,19 +22,11 @@ private final class BrokenStore: SecureStore {
     func remove(name: String) throws { throw SecureStoreError.Failed }
 }
 
-actor RecordingReminders: ReminderScheduling {
-    var last: [Reminder]?
-    var open: Set<DoseKey> = []
-    func requestPermission() async -> Bool { true }
-    func isAllowed() async -> Bool { true }
-    func replaceAll(_ reminders: [Reminder], open: Set<DoseKey>) async { last = reminders; self.open = open }
-}
-
-@MainActor func makeModel(_ core: DemoCore, reminders: any ReminderScheduling = DemoReminders(), glances: GlanceStore? = nil, calendar: DemoCalendar = DemoCalendar(), links: URL? = nil) -> AppModel {
+@MainActor func makeModel(_ core: DemoCore, glances: GlanceStore? = nil, calendar: DemoCalendar = DemoCalendar(), links: URL? = nil, passkeys: any PasskeyPerforming = DemoPasskeys()) -> AppModel {
     let folder = FileManager.default.temporaryDirectory.appending(path: "tests-" + UUID().uuidString, directoryHint: .isDirectory)
     let defaults = UserDefaults(suiteName: "tests-" + UUID().uuidString)!
-    return AppModel(settings: AppSettings(defaults: defaults, defaultServer: URL(string: "https://demo.invalid")!), services: AppServices(
-        makeCore: { _ in core }, passkeys: DemoPasskeys(), reminders: reminders, glances: glances ?? GlanceStore(folder: folder.appending(path: "glance", directoryHint: .isDirectory)),
+    return AppModel(settings: AppSettings(defaults: defaults, server: URL(string: "https://demo.invalid")!), services: AppServices(
+        makeCore: { _ in core }, passkeys: passkeys, glances: glances ?? GlanceStore(folder: folder.appending(path: "glance", directoryHint: .isDirectory)),
         calendar: CalendarSync(store: calendar, file: links ?? folder.appending(path: "links.json"))))
 }
 
@@ -44,7 +36,7 @@ struct LiveCoreTests {
         let folder = FileManager.default.temporaryDirectory.appending(path: "anamnesis-" + UUID().uuidString, directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
-        let core = try await LiveCore.open(directory: folder, server: URL(string: "https://demo.invalid")!, deviceName: "Test", store: MemoryStore())
+        let core = try await LiveCore.open(directory: folder, server: URL(string: "https://demo.invalid")!, store: MemoryStore())
         #expect(await core.state() == .noAccount)
         #expect(await core.fingerprint() == nil)
         await #expect(throws: AppError.self) { _ = try await core.list(kind: .allergy) }
@@ -57,103 +49,28 @@ struct LiveCoreTests {
         let server = URL(string: "https://demo.invalid")!
         // Stands in for a database that was restored from a backup without its key.
         try Data(repeating: 7, count: 8192).write(to: folder.appending(path: "anamnesis.db"))
-        await #expect { _ = try await LiveCore.open(directory: folder, server: server, deviceName: "Test", store: BrokenStore()) } throws: {
+        await #expect { _ = try await LiveCore.open(directory: folder, server: server, store: BrokenStore()) } throws: {
             if case AppError.StorageUnavailable = $0 { true } else { false }
         }
-        await #expect { _ = try await LiveCore.open(directory: folder, server: server, deviceName: "Test", store: MemoryStore()) } throws: {
+        await #expect { _ = try await LiveCore.open(directory: folder, server: server, store: MemoryStore()) } throws: {
             if case AppError.LocalDataLost = $0 { true } else { false }
         }
         try await LiveCore.erase(directory: folder, store: MemoryStore())
-        let core = try await LiveCore.open(directory: folder, server: server, deviceName: "Test", store: MemoryStore())
+        let core = try await LiveCore.open(directory: folder, server: server, store: MemoryStore())
         #expect(await core.state() == .noAccount)
     }
 }
 
 @MainActor struct AppModelTests {
-    @Test func signUpShowsTheWordsUntilTheyAreChecked() async throws {
-        let model = makeModel(DemoCore(session: .noAccount, content: .empty))
-        await model.start()
-        #expect(model.phase == .signedOut)
-        try await model.signUp()
-        guard case .saveWords = model.phase else { Issue.record("no words shown"); return }
-        #expect(model.settings.recoveryNotSaved)
-        await model.recoveryWordsSaved()
-        #expect(model.phase == .ready)
-        #expect(!model.settings.recoveryNotSaved)
-    }
-
-    @Test func joiningNeedsTheWordsToBeCompared() async throws {
-        let core = DemoCore(session: .noAccount, content: .empty)
-        let model = makeModel(core)
-        await model.start()
-        _ = try await core.beginJoin()
-        try await model.finishJoin()
-        #expect(model.phase == .comparing(words: DemoCore.fingerprintWords))
-        // Closing the app must not skip the comparison.
-        await model.start()
-        #expect(model.phase == .comparing(words: DemoCore.fingerprintWords))
-        try await model.wordsMatch()
-        #expect(model.phase == .ready)
-    }
-
-    @Test func aMismatchLeavesThisDeviceOut() async throws {
-        let core = DemoCore(session: .noAccount, content: .empty)
-        let model = makeModel(core)
-        await model.start()
-        _ = try await core.beginJoin()
-        try await model.finishJoin()
-        try await model.wordsDiffer()
-        #expect(model.phase == .signedOut)
-        #expect(await core.joinToConfirm() == nil)
-    }
-
-    @Test func wrongRecoveryWordsKeepItLocked() async {
-        let model = makeModel(DemoCore(session: .signedInLocked))
-        await model.start()
-        #expect(model.phase == .locked)
-        await #expect(throws: AppError.self) { try await model.unlock(recoveryWords: "not the words") }
-        #expect(model.phase == .locked)
-    }
-
-    @Test func leavingClearsReminders() async throws {
-        let reminders = RecordingReminders()
-        let model = makeModel(DemoCore(), reminders: reminders)
-        await model.start()
-        model.settings.reminders.doses = true
-        try await model.signOutAndErase()
-        #expect(await reminders.last == [])
-        #expect(!model.settings.reminders.any)
-    }
-
-    @Test func aCancelledJoinLeavesNothing() async throws {
-        let core = DemoCore(session: .noAccount, content: .empty)
-        let model = makeModel(core)
-        await model.start()
-        _ = try await core.beginJoin()
-        #expect(await model.hasPendingJoin())
-        await core.cancelJoin()
-        #expect(await !model.hasPendingJoin())
-        await #expect(throws: AppError.self) { try await model.finishJoin() }
-        #expect(model.phase == .signedOut)
-    }
-
     @Test(arguments: [(AppError.StorageUnavailable(message: "x"), false), (.LocalDataLost(message: "x"), true), (.Other(message: "x"), false)])
     func erasingIsOfferedOnlyWhenTheDataIsLost(_ error: AppError, _ canErase: Bool) async {
-        let settings = AppSettings(defaults: UserDefaults(suiteName: "tests-" + UUID().uuidString)!, defaultServer: URL(string: "https://demo.invalid")!)
+        let settings = AppSettings(defaults: UserDefaults(suiteName: "tests-" + UUID().uuidString)!, server: URL(string: "https://demo.invalid")!)
         var services = AppServices.demo()
         services.makeCore = { _ in throw error }
         let model = AppModel(settings: settings, services: services)
         await model.start()
         guard case .failed(_, let offered) = model.phase else { Issue.record("it must not open"); return }
         #expect(offered == canErase)
-    }
-
-    @Test func aPasskeyAloneCanDeleteTheAccount() async throws {
-        let model = makeModel(DemoCore(session: .signedInLocked))
-        await model.start()
-        try await model.deleteAccountWithPasskey()
-        guard case .stopped(.closing(let date?)) = model.phase else { Issue.record("the date must be shown"); return }
-        #expect(date > .now)
     }
 
     @Test func offlineStillOpens() async {
@@ -194,45 +111,6 @@ struct LiveCoreTests {
 }
 
 struct FlowTests {
-    @Test func aNewMedicineAppearsTodayAndCanBeLogged() async throws {
-        let core = DemoCore(content: .empty)
-        let product = Product(brand: Term("Brand"), ingredients: [Ingredient(name: Term("Medicine F"), strength: nil)], form: .tablet, country: nil, category: .unknown)
-        let regimen = Regimen(course: "", change: .start, effectiveFrom: .day(Day.adding(-1, to: .now)), product: nil, dose: nil, route: nil, schedule: Schedule(kind: .daily(times: ["00:00"], meals: []), end: nil), instructions: nil, reason: nil, becauseOf: [], decidedBy: .unknown, decidedIn: nil)
-        _ = try await core.createAll(drafts: Writing.newMedicine(product: product, course: Course(ingredients: [], reasons: [], startedBy: nil, goal: nil), regimen: regimen, collection: .sensitive))
-        let dose = try #require(try await TodayData.load(core).doses.first)
-        #expect(dose.name == "Medicine F" && dose.state == .notLogged && dose.dose == nil)
-        try await core.log(dose, status: .taken, amount: nil, at: .now)
-        #expect(try await TodayData.load(core).doses.first?.state == .taken)
-        #expect(try await core.list(kind: .intake).first?.envelope.collection == .sensitive)
-    }
-
-    @Test func linkedProposalsAreAcceptedTogether() async throws {
-        let core = DemoCore()
-        let ids = try await core.proposals().map(\.proposed.envelope.id)
-        var needs: [String: [String]] = [:]
-        for id in ids { needs[id] = await core.missingReferences(id: id) }
-        let plan = ProposalPlan(ids: ids, needs: needs)
-        #expect(plan.groups.count == 1)
-        let order = try #require(plan.order(Set(ids)))
-        let proposals = Dictionary(uniqueKeysWithValues: try await core.proposals().map { ($0.proposed.envelope.id, $0.proposed) })
-        var reviewed = order.map { Reviewed(id: $0, versionId: proposals[$0]!.envelope.versionId, edited: nil) }
-        guard case .regimen(var regimen) = proposals[order.last!]?.body else { Issue.record("the instructions come last"); return }
-        regimen.dose = Quantity(value: "2.5", unit: "mg", comparator: nil)
-        reviewed[order.count - 1].edited = .regimen(value: regimen)
-
-        // One of them changed since: nothing at all is added.
-        let before = try await core.list(kind: .product).count
-        await core.reviseProposal(id: order.last!)
-        await #expect(throws: AppError.self) { try await core.acceptAll(reviewed: reviewed) }
-        #expect(try await core.list(kind: .product).count == before)
-        #expect(try await core.proposals().count == ids.count)
-
-        reviewed[order.count - 1].versionId = try #require(try await core.proposals().last?.proposed.envelope.versionId)
-        let saved = try await core.acceptAll(reviewed: reviewed)
-        #expect(saved.last?.body == .regimen(value: regimen))
-        #expect(try await core.proposals().isEmpty)
-    }
-
     @Test func undoNeedsTheVersionOnScreen() async throws {
         let core = DemoCore()
         let intake = try #require(try await core.list(kind: .intake).first)
@@ -241,15 +119,27 @@ struct FlowTests {
         #expect(try await core.list(kind: .intake).contains { $0.envelope.id == intake.envelope.id } == false)
     }
 
-    @Test func vagueAppointmentsStayUpcomingForTheirWholePeriod() {
-        func appointment(_ start: String, _ precision: Precision) -> Record {
-            DemoContent.record(.appointment(value: Appointment(provider: nil, kind: .test, plannedFor: FuzzyDate(start: start, end: nil, precision: precision, timeZone: nil), status: .toBook, reasons: [], preparation: [], questions: [], visit: nil, replaces: nil)), at: .now)
-        }
+    private func appointment(_ start: String?, _ precision: Precision = .day, _ status: AppointmentStatus = .booked) -> Record {
+        DemoContent.record(.appointment(value: Appointment(provider: nil, kind: .test, plannedFor: start.map { FuzzyDate(start: $0, end: nil, precision: precision, timeZone: nil) }, status: status, reasons: [], preparation: [], questions: [], visit: nil, replaces: nil)), id: start ?? "none", at: .now)
+    }
+    private func advice(_ kind: RecommendationKind, due: String?) -> Record {
+        DemoContent.record(.recommendation(value: Recommendation(givenBy: nil, givenIn: nil, kind: kind, text: Term("x"), reasons: [], due: due.map { FuzzyDate(start: $0, end: nil, precision: .day, timeZone: nil) }, repeats: nil, status: .open, statusReason: nil, actedOnBy: [], conflictsWith: [])), id: due ?? "none", at: .now)
+    }
+
+    @Test func aVagueAppointmentIsOverOnlyAfterItsWholePeriod() {
         let now = Day.date("2026-03-31")!.addingTimeInterval(3600)
-        #expect(TodayData.isUpcoming(appointment("2026-03", .month), now: now))
-        #expect(!TodayData.isUpcoming(appointment("2026-02", .month), now: now))
-        #expect(TodayData.isUpcoming(appointment("2026-03-31", .day), now: now))
-        #expect(!TodayData.isUpcoming(appointment("2026-03-30", .day), now: now))
+        #expect(!HomeData.isOver(appointment("2026-03", .month), now: now))
+        #expect(HomeData.isOver(appointment("2026-02", .month), now: now))
+        #expect(!HomeData.isOver(appointment("2026-03-31"), now: now))
+        #expect(HomeData.isOver(appointment("2026-03-30"), now: now))
+    }
+
+    @Test func comingUpHasTheNextAppointmentFirstAndAtMostThree() {
+        let now = Day.date("2026-03-31")!
+        let coming = HomeData.coming(
+            appointments: [appointment("2026-06-01"), appointment("2026-05-01"), appointment("2026-01-01"), appointment(nil, .day, .toBook)],
+            advice: [advice(.test, due: "2026-04-01"), advice(.returnIf, due: "2026-04-02"), advice(.lifestyle, due: "2026-04-03")], now: now)
+        #expect(coming.map(\.id) == ["2026-05-01", "2026-04-01", "2026-04-03"])
     }
 }
 

@@ -1,5 +1,11 @@
 package app.anamnesis
 
+import kotlinx.coroutines.withTimeoutOrNull
+import android.content.Intent
+import android.content.Context
+import android.content.BroadcastReceiver
+import app.anamnesis.text.Format
+import app.anamnesis.data.Box
 import kotlinx.coroutines.flow.MutableStateFlow
 import android.app.Application
 import app.anamnesis.calendar.CalendarWords
@@ -7,11 +13,6 @@ import app.anamnesis.calendar.PhoneCalendar
 import app.anamnesis.calendar.SystemCalendar
 import app.anamnesis.data.AppSettings
 import app.anamnesis.data.Backend
-import app.anamnesis.quick.Box
-import app.anamnesis.quick.Logged
-import app.anamnesis.quick.QuickActions
-import app.anamnesis.quick.Tap
-import app.anamnesis.reminders.Reminders
 import app.anamnesis.security.KeystoreSecureStore
 import app.anamnesis.widgets.Widgets
 import kotlinx.coroutines.CancellationException
@@ -29,9 +30,7 @@ class AnamnesisApp : Application() {
     val settings by lazy { AppSettings(this) }
     val backend: Backend by lazy { openBackend(this, settings) }
     private val box by lazy { noBackupFilesDir.resolve("outside").let { dir -> Box(KeystoreSecureStore.open(dir, "anamnesis.outside.v1")) { dir.deleteRecursively() } } }
-    val reminders by lazy { Reminders(this, settings) { backend.repository } }
     val widgets by lazy { Widgets(this, settings, box) { backend.repository } }
-    val quick by lazy { QuickActions(box, { backend.repository }) }
     val calendar by lazy {
         val name = getString(R.string.app_name)
         PhoneCalendar(settings, box, SystemCalendar(this, if (BuildConfig.FLAVOR == "demo") "$name demo" else name, name, getColor(R.color.launcher_background)), ::calendarWords, { backend.repository })
@@ -41,19 +40,23 @@ class AnamnesisApp : Application() {
     /** A page that a widget asked for. */
     val asked = MutableStateFlow<String?>(null)
 
-    private fun calendarWords() = CalendarWords(
-        getString(R.string.event_appointment), getString(R.string.event_task), getString(R.string.event_dose), getString(R.string.event_check_in),
-        { getString(R.string.event_at, it) }, getString(R.string.event_prepare), getString(R.string.event_questions),
-    )
+    private fun calendarWords(): CalendarWords {
+        val format = Format(this)
+        return CalendarWords(
+            getString(R.string.event_appointment), getString(R.string.event_task), { getString(R.string.event_at, it) }, getString(R.string.event_prepare), getString(R.string.event_questions),
+            getString(R.string.event_medicine), { course, dose -> "${format.title(course)}, ${format.quantity(dose)}" },
+            getString(R.string.event_feel),
+        )
+    }
 
     /** While the app is open, keeps everything outside it in step with the records. */
     @OptIn(FlowPreview::class)
     fun followChanges(whileOpen: CoroutineScope) = whileOpen.launch(Dispatchers.Default) {
-        launch { widgets.offerPreviews() }
+        launch { widgets.offerPreview() }
         backend.repository.revision.debounce(1_000).collect { keepUp() }
     }
 
-    /** Brings reminders, widgets and the calendar up to date, or clears them when the account is gone from this device. */
+    /** Brings the widget and the calendar up to date, or clears them when the account is gone from this device. */
     suspend fun keepUp() = keeping.withLock {
         val session = try {
             backend.repository.state()
@@ -62,12 +65,10 @@ class AnamnesisApp : Application() {
         } catch (_: Exception) {
             null // Cannot be opened now: everything stays as it is.
         }
+        if (session != null) DailySync.follow(this, signedIn = session != SessionState.NO_ACCOUNT)
         when (session) {
             SessionState.NO_ACCOUNT -> forget()
-            SessionState.SIGNED_IN_LOCKED -> widgets.clear()
             else -> {
-                if (session != null && quick.catchUp()) widgets.problem(true)
-                reminders.refresh()
                 if (session == SessionState.ACCESS_ENDED) widgets.clear() else widgets.refresh()
                 if (session != null) refreshCalendar()
             }
@@ -85,18 +86,22 @@ class AnamnesisApp : Application() {
     /** After signing out: nothing about the person stays behind. */
     private suspend fun forget() {
         settings.clearPersonal()
-        reminders.forget()
         widgets.clear()
         try { calendar.remove() } catch (e: CancellationException) { throw e } catch (_: Exception) {}
         // The links are needed until the calendar is gone.
         if (!settings.calendarLeft) box.clear()
     }
+}
 
-    /** Taps on widgets and notifications all come through here. */
-    suspend fun tapped(taps: List<Tap>): List<Logged> {
-        val results = quick.tap(taps)
-        if (Logged.CHANGED in results) widgets.problem(true)
-        keepUp()
-        return results
+/** A new time zone moves every reminder. */
+class KeepUpReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        // Exported to nobody, but the system's action is checked anyway.
+        if (intent.action != Intent.ACTION_TIMEZONE_CHANGED && intent.action != Intent.ACTION_MY_PACKAGE_REPLACED) return
+        val app = context.applicationContext as AnamnesisApp
+        val pending = goAsync()
+        app.scope.launch {
+            try { withTimeoutOrNull(8_000) { app.keepUp() } } finally { pending.finish() }
+        }
     }
 }

@@ -138,6 +138,11 @@ pub struct TestServer {
 }
 impl Drop for TestServer {
     fn drop(&mut self) {
+        // Only shown when the test fails, and then it explains requests that find no server.
+        eprintln!(
+            "TestServer {} was dropped and stopped; keep it in a variable until the test ends",
+            self.url
+        );
         self.server.abort();
     }
 }
@@ -197,13 +202,24 @@ impl TestServer {
         }
     }
 
-    /// Makes a new account and signs in to it, as `POST /passkey/register/finish` does, without a passkey.
+    /// Makes a new account and signs in to it, as `POST /passkey/register/finish` does, with a
+    /// passkey that can only be used through [`Self::passkey_login`]. A session lasts 5 minutes.
     pub async fn passkey_session(&self) -> Session {
         let account = random_id();
         let mut db = self.state.db.acquire().await.expect("a connection");
         let session = async {
             insert_account(&mut db, &account).await.expect("an account");
-            auth::new_session(&mut db, &account, auth::By::Passkey(None)).await
+            // Its credential ID is all that a session needs.
+            let id = sha256(&account);
+            sqlx::query(
+                "INSERT INTO passkeys (credential_id, account, passkey) VALUES ($1, $2, 'null')",
+            )
+            .bind(&id)
+            .bind(&account)
+            .execute(&mut *db)
+            .await
+            .expect("a passkey");
+            auth::new_session(&mut db, &account, auth::By::Passkey(&id)).await
         };
         test_clock::with(&self.state, session)
             .await
@@ -211,12 +227,36 @@ impl TestServer {
     }
 
     /// Signs in to an existing account again, as `POST /passkey/login/finish` does.
+    /// The passkey is the account's first by credential ID; see [`Self::passkey_login_with`].
     pub async fn passkey_login(&self, account: &str) -> Session {
+        let (id,): (Vec<u8>,) = sqlx::query_as(
+            "SELECT credential_id FROM passkeys WHERE account = $1 ORDER BY credential_id LIMIT 1",
+        )
+        .bind(account)
+        .fetch_one(self.database())
+        .await
+        .expect("a passkey");
+        self.passkey_login_with(account, &id).await
+    }
+
+    pub async fn passkey_login_with(&self, account: &str, credential_id: &[u8]) -> Session {
         let mut db = self.state.db.acquire().await.expect("a connection");
-        let session = auth::new_session(&mut db, account, auth::By::Passkey(None));
+        let session = auth::new_session(&mut db, account, auth::By::Passkey(credential_id));
         test_clock::with(&self.state, session)
             .await
             .expect("a session")
+    }
+
+    /// The credential ID of the passkey that began a session of `passkey_session` or
+    /// `passkey_login`, for `PrfWrap::credential_id`.
+    pub async fn credential_id(&self, session: &Session) -> String {
+        let (id,): (Vec<u8>,) =
+            sqlx::query_as("SELECT passkey FROM sessions WHERE token_hash = $1")
+                .bind(sha256(&session.token))
+                .fetch_one(self.database())
+                .await
+                .expect("a passkey session");
+        b64_encode(&id)
     }
 
     /// For looking at or changing rows that no route exposes, such as expiry times.
@@ -239,7 +279,10 @@ impl TestServer {
             crate::maintenance::remove_expired(&self.state)
                 .await
                 .expect("clean-up");
-            crate::routes::lock::erase_due(&self.state)
+            crate::routes::closing::erase_due(&self.state)
+                .await
+                .expect("erasing");
+            crate::routes::deleted_blobs::erase_due(&self.state)
                 .await
                 .expect("erasing");
             crate::maintenance::collect_garbage(&self.state).await;
@@ -332,6 +375,7 @@ impl SoftPasskey {
             "response": {
                 "clientDataJSON": b64_encode(&client_data("webauthn.create", &start.options, &self.origin)),
                 "attestationObject": b64_encode(&attestation),
+                "transports": ["internal", "hybrid"],
             },
             "clientExtensionResults": { "credProps": { "rk": true }, "prf": { "enabled": true } },
         })

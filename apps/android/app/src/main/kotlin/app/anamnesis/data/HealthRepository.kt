@@ -1,13 +1,16 @@
 package app.anamnesis.data
 
-import uniffi.anamnesis_ffi.ReviewItem
-import uniffi.anamnesis_ffi.Reconnect
-import uniffi.anamnesis_ffi.PendingReplacement
-import uniffi.anamnesis_ffi.PendingMove
-import uniffi.anamnesis_ffi.MoveResult
-import uniffi.anamnesis_ffi.PasskeyInfo
+import uniffi.anamnesis_ffi.LateEntry
+import uniffi.anamnesis_ffi.OlderFiles
+import uniffi.anamnesis_ffi.PasskeyStep
+import uniffi.anamnesis_ffi.Agent
+import uniffi.anamnesis_ffi.ChatTurn
+import uniffi.anamnesis_ffi.ChatProgress
+import uniffi.anamnesis_ffi.ChatMessage
+import uniffi.anamnesis_ffi.ChatInfo
+import uniffi.anamnesis_ffi.ApprovalScope
+import uniffi.anamnesis_ffi.ApprovalRequest
 import kotlinx.coroutines.flow.StateFlow
-import uniffi.anamnesis_core.CheckIn
 import uniffi.anamnesis_core.Collection
 import uniffi.anamnesis_core.CourseView
 import uniffi.anamnesis_core.IpsPatient
@@ -19,10 +22,8 @@ import uniffi.anamnesis_core.SymptomStats
 import uniffi.anamnesis_ffi.AgentGrant
 import uniffi.anamnesis_ffi.Answer
 import uniffi.anamnesis_ffi.Draft
-import uniffi.anamnesis_ffi.NewAccount
 import uniffi.anamnesis_ffi.PairingPreview
 import uniffi.anamnesis_ffi.PasskeyRequest
-import uniffi.anamnesis_ffi.Principal
 import uniffi.anamnesis_ffi.Proposal
 import uniffi.anamnesis_ffi.RecordConflict
 import uniffi.anamnesis_ffi.RecordProblem
@@ -46,69 +47,56 @@ interface HealthRepository {
 
     suspend fun state(): SessionState
     suspend fun beginSignUp(): PasskeyRequest
-    suspend fun finishSignUp(ceremony: String, credentialJson: String): NewAccount
+    /**
+     * `Confirm`: show the sign-in sheet with its request, and call this again with the answer. Throws `PasskeyUnsuitable`
+     * when the passkey cannot protect the records. Then nothing was made.
+     */
+    suspend fun finishSignUp(ceremony: String, credentialJson: String): PasskeyStep
+    /** Signs in on a new phone, again on one whose access has ended, or proves who is there before a protected action. */
     suspend fun beginSignIn(): PasskeyRequest
     suspend fun finishSignIn(ceremony: String, credentialJson: String): SessionState
-    suspend fun unlockWithRecovery(words: String)
+    /** Six words that an agent needs to know that it reads the right account. */
     suspend fun fingerprint(): String?
-    suspend fun signOutAndErase()
-    /** Clears data on this device that can no longer be opened. The account on the server stays. */
+    /** Ends the access of this phone and erases it. Use [trySignOut]. */
+    suspend fun signOut(loseUnsent: Boolean)
+    /** Clears data on this phone that can no longer be opened. The account on the server stays. */
     suspend fun eraseUnreadableData()
-    /** Asks the server, so it fails while offline. */
-    suspend fun passkeys(): List<PasskeyInfo>
-    suspend fun removePasskey(id: String)
+
+    // These throw `PasskeyNeeded` when the last use of the passkey was more than five minutes ago. Use [protected].
     suspend fun beginAddPasskey(): PasskeyRequest
-    /** True when the new passkey can also open the records on a new device. */
-    suspend fun finishAddPasskey(ceremony: String, credentialJson: String): Boolean
-    /** Closes the account everywhere at once. Returns when the server erases it. This device keeps its records. */
+    /** The same answers as [finishSignUp]. */
+    suspend fun finishAddPasskey(ceremony: String, credentialJson: String): PasskeyStep
+    /** What nobody could read after [signOutElsewhere]. Comes before it. */
+    suspend fun unreadableRecords(): Losses
+    /** After [unreadableRecords] the other phones wait. Lets them go on when the person changes their mind. */
+    suspend fun cancelSignOutElsewhere()
+    /** Records that no key on this phone opens. */
+    suspend fun lostRecords(): List<String>
+    /** What others wrote after their access had ended. Only after the server was restored from a backup. None of it counts. */
+    suspend fun lateEntries(): List<LateEntry>
+    /** The pages of exactly that entry, also when another version of the document counts. */
+    suspend fun lateEntryFile(versionId: String, index: Int): ByteArray
+    suspend fun keepLateEntry(versionId: String)
+    /** For good, on all phones. */
+    suspend fun discardLateEntry(versionId: String)
+    /** Files that only older versions of a document name. Needs the network. */
+    suspend fun olderFiles(): List<OlderFiles>
+    suspend fun deleteOlderFiles(document: String)
+    /** Ends the access of every other phone, every agent and every passkey but the one just used. */
+    suspend fun signOutElsewhere()
+    /** Closes the account everywhere. Returns when the server erases it. This phone keeps its records. */
     suspend fun deleteAccount(): Long
+    suspend fun keepAccount()
     suspend fun closingDate(): Long?
-    /** Never offered after a theft: the thief would still have the keys. */
-    suspend fun cancelDeletion(words: String)
-    suspend fun deleteAccountNow(words: String)
 
-    /** Freezes the account for everyone and returns the new recovery words. */
-    suspend fun beginKeyReplacement(oldWords: String): String
-    suspend fun pendingKeyReplacement(): PendingReplacement?
-    suspend fun finishKeyReplacement(): Reconnect
-    suspend fun cancelKeyReplacement()
-    /** Who has to connect again after a key replacement or a move, until [reconnectDone]. */
-    suspend fun toReconnect(): Reconnect?
-    suspend fun reconnectDone()
-    suspend fun removedDevices(): List<Principal>
-    suspend fun changesBy(principal: String, since: Long): List<ReviewItem>
-    suspend fun restoreVersion(record: String, versionId: String, baseVersionId: String): Record
-
-    suspend fun beginMove(): PasskeyRequest
-    suspend fun finishMoveSignUp(ceremony: String, credentialJson: String): NewAccount
-    suspend fun pendingMove(): PendingMove?
-    /** Copies everything to the new account, then uses that one. After an error, call it again. */
-    suspend fun runMove(progress: (done: Int, total: Int) -> Unit): MoveResult
-    suspend fun abandonMove()
-    suspend fun hasOldAccount(): Boolean
-    suspend fun deleteOldAccount(): Long
-    suspend fun forgetOldAccount()
-
-    suspend fun wordsCheckDue(now: Long): Boolean
-    suspend fun checkWords(words: String): Boolean
-    suspend fun snoozeWordsCheck(now: Long)
-
-    suspend fun beginJoin(): String
-    suspend fun waitForJoin()
-    /** The code of a request that still waits, also after the app was closed. */
-    suspend fun pendingJoin(): String?
-    suspend fun cancelJoin()
-    /** The six words to compare before [confirmJoin]. They may differ from the ones this device had. */
-    suspend fun joinToConfirm(): String?
-    /** The person saw the same words on the approving device. Until then the session stays locked. */
-    suspend fun confirmJoin()
     suspend fun previewPairing(code: String): PairingPreview
     suspend fun approvePairing(pairing: String, grants: List<AgentGrant>, expiresAt: Long?)
     suspend fun declinePairing(pairing: String)
-    suspend fun principals(): List<Principal>
-    /** The name of the agent with this id. Null for a device, and when it cannot be found out now. */
+    /** Also those whose access has ended. */
+    suspend fun agents(): List<Agent>
+    /** The name of the agent with this id. Null for a phone, and when it cannot be found out now. */
     suspend fun agentName(principal: String): String?
-    suspend fun revoke(principal: String)
+    suspend fun endAccess(agent: String)
 
     suspend fun sync(): SyncStatus
     suspend fun syncStatus(): SyncStatus
@@ -137,7 +125,6 @@ interface HealthRepository {
     suspend fun course(id: String, today: String): CourseView?
     suspend fun courses(today: String): List<CourseView>
     suspend fun dosesForDay(day: String, timeZone: String, now: Long): List<PlannedDose>
-    suspend fun checkInsForDay(day: String, timeZone: String, now: Long): List<CheckIn>
     suspend fun symptomStats(symptom: String, from: String, to: String): SymptomStats
     suspend fun sectionKnown(section: RecordKind): Known
     suspend fun clinicianSummary(today: String): String
@@ -147,6 +134,32 @@ interface HealthRepository {
     suspend fun documentFile(document: String, index: Int): ByteArray
     suspend fun attachDocument(title: String, kind: String, collection: Collection, files: List<ScanFile>): String
     suspend fun scan(files: List<ScanFile>, collection: Collection): ScanOutcome
-    suspend fun ask(question: String, includeSensitive: Boolean): Answer
+
+    // The chat with the AI. What may be sent is decided in the core.
+    suspend fun chats(): List<ChatInfo>
+    suspend fun startChat(): String
+    suspend fun renameChat(chat: String, name: String)
+    suspend fun deleteChat(chat: String)
+    suspend fun deleteAllChats()
+    /** Oldest first. When the last one is from the person it has no answer: see [pendingApproval] and [retryMessage]. */
+    suspend fun chatMessages(chat: String): List<ChatMessage>
+    suspend fun sendMessage(chat: String, text: String, progress: (ChatProgress) -> Unit): ChatTurn
+    suspend fun retryMessage(chat: String, progress: (ChatProgress) -> Unit): ChatTurn
+    /** `allowed` holds version ids. None of them means "Don't share". */
+    suspend fun answerApproval(request: String, allowed: List<String>, scope: ApprovalScope): ChatTurn
+    suspend fun pendingApproval(chat: String): ApprovalRequest?
+    fun stopMessage(chat: String)
+    /** The person left the chat. Ends what they approved in it. */
+    fun closeChat(chat: String)
+    /** A fixed sentence when the words sound like an emergency. Needs no network and no account. */
+    fun emergencyNote(message: String): String?
+
     suspend fun visitSummary(appointment: String?, includeSensitive: Boolean): Answer
+}
+
+/** Records that no key opens, and records that can be read but have lost a file. */
+data class Losses(val records: Int, val files: Int) {
+    fun within(agreed: Losses) = records <= agreed.records && files <= agreed.files
+
+    companion object { val NONE = Losses(0, 0) }
 }

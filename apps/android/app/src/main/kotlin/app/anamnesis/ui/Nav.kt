@@ -13,6 +13,8 @@ val LocalNav = staticCompositionLocalOf<Nav> { error("no navigation") }
 /** Every place in the app. Routes hold only random ids, never health data. */
 class Nav(private val controller: NavController?) {
     fun back() { controller?.popBackStack() }
+    /** After noting a symptom: to where the person came from, without the page to pick one. */
+    fun afterNoting() { if (controller?.popBackStack("feel", inclusive = true) != true) back() }
     fun to(route: String) { controller?.navigate(route) { launchSingleTop = true } }
 
     /** Leaves the current page for good, so Back does not return to a finished form. */
@@ -21,6 +23,9 @@ class Nav(private val controller: NavController?) {
             controller.currentDestination?.route?.let { popUpTo(it) { inclusive = true } }
         }
     }
+
+    /** Shows a new record in place of its form. [all] is what Undo takes back. */
+    fun added(record: Record, all: List<Record>) = replace("${if (record.body.kind() == RecordKind.COURSE) "course" else "record"}/${record.id}?added=${all.joinToString(",") { it.id }}")
 
     fun tab(route: String) {
         controller?.navigate(route) {

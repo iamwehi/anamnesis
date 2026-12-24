@@ -1,16 +1,55 @@
 import AnamnesisCore
 import SwiftUI
 
-/// Everything that is not a daily task: health facts, documents, questions, sharing and search.
+/// The plain list of everything. A new group needs one case here and one screen in `Route`.
+enum RecordGroup: CaseIterable, Identifiable {
+    case medicines, conditions, allergies, results, visits, vaccinations, symptoms, documents, other
+
+    var id: Self { self }
+    var kinds: [RecordKind] {
+        switch self {
+        case .medicines: [.course]
+        case .conditions: [.condition]
+        case .allergies: [.allergy]
+        case .results: [.labResult, .measurement, .imaging]
+        case .visits: [.appointment, .visit, .recommendation, .procedure]
+        case .vaccinations: [.vaccination]
+        case .symptoms: [.symptom]
+        case .documents: [.document]
+        case .other: [.implant, .familyHistory, .habit, .provider]
+        }
+    }
+    var title: LocalizedStringResource {
+        switch self {
+        case .medicines: "Medicines"
+        case .conditions: "Conditions"
+        case .allergies: "Allergies"
+        case .results: "Results"
+        case .visits: "Visits and appointments"
+        case .vaccinations: "Vaccinations"
+        case .symptoms: "Symptoms"
+        case .documents: "Documents"
+        case .other: "Other"
+        }
+    }
+    /// What "Add" offers inside the group.
+    var toAdd: [AddKind] { self == .results ? [.record(.labResult), .bloodPressure, .record(.measurement), .record(.imaging)] : kinds.map(AddKind.record) }
+    var symbol: String { self == .other ? "ellipsis.circle" : kinds[0].symbol }
+    var route: Route {
+        switch self {
+        case .medicines: .medicines
+        case .visits: .visits
+        case .symptoms: .symptoms
+        case .results, .other: .group(self)
+        default: .section(kinds[0])
+        }
+    }
+}
+
 struct RecordsScreen: View {
-    /// Allergies come first: they are what a new doctor must read first.
-    nonisolated static let sections: [RecordKind] = [.allergy, .condition, .labResult, .measurement, .vaccination, .procedure, .imaging, .implant, .familyHistory, .habit]
     @Environment(AppModel.self) private var model
     @State private var search = ""
-    @State private var isAddingDocument = false
-
-    private struct Row: Sendable, Identifiable { var kind: RecordKind; var count: Int; var known: Known; var id: RecordKind { kind } }
-    private struct Content: Sendable { var rows: [Row]; var documents: [Record]; var proposals: Int }
+    private struct Row: Sendable, Identifiable { var group: RecordGroup; var count: Int; var id: RecordGroup { group } }
 
     var body: some View {
         NavigationStack {
@@ -21,40 +60,38 @@ struct RecordsScreen: View {
             .searchable(text: $search, prompt: "Search your records")
             .routes()
             .toolbar {
-                ToolbarItem(placement: .primaryAction) { Button("Add a document", systemImage: "doc.badge.plus") { isAddingDocument = true } }
+                ToolbarItem(placement: .primaryAction) {
+                    Button("Add") { model.isAdding = true }
+                }
             }
-            .sheet(isPresented: $isAddingDocument) { AddDocumentSheet() }
         }
     }
 
     private var hub: some View {
         Loaded { core in
             var rows: [Row] = []
-            for kind in Self.sections { rows.append(Row(kind: kind, count: try await core.list(kind: kind).count, known: try await core.sectionKnown(section: kind))) }
-            return Content(rows: rows, documents: try await core.list(kind: .document).newestFirst(), proposals: try await core.proposals().count)
-        } content: { data in
+            for group in RecordGroup.allCases {
+                var count = 0
+                for kind in group.kinds { count += try await core.list(kind: kind).count }
+                // An allergy that nobody asked about is dangerous, so this group shows also when it is empty.
+                let known = try await core.sectionKnown(section: .allergy)
+                if count > 0 || (group == .allergies && known == .notAsked) { rows.append(Row(group: group, count: count)) }
+            }
+            return rows
+        } content: { rows in
             List {
                 Section {
-                    NavigationLink(value: Route.ask) { Label("Ask about your record", systemImage: "sparkles") }
-                    NavigationLink(value: Route.summary) { Label("Summary for a doctor", systemImage: "doc.richtext") }
-                    if data.proposals > 0 {
-                        NavigationLink(value: Route.proposals) { LabeledContent { Text(verbatim: data.proposals.formatted()) } label: { Label("Suggestions to check", systemImage: "tray.full") } }
-                    }
-                }
-                Section("Health facts") {
-                    ForEach(data.rows) { row in
-                        NavigationLink(value: Route.section(row.kind)) {
+                    ForEach(rows) { row in
+                        NavigationLink(value: row.group.route) {
                             LabeledContent {
-                                if row.count > 0 { Text(verbatim: row.count.formatted()) } else { Text(row.known == .present ? "None shown" : row.known.name) }
-                            } label: {
-                                Label { Text(row.kind.plural) } icon: { Image(systemName: row.kind.symbol) }
-                            }
+                                if row.count > 0 { Text(verbatim: row.count.formatted()) } else { Text("Not asked yet") }
+                            } label: { Label { Text(row.group.title) } icon: { Image(systemName: row.group.symbol) }.labelStyle(RowLabels()) }
+                                .padding(.vertical, 6)
                         }
                     }
                 }
-                Section("Documents") {
-                    if data.documents.isEmpty { Text("Scan a prescription, letter or result, or import a file.").foregroundStyle(.secondary) }
-                    ForEach(data.documents, id: \.id) { RecordLink(record: $0) }
+                if rows.contains(where: { $0.count > 0 }) {
+                    Section { NavigationLink(value: Route.summary) { Label("Summary for a doctor", systemImage: "doc.richtext").padding(.vertical, 6) } }
                 }
             }
             .insetGroups()
@@ -75,10 +112,30 @@ struct RecordsScreen: View {
     }
 }
 
+/// Several kinds in one list, such as test results and measurements.
+struct GroupScreen: View {
+    let group: RecordGroup
+    private struct Part: Sendable, Identifiable { var kind: RecordKind; var records: [Record]; var id: RecordKind { kind } }
+
+    var body: some View {
+        let kinds = group.kinds
+        Loaded(String(describing: group)) { core in
+            var parts: [Part] = []
+            for kind in kinds { parts.append(Part(kind: kind, records: try await core.list(kind: kind).newestFirst())) }
+            return parts.filter { !$0.records.isEmpty }
+        } content: { parts in
+            List { ForEach(parts) { part in Section(part.kind.pluralName) { ForEach(part.records, id: \.id) { RecordLink(record: $0) } } } }.insetGroups()
+        }
+        .navigationTitle(Text(group.title))
+        .inlineTitle()
+        .addButton(group.toAdd)
+    }
+}
+
+extension RecordKind { var pluralName: String { String(localized: plural) } }
+
 struct SectionScreen: View {
     let kind: RecordKind
-    @State private var isAdding = false
-    @State private var isAddingPressure = false
     private struct Content: Sendable { var records: [Record]; var known: Known }
 
     var body: some View {
@@ -94,28 +151,32 @@ struct SectionScreen: View {
         }
         .navigationTitle(Text(kind.plural))
         .inlineTitle()
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                if kind == .measurement {
-                    Menu("Add", systemImage: "plus") {
-                        Button("Blood pressure", systemImage: "heart") { isAddingPressure = true }
-                        Button("Another measurement", systemImage: "ruler") { isAdding = true }
-                    }
-                } else {
-                    Button("Add", systemImage: "plus") { isAdding = true }
-                }
-            }
-        }
-        .sheet(isPresented: $isAdding) { RecordEditor(adding: kind) }
-        .sheet(isPresented: $isAddingPressure) { BloodPressureSheet() }
+        .modifier(SectionAdd(kind: kind))
     }
 }
 
-private struct BloodPressureSheet: View {
+/// A document is scanned, not typed.
+private struct SectionAdd: ViewModifier {
+    let kind: RecordKind
+    @Environment(AppModel.self) private var model
+
+    func body(content: Content) -> some View {
+        if kind == .document {
+            content.toolbar { ToolbarItem(placement: .primaryAction) { Button("Scan") { model.isScanning = true } } }
+        } else {
+            content.addButton(kind == .measurement ? [.bloodPressure, .record(.measurement)] : [.record(kind)])
+        }
+    }
+}
+
+struct BloodPressureSheet: View {
+    var onSaved: @MainActor ([Record]) -> Void = { _ in }
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @State private var upper = ""
     @State private var lower = ""
+    private enum Field { case upper, lower }
+    @FocusState private var focus: Field?
     @State private var date = FuzzyDate.minute(.now)
     @State private var isSensitive = false
 
@@ -128,24 +189,32 @@ private struct BloodPressureSheet: View {
         NavigationStack {
             Form {
                 Section {
-                    LabelledField("Upper number (mmHg)") { TextField("Upper number (mmHg)", text: $upper).keyboard(.number) }
-                    LabelledField("Lower number (mmHg)") { TextField("Lower number (mmHg)", text: $lower).keyboard(.number) }
+                    LabelledField("Upper number (mmHg)") { TextField("Upper number (mmHg)", text: $upper).keyboard(.number).focused($focus, equals: .upper) }
+                    LabelledField("Lower number (mmHg)") { TextField("Lower number (mmHg)", text: $lower).keyboard(.number).focused($focus, equals: .lower) }
                     DateField("When", $date)
                 } footer: {
                     if let values, DecimalText.compare(values.0, values.1) != .orderedDescending { Text("The upper number is usually the higher one. Please check.").foregroundStyle(.red) }
                 }
                 SensitiveToggle(isOn: $isSensitive)
             }
-            .formStyle(.grouped)
+            .formStyle(.grouped).scrollDismissesKeyboard(.interactively)
             .navigationTitle("Blood pressure")
             .inlineTitle()
             .toolbar {
+                #if os(iOS)
+                // The number keys have no key for the next field, and the keyboard may hide it.
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    if focus == .upper { Button("Next") { focus = .lower } } else { Button("Done") { focus = nil } }
+                }
+                #endif
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     AsyncButton("Save") {
                         guard let values else { return }
                         let drafts = Writing.bloodPressure(upper: values.0, lower: values.1, at: date).map { Draft($0, collection: isSensitive ? .sensitive : .general) }
-                        _ = try await model.core.createAll(drafts: drafts)
+                        let saved = try await model.core.createAll(drafts: drafts)
+                        onSaved(saved)
                         dismiss()
                     }
                     .disabled(values == nil)
@@ -196,8 +265,7 @@ struct HistoryScreen: View {
         NavigationStack {
             Loaded(id) { core in
                 let versions = try await core.history(id: id)
-                // Names of devices need the network the first time. History still works without them.
-                let authors = Dictionary((try? await core.principals())?.map { ($0.id, $0.name) } ?? [], uniquingKeysWith: { first, _ in first })
+                let authors = Dictionary((try? await core.agents())?.map { ($0.id, $0.name) } ?? [], uniquingKeysWith: { first, _ in first })
                 return Content(versions: versions, names: try await core.linked(versions.map(\.body)).mapValues(\.title), authors: authors)
             } content: { data in
                 List(Array(data.versions.enumerated().reversed()), id: \.element.envelope.versionId) { index, version in
@@ -210,7 +278,7 @@ struct HistoryScreen: View {
                         Text("Version \(Int(version.envelope.version))")
                     } footer: {
                         let date = Date(timestamp: version.envelope.recordedAt).formatted(date: .abbreviated, time: .shortened)
-                        Text(data.authors[version.envelope.recordedBy].map { String(localized: "\(date), from \($0)") } ?? date)
+                        Text(data.authors[version.envelope.recordedBy].map { String(localized: "\(date), by the AI agent \($0)") } ?? date)
                     }
                 }
             }
@@ -235,22 +303,26 @@ struct ChangeLine: View {
     }
 }
 
-struct ConflictsScreen: View {
-    private struct Content: Sendable { var conflicts: [RecordConflict]; var names: [String: String] }
+struct ConflictScreen: View {
+    let id: String
+    private struct Content: Sendable { var conflict: RecordConflict?; var names: [String: String] }
 
     var body: some View {
-        Loaded { core in
-            let conflicts = try await core.conflicts()
-            return Content(conflicts: conflicts, names: try await core.linked(conflicts.flatMap { [$0.mine.body, $0.theirs.body] }).mapValues(\.title))
+        let id = id
+        Loaded(id) { core in
+            let conflict = try await core.conflicts().first { $0.record == id }
+            return Content(conflict: conflict, names: try await core.linked([conflict?.mine.body, conflict?.theirs.body].compactMap { $0 }).mapValues(\.title))
         } content: { data in
             List {
-                if !data.conflicts.isEmpty { Section { FootnoteRow("Two devices changed the same record. Both versions are kept until you choose one.") } }
-                ForEach(data.conflicts, id: \.record) { ConflictSection(conflict: $0, names: data.names) }
+                if let conflict = data.conflict {
+                    Section { Text("This was changed on two phones. Both are kept until you choose.") }
+                    ConflictSection(conflict: conflict, names: data.names)
+                }
             }
             .insetGroups()
-            .overlay { if data.conflicts.isEmpty { ContentUnavailableView("Nothing to resolve", systemImage: "checkmark.circle") } }
+            .overlay { if data.conflict == nil { ContentUnavailableView("Nothing to check", systemImage: "checkmark.circle") } }
         }
-        .navigationTitle("Changed in two places")
+        .navigationTitle("Which one is right?")
         .inlineTitle()
     }
 }
@@ -269,19 +341,19 @@ private struct ConflictSection: View {
                 }
             }
             if conflict.mine.envelope.state != conflict.theirs.envelope.state {
-                LabeledContent("This device", value: conflict.mine.envelope.state.name)
-                LabeledContent("The other device", value: conflict.theirs.envelope.state.name)
+                LabeledContent("On this phone", value: conflict.mine.envelope.state.name)
+                LabeledContent("On the other phone", value: conflict.theirs.envelope.state.name)
             }
-            keep("Keep this device’s version", conflict.mine, isMine: true)
-            keep("Keep the other version", conflict.theirs, isMine: false)
+            keep("Keep the one on this phone", conflict.mine, isMine: true)
+            keep("Keep the one on the other phone", conflict.theirs, isMine: false)
         } header: {
             Text(conflict.mine.title)
         }
     }
 
     @ViewBuilder private func sides(_ change: FieldChange) -> some View {
-        side("This device", change.old)
-        side("The other device", change.new)
+        side("On this phone", change.old)
+        side("On the other phone", change.new)
     }
 
     private func side(_ title: LocalizedStringKey, _ value: String?) -> some View {
@@ -305,7 +377,7 @@ private struct ConflictSection: View {
         } label: {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
-                Text(Date(timestamp: version.envelope.recordedAt), format: .dateTime.day().month().hour().minute()).font(.caption).foregroundStyle(.secondary)
+                Text(Date(timestamp: version.envelope.recordedAt), format: .dateTime.day().month().hour().minute()).font(.subheadline).foregroundStyle(.gray)
             }
         }
     }

@@ -12,7 +12,6 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
-import app.anamnesis.R
 import app.anamnesis.data.AppSettings
 import java.lang.ref.WeakReference
 import kotlin.coroutines.resume

@@ -8,14 +8,12 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.SearchOff
 import androidx.compose.material.icons.rounded.Warning
@@ -63,11 +61,9 @@ import app.anamnesis.ui.Load
 import app.anamnesis.ui.LocalBackend
 import app.anamnesis.ui.LocalNav
 import app.anamnesis.ui.ScreenModel
-import app.anamnesis.ui.kit.Blank
 import app.anamnesis.ui.kit.ColumnPage
 import app.anamnesis.ui.kit.DateInput
 import app.anamnesis.ui.kit.Item
-import app.anamnesis.ui.kit.ListPage
 import app.anamnesis.ui.kit.MainButton
 import app.anamnesis.ui.kit.Notice
 import app.anamnesis.ui.kit.SwitchRow
@@ -89,41 +85,11 @@ import uniffi.anamnesis_core.Record
 import uniffi.anamnesis_ffi.Answer
 
 /** An answer with the records it relies on. */
-class Cited(val question: String?, val answer: Answer, val records: List<Record>, val names: Map<String, Record>)
+class Cited(val answer: Answer, val records: List<Record>, val names: Map<String, Record>)
 
-suspend fun HealthRepository.cited(question: String?, answer: Answer): Cited {
+suspend fun HealthRepository.cited(answer: Answer): Cited {
     val records = answer.cites.distinct().mapNotNull { get(it) }
-    return Cited(question, answer, records, names(records.map { it.body }))
-}
-
-class AskModel(private val repo: HealthRepository) : ActionModel() {
-    /** Newest last. Kept in memory only. */
-    private val _answers = MutableStateFlow<List<Cited>>(emptyList())
-    val answers: StateFlow<List<Cited>> = _answers
-
-    fun ask(question: String, includeSensitive: Boolean, done: () -> Unit) {
-        val asked = question.trim()
-        if (asked.isEmpty()) return
-        act(done) { _answers.value += repo.cited(asked, repo.ask(asked, includeSensitive)) }
-    }
-}
-
-@Composable
-fun AskScreen() {
-    val repo = LocalBackend.current.repository
-    val nav = LocalNav.current
-    val model = viewModel { AskModel(repo) }
-    val answers by model.answers.collectAsStateWithLifecycle()
-    val busy by model.busy.collectAsStateWithLifecycle()
-    var question by rememberSaveable { mutableStateOf("") }
-    var sensitive by rememberSaveable { mutableStateOf(false) }
-    ColumnPage(stringResource(R.string.ask), nav::back, model) {
-        TextInput(stringResource(R.string.your_question), question, { question = it }, multiline = true, help = R.string.ask_help)
-        SwitchRow(stringResource(R.string.include_sensitive), sensitive, { sensitive = it }, support = stringResource(R.string.include_sensitive_help))
-        MainButton(stringResource(if (busy) R.string.asking else R.string.ask_button), busy, question.isNotBlank()) { model.ask(question, sensitive) { question = "" } }
-        PrivateNote()
-        answers.asReversed().forEach { CitedAnswer(it) }
-    }
+    return Cited(answer, records, names(records.map { it.body }))
 }
 
 @Composable
@@ -136,7 +102,6 @@ private fun PrivateNote() = Row(horizontalArrangement = Arrangement.spacedBy(12.
 private fun CitedAnswer(cited: Cited) = Column(Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite }, Arrangement.spacedBy(12.dp)) {
     val nav = LocalNav.current
     val format = rememberFormat()
-    cited.question?.let { Text(it, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium) }
     if (!cited.answer.complete) Notice(stringResource(R.string.answer_incomplete), Icons.Rounded.Warning, serious = true)
     if (!cited.answer.supported) Notice(cited.answer.text, Icons.Rounded.SearchOff, title = stringResource(R.string.answer_unsupported))
     else SelectionContainer { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { Markdown(cited.answer.text) } }
@@ -178,7 +143,7 @@ class PrepareModel(private val repo: HealthRepository, private val appointment: 
     private val _answer = MutableStateFlow<Cited?>(null)
     val answer: StateFlow<Cited?> = _answer
 
-    fun prepare(includeSensitive: Boolean) = act { _answer.value = repo.cited(null, repo.visitSummary(appointment, includeSensitive)) }
+    fun prepare(includeSensitive: Boolean) = act { _answer.value = repo.cited(repo.visitSummary(appointment, includeSensitive)) }
 }
 
 @Composable
@@ -232,29 +197,6 @@ class SearchModel(private val repo: HealthRepository) : ActionModel() {
             } catch (e: Exception) {
                 say(describeError(e))
                 null
-            }
-        }
-    }
-}
-
-@Composable
-fun SearchScreen() {
-    val repo = LocalBackend.current.repository
-    val nav = LocalNav.current
-    val format = rememberFormat()
-    val model = viewModel { SearchModel(repo) }
-    val found by model.found.collectAsStateWithLifecycle()
-    var text by rememberSaveable { mutableStateOf("") }
-    ColumnPage(stringResource(R.string.search), nav::back, model) {
-        TextInput(stringResource(R.string.search_records), text, { text = it; model.search(it) })
-        val result = found
-        when {
-            result == null -> Blank(Icons.Rounded.Search, stringResource(R.string.search_help))
-            result.records.isEmpty() -> Blank(Icons.Rounded.Search, stringResource(R.string.search_nothing))
-            else -> Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                result.records.take(100).forEachIndexed { i, record ->
-                    Item(format.title(record, result.names), i, minOf(result.records.size, 100), format.subtitle(record.body), over = stringResource(record.body.kind().label())) { nav.open(record) }
-                }
             }
         }
     }

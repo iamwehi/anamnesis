@@ -1,14 +1,22 @@
 package app.anamnesis
 
-import uniffi.anamnesis_ffi.ReviewItem
-import uniffi.anamnesis_ffi.Reconnect
-import uniffi.anamnesis_ffi.PendingReplacement
-import uniffi.anamnesis_ffi.PendingMove
-import uniffi.anamnesis_ffi.MoveResult
-import uniffi.anamnesis_ffi.MoveListener
+import app.anamnesis.data.Losses
+import uniffi.anamnesis_ffi.LateEntry
+import uniffi.anamnesis_ffi.OlderFiles
+import uniffi.anamnesis_ffi.PasskeyStep
+import uniffi.anamnesis_ffi.Agent
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.CoroutineScope
+import uniffi.anamnesis_ffi.ChatListener
+import uniffi.anamnesis_ffi.ChatTurn
+import uniffi.anamnesis_ffi.ChatProgress
+import uniffi.anamnesis_ffi.ChatMessage
+import uniffi.anamnesis_ffi.ChatInfo
+import uniffi.anamnesis_ffi.ApprovalScope
+import uniffi.anamnesis_ffi.ApprovalRequest
 import uniffi.anamnesis_ffi.AppException
 import java.util.concurrent.ConcurrentHashMap
-import uniffi.anamnesis_ffi.PasskeyInfo
 import app.anamnesis.data.HealthRepository
 import java.io.File
 import kotlinx.coroutines.CancellationException
@@ -22,7 +30,6 @@ import kotlinx.coroutines.withContext
 import uniffi.anamnesis_ffi.AppCore
 import uniffi.anamnesis_ffi.ChangeListener
 import uniffi.anamnesis_ffi.SecureStore
-import uniffi.anamnesis_core.CheckIn
 import uniffi.anamnesis_core.Collection
 import uniffi.anamnesis_core.CourseView
 import uniffi.anamnesis_core.IpsPatient
@@ -34,10 +41,8 @@ import uniffi.anamnesis_core.SymptomStats
 import uniffi.anamnesis_ffi.AgentGrant
 import uniffi.anamnesis_ffi.Answer
 import uniffi.anamnesis_ffi.Draft
-import uniffi.anamnesis_ffi.NewAccount
 import uniffi.anamnesis_ffi.PairingPreview
 import uniffi.anamnesis_ffi.PasskeyRequest
-import uniffi.anamnesis_ffi.Principal
 import uniffi.anamnesis_ffi.Proposal
 import uniffi.anamnesis_ffi.RecordConflict
 import uniffi.anamnesis_ffi.RecordProblem
@@ -51,7 +56,6 @@ import uniffi.anamnesis_ffi.eraseLocalData
 /** The real data source. All of it comes from the Rust core; nothing is cached or computed here. */
 class CoreRepository(
     private val dataDir: File,
-    private val deviceName: String,
     private val secure: SecureStore,
     server: String,
     private val rememberServer: (String) -> Unit,
@@ -76,7 +80,7 @@ class CoreRepository(
 
     private fun openCore(url: String): AppCore {
         dataDir.mkdirs()
-        return AppCore(dataDir.path, url, deviceName, secure).also { it.setListener(listener) }
+        return AppCore(dataDir.path, url, secure).also { it.setListener(listener) }
     }
 
     private suspend fun <T> reading(call: suspend AppCore.() -> T): T = withContext(Dispatchers.IO) { core().call() }
@@ -107,44 +111,26 @@ class CoreRepository(
 
     override suspend fun state(): SessionState = reading { state() }
     override suspend fun beginSignUp(): PasskeyRequest = reading { beginSignUp() }
-    override suspend fun finishSignUp(ceremony: String, credentialJson: String): NewAccount = writing { finishSignUp(ceremony, credentialJson) }
+    override suspend fun finishSignUp(ceremony: String, credentialJson: String): PasskeyStep = writing { finishSignUp(ceremony, credentialJson) }
     override suspend fun beginSignIn(): PasskeyRequest = reading { beginSignIn() }
     override suspend fun finishSignIn(ceremony: String, credentialJson: String): SessionState = writing { finishSignIn(ceremony, credentialJson) }
-    override suspend fun unlockWithRecovery(words: String) = writing { unlockWithRecovery(words) }
     override suspend fun fingerprint(): String? = reading { fingerprint() }
-    override suspend fun signOutAndErase() = writing { signOutAndErase() }
+    override suspend fun signOut(loseUnsent: Boolean) = writing { signOut(loseUnsent) }
+    override suspend fun unreadableRecords(): Losses = reading { checkSignOutEverywhereElse() }.partition { it.versions > 0u }.let { (records, files) -> Losses(records.size, files.size) }
+    override suspend fun cancelSignOutElsewhere() = reading { cancelSignOutEverywhereElse() }
+    override suspend fun lostRecords(): List<String> = reading { unreadableRecords() }.map { it.record }
+    override suspend fun lateEntries(): List<LateEntry> = reading { lateEntries() }
+    override suspend fun lateEntryFile(versionId: String, index: Int): ByteArray = reading { lateEntryFile(versionId, index.toUInt()) }
+    override suspend fun keepLateEntry(versionId: String) { writing { keepLateEntry(versionId) } }
+    override suspend fun discardLateEntry(versionId: String) = writing { discardLateEntry(versionId) }
+    override suspend fun olderFiles(): List<OlderFiles> = reading { olderFiles() }
+    override suspend fun deleteOlderFiles(document: String) = writing { deleteOlderFiles(document) }
+    override suspend fun signOutElsewhere() = writing { signOutEverywhereElse() }
+    override suspend fun keepAccount() = writing { keepAccount() }
     override suspend fun deleteAccount(): Long = writing { deleteAccount() }
     override suspend fun closingDate(): Long? = reading { closingDate() }
-    override suspend fun cancelDeletion(words: String) = writing { cancelDeletion(words) }
-    override suspend fun deleteAccountNow(words: String) = writing { deleteAccountNow(words) }
-    override suspend fun beginKeyReplacement(oldWords: String): String = writing { beginKeyReplacement(oldWords) }
-    override suspend fun pendingKeyReplacement(): PendingReplacement? = reading { pendingKeyReplacement() }
-    override suspend fun finishKeyReplacement(): Reconnect = writing { finishKeyReplacement() }
-    override suspend fun cancelKeyReplacement() = writing { cancelKeyReplacement() }
-    override suspend fun toReconnect(): Reconnect? = reading { toReconnect() }
-    override suspend fun reconnectDone() = writing { reconnectDone() }
-    override suspend fun removedDevices(): List<Principal> = reading { removedDevices() }
-    override suspend fun changesBy(principal: String, since: Long): List<ReviewItem> = reading { changesBy(principal, since) }
-    override suspend fun restoreVersion(record: String, versionId: String, baseVersionId: String): Record = writing { restoreVersion(record, versionId, baseVersionId) }
-    override suspend fun beginMove(): PasskeyRequest = reading { beginMove() }
-    override suspend fun finishMoveSignUp(ceremony: String, credentialJson: String): NewAccount = writing { finishMoveSignUp(ceremony, credentialJson) }
-    override suspend fun pendingMove(): PendingMove? = reading { pendingMove() }
-    override suspend fun runMove(progress: (Int, Int) -> Unit): MoveResult = writing {
-        runMove(object : MoveListener {
-            override fun onProgress(done: UInt, total: UInt) = progress(done.toInt(), total.toInt())
-        })
-    }
-    override suspend fun abandonMove() = writing { abandonMove() }
-    override suspend fun hasOldAccount(): Boolean = reading { hasOldAccount() }
-    override suspend fun deleteOldAccount(): Long = writing { deleteOldAccount() }
-    override suspend fun forgetOldAccount() = writing { forgetOldAccount() }
-    override suspend fun wordsCheckDue(now: Long): Boolean = reading { wordsCheckDue(now) }
-    override suspend fun checkWords(words: String): Boolean = writing { checkWords(words) }
-    override suspend fun snoozeWordsCheck(now: Long) = writing { snoozeWordsCheck(now) }
-    override suspend fun passkeys(): List<PasskeyInfo> = reading { passkeys() }
-    override suspend fun removePasskey(id: String) = writing { removePasskey(id) }
     override suspend fun beginAddPasskey(): PasskeyRequest = reading { beginAddPasskey() }
-    override suspend fun finishAddPasskey(ceremony: String, credentialJson: String): Boolean = writing { finishAddPasskey(ceremony, credentialJson) }
+    override suspend fun finishAddPasskey(ceremony: String, credentialJson: String): PasskeyStep = writing { finishAddPasskey(ceremony, credentialJson) }
     override suspend fun eraseUnreadableData() {
         withContext(Dispatchers.IO) {
             opening.withLock {
@@ -156,30 +142,27 @@ class CoreRepository(
         changed()
     }
 
-    override suspend fun beginJoin(): String = reading { beginJoin() }
-    override suspend fun waitForJoin() = writing { waitForJoin() }
-    override suspend fun pendingJoin(): String? = reading { pendingJoin() }
-    override suspend fun cancelJoin() = reading { cancelJoin() }
-    override suspend fun joinToConfirm(): String? = reading { joinToConfirm() }
-    override suspend fun confirmJoin() = writing { confirmJoin() }
     override suspend fun previewPairing(code: String): PairingPreview = reading { previewPairing(code) }
     override suspend fun approvePairing(pairing: String, grants: List<AgentGrant>, expiresAt: Long?) = writing { approvePairing(pairing, grants, expiresAt) }
     override suspend fun declinePairing(pairing: String) = reading { declinePairing(pairing) }
-    override suspend fun principals(): List<Principal> = reading { principals() }.also { all -> names.putAll(all.associate { it.id to if (it.isAgent) it.name else "" }) }
+    override suspend fun agents(): List<Agent> = reading { agents() }.also { all -> names.putAll(all.associate { it.id to it.name }) }
+    override suspend fun endAccess(agent: String) = writing { endAgentAccess(agent) }
 
-    /** Agent names by id, "" for devices. Asking the core for them also syncs, which is too slow to do for every note. */
+    /** Agent names by id, "" for anyone else. Asking the core for them also syncs, which is too slow to do for every note. */
     private val names = ConcurrentHashMap<String, String>()
     private val asking = Mutex()
     private var nextTry = 0L
 
     override suspend fun agentName(principal: String): String? = asking.withLock {
-        if (principal !in names && System.currentTimeMillis() >= nextTry) {
+        if (!names.containsKey(principal) && System.currentTimeMillis() >= nextTry) {
             nextTry = System.currentTimeMillis() + 60_000
-            try { principals() } catch (_: AppException) {}
+            try {
+                agents()
+                names.putIfAbsent(principal, "")
+            } catch (_: AppException) {}
         }
         names[principal]?.ifEmpty { null }
     }
-    override suspend fun revoke(principal: String) = writing { revoke(principal) }
 
     override suspend fun sync(): SyncStatus = writing { sync() }
     override suspend fun syncStatus(): SyncStatus = reading { syncStatus() }
@@ -204,7 +187,6 @@ class CoreRepository(
     override suspend fun course(id: String, today: String): CourseView? = reading { course(id, today) }
     override suspend fun courses(today: String): List<CourseView> = reading { courses(today) }
     override suspend fun dosesForDay(day: String, timeZone: String, now: Long): List<PlannedDose> = reading { dosesForDay(day, timeZone, now) }
-    override suspend fun checkInsForDay(day: String, timeZone: String, now: Long): List<CheckIn> = reading { checkInsForDay(day, timeZone, now) }
     override suspend fun symptomStats(symptom: String, from: String, to: String): SymptomStats = reading { symptomStats(symptom, from, to) }
     override suspend fun sectionKnown(section: RecordKind): Known = reading { sectionKnown(section) }
     override suspend fun clinicianSummary(today: String): String = reading { clinicianSummary(today) }
@@ -213,6 +195,30 @@ class CoreRepository(
     override suspend fun documentFile(document: String, index: Int): ByteArray = reading { documentFile(document, index.toUInt()) }
     override suspend fun attachDocument(title: String, kind: String, collection: Collection, files: List<ScanFile>): String = writing { attachDocument(title, kind, collection, files) }
     override suspend fun scan(files: List<ScanFile>, collection: Collection): ScanOutcome = writing { scan(files, collection) }
-    override suspend fun ask(question: String, includeSensitive: Boolean): Answer = reading { ask(question, includeSensitive) }
+
+    override suspend fun chats(): List<ChatInfo> = reading { chats() }
+    override suspend fun startChat(): String = writing { startChat() }
+    override suspend fun renameChat(chat: String, name: String) = writing { renameChat(chat, name) }
+    override suspend fun deleteChat(chat: String) = writing { deleteChat(chat) }
+    override suspend fun deleteAllChats() = writing { deleteAllChats() }
+    override suspend fun chatMessages(chat: String): List<ChatMessage> = reading { chatMessages(chat) }
+    override suspend fun sendMessage(chat: String, text: String, progress: (ChatProgress) -> Unit): ChatTurn = reading { sendMessage(chat, text, listening(progress)) }
+    override suspend fun retryMessage(chat: String, progress: (ChatProgress) -> Unit): ChatTurn = reading { retryMessage(chat, listening(progress)) }
+    override suspend fun answerApproval(request: String, allowed: List<String>, scope: ApprovalScope): ChatTurn = reading { answerApproval(request, allowed, scope) }
+    override suspend fun pendingApproval(chat: String): ApprovalRequest? = reading { pendingApproval(chat) }
+    override fun stopMessage(chat: String) = later { stopMessage(chat) }
+    override fun closeChat(chat: String) = later { closeChat(chat) }
+    override fun emergencyNote(message: String): String? = uniffi.anamnesis_ffi.emergencyNote(message)
+
+    private fun listening(tell: (ChatProgress) -> Unit) = object : ChatListener {
+        override fun onProgress(progress: ChatProgress) = tell(progress)
+    }
+
+    /** For calls that must also happen when the screen that asked is already gone. */
+    private val background = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private fun later(call: AppCore.() -> Unit) {
+        background.launch { try { core().call() } catch (_: AppException) {} }
+    }
+
     override suspend fun visitSummary(appointment: String?, includeSensitive: Boolean): Answer = reading { visitSummary(appointment, includeSensitive) }
 }

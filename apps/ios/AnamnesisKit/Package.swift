@@ -5,7 +5,7 @@ import PackageDescription
 let package = Package(
     name: "AnamnesisKit",
     defaultLocalization: "en",
-    platforms: [.iOS(.v18), .macOS(.v15)],
+    platforms: [.iOS("18.4"), .macOS(.v15)],
     products: [
         .library(name: "AnamnesisKit", targets: ["AnamnesisKit", "AnamnesisCore", "AnamnesisGlance"]),
         // All that a widget extension may link: no Rust core and no Keychain.

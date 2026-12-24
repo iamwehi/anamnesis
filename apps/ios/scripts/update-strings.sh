@@ -9,10 +9,10 @@ here="$(cd "$(dirname "$0")/.." && pwd)"; kit="$here/AnamnesisKit"
 tools="${DEVELOPER_DIR:-$(xcode-select -p)}"
 if [[ "$tools" == */CommandLineTools ]]; then
   sdk="$(ls -d "$tools"/SDKs/MacOSX26.*.sdk | tail -1)"
-  platform=(-target arm64-apple-ios18.0-macabi -Fsystem "$sdk/System/iOSSupport/System/Library/Frameworks" -I "$sdk/System/iOSSupport/usr/lib/swift")
+  platform=(-target arm64-apple-ios18.4-macabi -Fsystem "$sdk/System/iOSSupport/System/Library/Frameworks" -I "$sdk/System/iOSSupport/usr/lib/swift")
 else
   sdk="$(xcrun --sdk iphonesimulator --show-sdk-path)"
-  platform=(-target arm64-apple-ios18.0-simulator)
+  platform=(-target arm64-apple-ios18.4-simulator)
 fi
 headers="$kit/Generated/AnamnesisFFI.xcframework/macos-arm64/Headers"
 work="$(mktemp -d)"; trap 'rm -r "$work"' EXIT
@@ -20,14 +20,14 @@ mkdir "$work/strings"
 compile() { # module, more flags. The sources of a widget are in folders of their own.
   local module="$1"; shift
   local folders=("$kit/Sources/$module")
-  case "$module" in HomeWidgets) folders=("$here/Widgets" "$here/Intents") ;; LockWidget) folders=("$here/LockWidget") ;; esac
+  case "$module" in HomeWidgets) folders=("$here/Widgets" "$here/Intents") ;; esac
   find "${folders[@]}" -name '*.swift' -print0 | xargs -0 swiftc -swift-version 6 "${platform[@]}" -sdk "$sdk" -I "$work" \
     -Xcc -fmodule-map-file="$headers/anamnesis_coreFFI/module.modulemap" -Xcc -fmodule-map-file="$headers/anamnesis_ffiFFI/module.modulemap" \
     -package-name anamnesiskit -parse-as-library -wmo -Onone -suppress-warnings -module-name "$module" \
     -emit-module -emit-module-path "$work/$module.swiftmodule" "$@"
 }
 compile AnamnesisCore
-for module in AnamnesisGlance AnamnesisKit HomeWidgets LockWidget; do
+for module in AnamnesisGlance AnamnesisKit HomeWidgets; do
   mkdir "$work/strings/$module"
   (cd "$work" && compile "$module" -emit-object -o "$work/$module.o" -emit-localized-strings -emit-localized-strings-path "$work/strings/$module")
 done

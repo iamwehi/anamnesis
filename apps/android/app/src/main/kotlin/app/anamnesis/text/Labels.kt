@@ -206,6 +206,7 @@ import uniffi.anamnesis_core.VisitMode
     ConditionStatus.IN_REMISSION -> R.string.condition_in_remission
     ConditionStatus.RESOLVED -> R.string.condition_resolved
     ConditionStatus.RULED_OUT -> R.string.condition_ruled_out
+    ConditionStatus.UNKNOWN -> R.string.condition_unknown
 }
 
 @StringRes fun ResultFlag.label(): Int = when (this) {

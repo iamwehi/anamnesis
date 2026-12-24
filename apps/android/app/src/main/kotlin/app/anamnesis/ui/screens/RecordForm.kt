@@ -20,6 +20,7 @@ import app.anamnesis.data.names
 import app.anamnesis.data.newestFirst
 import app.anamnesis.data.ownDraft
 import app.anamnesis.data.save
+import app.anamnesis.forms.Field
 import app.anamnesis.forms.Form
 import app.anamnesis.forms.Input
 import app.anamnesis.forms.Values
@@ -31,6 +32,7 @@ import app.anamnesis.ui.LocalNav
 import app.anamnesis.ui.ScreenModel
 import app.anamnesis.ui.kit.ColumnPage
 import app.anamnesis.ui.kit.FormFields
+import app.anamnesis.ui.kit.NewFields
 import app.anamnesis.ui.kit.LinkOptions
 import app.anamnesis.ui.kit.MainButton
 import app.anamnesis.ui.kit.SwitchRow
@@ -66,7 +68,15 @@ abstract class FormModel<T>(repo: HealthRepository) : ScreenModel<T>(repo) {
     private val _problems = MutableStateFlow<Map<String, Int>>(emptyMap())
     val problems: StateFlow<Map<String, Int>> = _problems
 
-    protected fun start(values: Values) { _values.value = values }
+    /** What a new record has to be asked for. What is filled in already, such as today, is not among it. */
+    var lead: Set<String> = emptySet()
+        private set
+
+    protected fun start(values: Values, fields: List<Field> = emptyList()) {
+        _values.value = values
+        lead = fields.filter { it.required && values[it.key].let { v -> v == null || v == "" || (v as? List<*>)?.isEmpty() == true } }.map { it.key }.toSet()
+            .ifEmpty { fields.map { it.key }.filter { it == "plannedFor" || it == "status" }.toSet() }
+    }
 
     fun set(key: String, value: Any?) {
         _values.update { it + (key to value) }
@@ -98,7 +108,7 @@ class RecordFormModel(repo: HealthRepository, private val newKind: RecordKind?, 
             if (old != null) start(form.read(old.body) + ("note" to old.envelope.note))
             else {
                 base = preset(kind)
-                start(form.blank + base?.let(form.read).orEmpty() + if (base == null) today(kind) else emptyMap())
+                start(form.blank + base?.let(form.read).orEmpty() + if (base == null) today(kind) else emptyMap(), form.fields)
             }
             started = true
         }
@@ -168,12 +178,13 @@ fun RecordFormScreen(kind: RecordKind?, id: String?, about: String?) {
     val busy by model.busy.collectAsStateWithLifecycle()
     var sensitive by rememberSaveable { mutableStateOf(false) }
     val name = stringResource(data.form.kind.label())
-    val save = { model.save(sensitive) { nav.back() } }
+    val save = { model.save(sensitive) { if (data.existing == null && about == null) nav.added(it, listOf(it)) else nav.back() } }
     ColumnPage(
         stringResource(if (data.existing == null) R.string.add_title else R.string.edit_title, name.lowercase()), nav::back, model,
         actions = { TextButton(save, enabled = !busy) { Text(stringResource(R.string.save)) } },
     ) {
-        FormFields(data.form.fields, values, problems, data.options, model::set)
+        if (data.existing == null) NewFields(data.form.fields, model.lead, values, problems, data.options, model::set)
+        else FormFields(data.form.fields, values, problems, data.options, onChange = model::set)
         TextInput(stringResource(R.string.note), values["note"] as String? ?: "", { model.set("note", it) }, multiline = true)
         if (data.existing == null) SwitchRow(stringResource(R.string.keep_sensitive), sensitive, { sensitive = it }, support = stringResource(R.string.keep_sensitive_help))
         MainButton(stringResource(R.string.save), busy, onClick = save)

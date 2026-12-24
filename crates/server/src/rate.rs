@@ -202,7 +202,6 @@ pub async fn count_use(
     window: i64,
     limit: u32,
 ) -> AppResult<()> {
-    // Under the account lock: a frozen account uses nothing.
     let (_slot, mut tx, _) = caller.write(state).await?;
     let now = now_ms();
     let start = now - now.rem_euclid(window);

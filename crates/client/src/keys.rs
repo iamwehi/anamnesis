@@ -4,12 +4,11 @@ use anamnesis_crypto::{ACCOUNT_PRINCIPAL, AccountKey, CollectionKey, PrincipalSe
 use anamnesis_protocol::{Access, B64, Grant, Manifest, PrincipalCert, PrincipalKind, WrappedKey};
 use hkdf::Hkdf;
 use rusqlite::Connection;
-use sha2::{Digest, Sha256};
+use sha2::Sha256;
 use std::collections::{BTreeMap, HashMap};
 use zeroize::Zeroizing;
 
 pub const COLLECTIONS: [&str; 3] = ["general", "sensitive", "wearable_raw"];
-pub const RECOVERY_NAME: &str = "Recovery key";
 
 /// This device or agent, once it belongs to an account.
 #[derive(Clone)]
@@ -41,14 +40,6 @@ pub fn derive(secret: &AccountKey, purpose: &str) -> Result<Zeroizing<[u8; 32]>>
         .expand(format!("anamnesis/client/v1/{purpose}").as_bytes(), &mut *out)
         .map_err(|_| ClientError::Other("a key could not be derived".into()))?;
     Ok(out)
-}
-
-/// Derived from the public key, so the recovery words alone are enough to sign in.
-pub fn recovery_id(sign_public: &str) -> String {
-    let hash = Sha256::new().chain_update("anamnesis/client/v1/recovery-id\0").chain_update(sign_public).finalize();
-    let mut id = [0; 16];
-    id.copy_from_slice(&hash[..16]);
-    uuid::Builder::from_random_bytes(id).into_uuid().to_string()
 }
 
 pub fn purpose(collection: &str, version: u32) -> String {
@@ -96,18 +87,22 @@ impl Keyring {
             .map(|(c, v, key)| wrap(account_key, cert, &purpose(c, v), &Zeroizing::new(key.to_bytes())))
             .collect()
     }
-    /// Every key, under the account key itself, for a later PRF or recovery unlock.
+    /// Every key, under the account key itself, for a phone that signs in later.
     pub fn account_copies(&self, account_key: &AccountKey, account: &str) -> Result<Vec<WrappedKey>> {
         let copy = |(c, v, key): (&str, u32, &CollectionKey)| account_key.wrap_collection_key(account, &purpose(c, v), &Zeroizing::new(key.to_bytes()));
         self.each().map(copy).collect::<Result<_, _>>().map_err(|_| ClientError::Integrity("a key cannot be sealed".into()))
     }
-    pub fn open_account_copies(account_key: &AccountKey, account: &str, wraps: &[WrappedKey]) -> Self {
+    /// Only the keys that the manifest names. There can be several copies of one: whoever holds the account key can
+    /// add a false one, but not take a good one away.
+    pub fn open_account_copies(account_key: &AccountKey, account: &str, wraps: &[WrappedKey], manifest: &Manifest) -> Self {
         let mut ring = Self::default();
         for w in wraps.iter().filter(|w| w.principal == ACCOUNT_PRINCIPAL) {
             if let Some((collection, version)) = parse_purpose(&w.purpose)
                 && let Ok(key) = account_key.unwrap_collection_key(account, w)
+                && let key = CollectionKey::from_bytes(key)
+                && manifest.keys.get(collection).and_then(|ids| ids.get((version as usize).checked_sub(1)?)) == Some(&Some(key.key_id()))
             {
-                ring.add(collection, version, CollectionKey::from_bytes(key));
+                ring.add(collection, version, key);
             }
         }
         ring
@@ -131,14 +126,20 @@ impl Keyring {
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(Self::open(&me.account, &me.account_sign_public, &me.secret, wraps.iter()))
     }
-    /// For a manifest: the ids of all versions, oldest first.
-    pub fn ids(&self) -> BTreeMap<String, Vec<B64>> {
-        self.0.iter().map(|(c, m)| (c.clone(), m.values().map(CollectionKey::key_id).collect())).collect()
+    /// For a manifest: the ids of all versions, oldest first. None for a version that is not in here, which is lost.
+    pub fn ids(&self) -> BTreeMap<String, Vec<Option<B64>>> {
+        let ids = |m: &BTreeMap<u32, CollectionKey>| (1..=m.last_key_value().map_or(0, |(v, _)| *v)).map(|v| m.get(&v).map(CollectionKey::key_id)).collect();
+        self.0.iter().map(|(c, m)| (c.clone(), ids(m))).collect()
+    }
+    /// The keys of the manifest that are not in here, without the lost ones.
+    pub fn missing(&self, manifest: &Manifest) -> Vec<(String, u32)> {
+        let all = manifest.keys.iter().flat_map(|(c, ids)| (1..).zip(ids).map(move |(v, id)| (c, v, id)));
+        all.filter(|(c, v, id)| id.is_some() && self.get(c, *v).is_none()).map(|(c, v, _)| (c.clone(), v)).collect()
     }
     /// The signed manifest names every key. The server must not swap one or hold one back.
     pub fn check(&self, manifest: &Manifest, may_read: impl Fn(&str) -> bool) -> Result<()> {
         for (collection, ids) in manifest.keys.iter().filter(|(c, _)| may_read(c)) {
-            for (version, id) in (1..).zip(ids) {
+            for (version, id) in (1..).zip(ids).filter_map(|(v, id)| Some((v, id.as_ref()?))) {
                 match self.get(collection, version) {
                     None => return Err(ClientError::Integrity("an encryption key was held back".into())),
                     Some(key) if key.key_id() != *id => return Err(ClientError::Integrity("an encryption key was replaced".into())),
@@ -160,4 +161,24 @@ pub fn wrap(account_key: &AccountKey, cert: &PrincipalCert, purpose: &str, key: 
 
 pub fn full_grants() -> Vec<Grant> {
     COLLECTIONS.iter().map(|c| Grant { collection: (*c).into(), access: Access::Full }).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A thief can add copies, and the server can send the ones of another time.
+    #[test]
+    fn only_the_listed_keys_count_wherever_they_are() {
+        let account_key = AccountKey::generate();
+        let copies = |ring: &Keyring| ring.account_copies(&account_key, "account").unwrap();
+        let (good, junk, mut later) = (Keyring::fresh(), Keyring::fresh(), Keyring::default());
+        later.add("general", 2, CollectionKey::generate());
+        let manifest = Manifest { account: "account".into(), epoch: 1, certs: vec![], revocations: vec![], keys: good.ids(), previous: None, log_seq: 0, log_hash: String::new(), issued_at: 0 };
+        for wraps in [[copies(&junk), copies(&good), copies(&later)].concat(), [copies(&good), copies(&junk)].concat()] {
+            let found = Keyring::open_account_copies(&account_key, "account", &wraps, &manifest);
+            assert_eq!((found.ids(), found.missing(&manifest)), (good.ids(), vec![]));
+        }
+        assert_eq!(Keyring::open_account_copies(&account_key, "account", &copies(&junk), &manifest).missing(&manifest).len(), 3);
+    }
 }

@@ -119,24 +119,11 @@ fn migrator() -> Migrator {
             false,
         )
     };
-    Migrator::with_migrations(vec![
-        up(1, "init", include_str!("../migrations/0001_init.sql")),
-        up(
-            2,
-            "limits and passkeys",
-            include_str!("../migrations/0002_limits_and_passkeys.sql"),
-        ),
-        up(
-            3,
-            "passkey list",
-            include_str!("../migrations/0003_passkey_list.sql"),
-        ),
-        up(
-            4,
-            "freeze and replace",
-            include_str!("../migrations/0004_freeze_and_replace.sql"),
-        ),
-    ])
+    Migrator::with_migrations(vec![up(
+        1,
+        "init",
+        include_str!("../migrations/0001_init.sql"),
+    )])
 }
 
 fn blob_store(config: &BlobConfig) -> Result<Arc<dyn ObjectStore>, StartError> {

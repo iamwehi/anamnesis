@@ -150,6 +150,18 @@ impl Text {
     pub fn raw(&self, at: &Range<usize>) -> &str {
         if at.is_empty() { "" } else { &self.original[self.from[at.start].0..self.from[at.end - 1].1] }
     }
+    /// The bytes of the original that a match came from, as positions in `lines` joined again.
+    pub fn source(&self, at: &Range<usize>) -> Range<usize> {
+        if at.is_empty() { 0..0 } else { self.from[at.start].0..self.from[at.end - 1].1 }
+    }
+    /// The lines of the original, with their marks.
+    pub fn lines(&self) -> Vec<&str> {
+        self.original.split('\n').collect()
+    }
+    /// The line of `lines` that holds the character at this place.
+    pub fn line_number(&self, at: usize) -> usize {
+        self.from.get(at).map_or(0, |&(start, _)| self.original[..start].matches('\n').count())
+    }
     /// Start of the line that holds this place.
     pub fn line_start(&self, at: usize) -> usize {
         let Some(&(original, _)) = self.from.get(at) else { return at };
@@ -482,18 +494,31 @@ pub fn measured(text: &str) -> Vec<(Vec<String>, String)> {
         }
         at = end;
     }
+    // "Ten tablets" is held to the same rule. Before a unit, "one" is a number too.
+    let words: Vec<&str> = norm.split([' ', '-']).collect();
+    for pair in words.windows(2) {
+        let number = pair[0].trim_start_matches(|c: char| !c.is_alphanumeric());
+        let unit = pair[1].split(|c: char| !(c.is_alphanumeric() || matches!(c, '/' | '%' | '^'))).next().unwrap_or("");
+        if let Some(n) = spelled_word(number).or_else(|| (number == "one").then(|| "1".into()))
+            && is_unit(unit)
+        {
+            out.push((vec![n], plain_unit(unit)));
+        }
+    }
     out
 }
 
+const NUMBER_WORDS: [(&str, &str); 30] = [
+    ("half", "0.5"), ("two", "2"), ("three", "3"), ("four", "4"), ("five", "5"), ("six", "6"), ("seven", "7"), ("eight", "8"), ("nine", "9"), ("ten", "10"),
+    ("eleven", "11"), ("twelve", "12"), ("thirteen", "13"), ("fourteen", "14"), ("fifteen", "15"), ("sixteen", "16"), ("seventeen", "17"), ("eighteen", "18"), ("nineteen", "19"), ("twenty", "20"),
+    ("thirty", "30"), ("forty", "40"), ("fifty", "50"), ("sixty", "60"), ("seventy", "70"), ("eighty", "80"), ("ninety", "90"), ("hundred", "100"), ("thousand", "1000"), ("million", "1000000"),
+];
+fn spelled_word(word: &str) -> Option<String> {
+    NUMBER_WORDS.iter().find(|(n, _)| *n == word).map(|(_, d)| (*d).to_string())
+}
 /// English number words from "two", as digits. "One" is too often a pronoun.
 pub fn spelled(text: &str) -> Vec<String> {
-    const WORDS: [(&str, &str); 30] = [
-        ("half", "0.5"), ("two", "2"), ("three", "3"), ("four", "4"), ("five", "5"), ("six", "6"), ("seven", "7"), ("eight", "8"), ("nine", "9"), ("ten", "10"),
-        ("eleven", "11"), ("twelve", "12"), ("thirteen", "13"), ("fourteen", "14"), ("fifteen", "15"), ("sixteen", "16"), ("seventeen", "17"), ("eighteen", "18"), ("nineteen", "19"), ("twenty", "20"),
-        ("thirty", "30"), ("forty", "40"), ("fifty", "50"), ("sixty", "60"), ("seventy", "70"), ("eighty", "80"), ("ninety", "90"), ("hundred", "100"), ("thousand", "1000"), ("million", "1000000"),
-    ];
-    let norm = Text::new(text).norm;
-    norm.split(|c: char| !c.is_alphabetic()).filter_map(|w| WORDS.iter().find(|(n, _)| *n == w)).map(|(_, d)| (*d).to_string()).collect()
+    Text::new(text).norm.split(|c: char| !c.is_alphabetic()).filter_map(spelled_word).collect()
 }
 
 /// Every number in a text, without leading or trailing zeros, for checking answers.
@@ -717,6 +742,8 @@ mod tests {
     fn numbers_keep_their_units() {
         let one = |n: &str, u: &str| (vec![n.to_string()], u.to_string());
         assert_eq!(measured("10 mg, 5µg, 5 mcg and 2 tablets on 3 days, 7 mmol/L"), [one("10", "mg"), one("5", "ug"), one("5", "ug"), one("2", "tablet"), one("7", "mmol/l")]);
+        assert_eq!(measured("Take (ten) TABLETS, one tablet, twenty-five mg, one of two"), [one("1", "tablet"), one("5", "mg")]);
+        assert_eq!(measured("ten tablets"), measured("10 tablets"));
         assert_eq!(spelled("Fifteen mg for one of two days"), ["15", "2"]);
     }
 

@@ -8,6 +8,8 @@ use std::collections::VecDeque;
 use std::sync::Mutex;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
+mod chat;
+
 const TODAY: &str = "2026-06-15";
 
 /// Replays replies and keeps the requests.
@@ -213,10 +215,10 @@ async fn a_weekly_medicine_never_becomes_daily() {
 
 #[tokio::test]
 async fn a_stopped_medicine_is_not_started() {
-    let r = scan_text("STOP Testamol today.", json!({ "medicines": [medicine(json!({ "ingredient": "Testamol", "action": "stop", "instructions": "STOP Testamol today." }))] })).await;
+    let r = scan_text("STOP Testamol.", json!({ "medicines": [medicine(json!({ "ingredient": "Testamol", "action": "stop", "instructions": "STOP Testamol." }))] })).await;
     let [draft] = &r.drafts[..] else { panic!("{:?}", r.drafts) };
     let Body::Recommendation { value } = &draft.body else { panic!() };
-    assert_eq!((value.kind, value.text.text.as_str()), (RecommendationKind::Medicine, "STOP Testamol today."));
+    assert_eq!((value.kind, value.text.text.as_str()), (RecommendationKind::Medicine, "STOP Testamol."));
 }
 
 #[tokio::test]
@@ -539,13 +541,138 @@ async fn sorting_needs_a_word_in_the_document() {
     for (text, words) in [("2026-05-02 Allergic to Penicillin", "Allergic to Penicillin"), ("2026-05-02 No smoking", "No smoking")] {
         assert!(scan_text(text, none(words)).await.drafts.is_empty(), "{words}");
     }
-    let r = scan_text("2026-05-02 No known allergies. Allergic to Penicillin", none("No known allergies")).await;
+    let r = scan_text("2026-05-02\nNo known allergies. Allergic to Penicillin", none("No known allergies")).await;
     assert!(notes(&r).contains("mentions allergies elsewhere"));
     // A birthday is not the date of the document.
     let r = scan_text("Date of birth: 1960-05-02\nNo known allergies", json!({ "issued": { "written": "1960-05-02", "iso": "1960-05-02" } })).await;
     assert_eq!(r.document.issued_at, None);
     let r = scan_text("DOB: 1960-05-02 Date: 2026-05-02", json!({ "issued": { "written": "2026-05-02", "iso": "2026-05-02" } })).await;
     assert_eq!(r.document.issued_at.unwrap().start.as_deref(), Some("2026-05-02"));
+}
+
+#[tokio::test]
+async fn a_disease_is_over_only_if_the_page_says_so() {
+    let read = |text: &'static str, state: &'static str| async move {
+        let r = scan_text(text, json!({ "conditions": [{ "name": "Epilepsy", "state": state, "body_site": null }] })).await;
+        let Body::Condition { value } = &r.drafts[0].body else { panic!() };
+        (value.status, r.drafts[0].note.clone().unwrap_or_default())
+    };
+    use ConditionStatus::*;
+    for state in ["ruled_out", "resolved", "in_remission"] {
+        let (status, note) = read("Discharge letter\nDiagnosis: Epilepsy, active, poorly controlled.", state).await;
+        assert_eq!(status, Unknown, "never over, and never a guess");
+        assert!(note.contains("Its status is not known"), "{note}");
+    }
+    assert_eq!(read("Epilepsy was ruled out.", "ruled_out").await, (RuledOut, "The document seems to say that this was ruled out. Check it on the page.".to_string()));
+    assert_eq!(read("Chẩn đoán: Epilepsy đã khỏi", "resolved").await, (Resolved, "The document seems to say that this is over. Check it on the page.".to_string()));
+    assert_eq!(read("Epilepsy in remission.", "in_remission").await, (InRemission, "The document seems to say that this is in remission. Check it on the page.".to_string()));
+    // Taken back in another sentence, from the fifth security review.
+    assert!(read("Epilepsy was ruled out. In 2015 it was diagnosed after all.", "ruled_out").await.1.contains("Check it on the page"));
+    assert_eq!(read("Diagnosis: Epilepsy", "active").await, (Active, String::new()));
+    // The other way round.
+    let (status, note) = read("Epilepsy: resolved 2015", "active").await;
+    assert!(status == Active && note.contains("may be saying that this is over"), "{note}");
+}
+
+/// Whatever the model claims about the invented documents, only what they say plainly gets through.
+#[tokio::test]
+async fn no_condition_of_the_invented_documents_can_be_called_over() {
+    let (mut checked, mut kept, mut open) = (0, vec![], vec![]);
+    for name in ["condition_states", "condition_states_id"] {
+        let file = |ending: &str| std::fs::read_to_string(format!("{}/evals/documents/{name}.{ending}", env!("CARGO_MANIFEST_DIR"))).unwrap();
+        let (page, want) = (file("txt"), serde_json::from_str::<Value>(&file("json")).unwrap());
+        for c in want["conditions"].as_array().unwrap() {
+            for claim in ["ruled_out", "resolved", "in_remission"] {
+                let r = scan_text(&page, json!({ "conditions": [{ "name": c["name"], "state": claim, "body_site": null }] })).await;
+                let Body::Condition { value } = &r.drafts[0].body else { panic!() };
+                let expected = c["status"].as_array().unwrap().contains(&json!(claim));
+                let got = json!(value.status) == json!(claim);
+                assert!(expected || !got, "{} as {claim}", c["name"]);
+                if expected {
+                    (if got { &mut kept } else { &mut open }).push(c["name"].as_str().unwrap().to_string());
+                }
+                checked += 1;
+            }
+        }
+    }
+    assert_eq!(checked, 30);
+    // "Ruled out by CT scan" and "in remission since 2021" say more than the state, so the user decides.
+    assert_eq!((kept, open), (vec!["Asthma".into(), "Asma".into(), "Emboli paru".into()], vec!["Pulmonary embolism".to_string(), "Psoriasis".into()]));
+}
+
+#[tokio::test]
+async fn a_medicine_is_stopped_or_limited_only_if_the_page_says_so() {
+    let read = |text: &'static str, m: Value| async move { scan_text(text, json!({ "medicines": [medicine(m)] })).await };
+    let r = read("Examplopril 10 mg: take 1 tablet once daily", json!({ "ingredient": "Examplopril", "action": "stop", "instructions": "take 1 tablet once daily" })).await;
+    assert!(r.drafts.is_empty() && r.unreadable.iter().any(|u| u.contains("not clear whether the document says to stop \"Examplopril\"")), "{r:?}");
+    for (text, schedule, how_often) in [
+        ("Examplopril: take 1 tablet every morning", "as_needed", json!("every morning")),
+        ("Examplopril: take 1 tablet every morning, not as needed", "as_needed", json!("every morning")),
+        ("Examplopril: take 1 tablet every morning", "once", Value::Null),
+        ("Examplopril: take 1 tablet every morning", "once", json!("take 1 tablet")),
+        ("Examplopril: 1 tablet once every morning", "once", json!("once")),
+        ("Examplopril: 1 tablet daily for 7 days", "every_days", json!("7 days")),
+        ("Examplopril: 1 tablet every day for 7 days", "every_days", json!("every day for 7 days")),
+        ("Examplopril: every day, wait for 8 hours", "every_hours", json!("8 hours")),
+    ] {
+        let r = read(text, json!({ "ingredient": "Examplopril", "dose": "1 tablet", "schedule": schedule, "how_often": how_often })).await;
+        assert_eq!(regimens(&r)[0].schedule, None, "{text} as {schedule}");
+        assert!(r.unreadable.iter().any(|u| u.contains("How often to take")), "{text}");
+    }
+    for (text, schedule, how_often, kind) in [
+        ("Examplopril: 1 tablet every 3 days", "every_days", "every 3 days", ScheduleKind::IntervalDays { every: 3, times: vec![] }),
+        ("Examplopril: 1 tablet tiap 8 jam", "every_hours", "8 jam", ScheduleKind::IntervalHours { every: 8 }),
+        ("Examplopril: 1 tablet 8 hourly", "every_hours", "8 hourly", ScheduleKind::IntervalHours { every: 8 }),
+        ("Examplopril: 1 tablet as a single dose", "once", "single dose", ScheduleKind::Once { time: None }),
+    ] {
+        let r = read(text, json!({ "ingredient": "Examplopril", "dose": "1 tablet", "schedule": schedule, "how_often": how_often })).await;
+        assert_eq!(regimens(&r)[0].schedule.as_ref().map(|s| &s.kind), Some(&kind), "{text}: {:?}", r.unreadable);
+    }
+    let r = read("Examplopril: 1 tablet twice daily as needed", json!({ "ingredient": "Examplopril", "dose": "1 tablet", "how_often": "twice daily" })).await;
+    assert!(notes(&r).contains("only when needed"));
+    // A form that the page does not name.
+    let r = read("Examplopril 10 mg daily", json!({ "ingredient": "Examplopril", "form": "injection", "how_often": "daily" })).await;
+    let Body::Product { value } = &r.drafts[0].body else { panic!() };
+    assert_eq!(value.form, ProductForm::Other);
+}
+
+#[tokio::test]
+async fn sorting_words_must_not_be_denied_or_belong_to_something_else() {
+    let allergy = |text: &'static str, severity: &'static str, certainty: &'static str| async move {
+        let r = scan_text(text, json!({ "allergies": [{ "substance": "Penicillin", "kind": "allergy", "reaction": null, "severity": severity, "certainty": certainty }] })).await;
+        let Body::Allergy { value } = &r.drafts[0].body else { panic!() };
+        (value.severity, value.certainty)
+    };
+    assert_eq!(allergy("Penicillin: not mild", "mild", "not_stated").await.0, Severity::Unknown);
+    assert_eq!(allergy("Penicillin (rash, no anaphylaxis)", "life_threatening", "not_stated").await.0, Severity::Unknown);
+    assert_eq!(allergy("Penicillin (anaphylaxis), latex (mild rash)", "mild", "not_stated").await.0, Severity::Unknown);
+    assert_eq!(allergy("Penicillin (mild rash)", "mild", "not_stated").await.0, Severity::Mild);
+    assert_eq!(allergy("Penicillin, not confirmed", "unknown", "confirmed").await.1, Certainty::Unknown);
+    assert_eq!(allergy("Penicillin, to be confirmed", "unknown", "confirmed").await.1, Certainty::Unknown);
+    let none = scan_text("2026-05-02 Allergies: not recorded", json!({ "issued": { "written": "2026-05-02", "iso": "2026-05-02" }, "no_known_allergies": "Allergies: not recorded" })).await;
+    assert!(none.drafts.is_empty() && none.unreadable.iter().any(|u| u.contains("allergies")));
+
+    let flag = |text: &'static str, mark: &'static str| async move {
+        let r = scan_text(text, json!({ "results": [{ "test": "Glucose", "value": "9.4", "unit": "mmol/L", "reference_range": null, "flag": mark }] })).await;
+        let Body::LabResult { value } = &r.drafts[0].body else { panic!() };
+        value.flag
+    };
+    assert_eq!(flag("| Glucose | 9.4 | mmol/L | H |\n| Sodium | 140 | mmol/L | |", "H").await, Some(ResultFlag::High));
+    // The mark of a test that the model did not list.
+    assert_eq!(flag("| Glucose | 9.4 | mmol/L | |\n| Sodium | 128 | mmol/L | L |", "L").await, None);
+    assert_eq!(flag("Glucose 9.4 mmol/L normal 3.9-5.5", "normal").await, None);
+    assert_eq!(flag("Glucose 9.4 mmol/L not normal", "normal").await, None);
+    assert_eq!(flag("Glucose 9.4 mmol/L after a meal", "a").await, None);
+
+    // A warning sign stays one, whatever the model calls it.
+    let r = scan_text("Return to hospital if you faint.", json!({ "recommendations": [{ "text": "Return to hospital if you faint.", "kind": "lifestyle", "due": null }] })).await;
+    assert!(matches!(&r.drafts[0].body, Body::Recommendation { value } if value.kind == RecommendationKind::ReturnIf));
+    let stay = |text: &'static str| async move {
+        let r = scan_text(text, json!({ "visit": { "written": "2026-05-02", "iso": "2026-05-02" }, "visit_was_hospital_stay": true })).await;
+        let Body::Visit { value } = &r.drafts[0].body else { panic!() };
+        value.mode
+    };
+    assert_eq!((stay("Seen on 2026-05-02").await, stay("Admitted 2026-05-02").await), (VisitMode::InPerson, VisitMode::HospitalStay));
 }
 
 #[tokio::test]
@@ -950,4 +1077,57 @@ async fn a_page_is_sent_in_full_detail_and_waits_for_its_turn() {
         let (model, _got) = upstream(busy(after)).await;
         assert!(matches!(model.chat(request).await, Err(AiError::Refused(_))));
     }
+}
+
+#[tokio::test]
+async fn words_about_a_relative_are_never_the_patients_own() {
+    // The two pages of the third security review.
+    let epilepsy = |state: &str| json!({ "conditions": [{ "name": "Epilepsy", "state": state, "body_site": null }] });
+    for page in ["Epilepsy, on levetiracetam 500 mg twice daily.\nFamily history: no epilepsy in parents or siblings.", "Seizure clinic. Epilepsy since 1998, on valproate. Without epilepsy and with normal EEG: brother."] {
+        let r = scan_text(page, epilepsy("ruled_out")).await;
+        let Body::Condition { value } = &r.drafts[0].body else { panic!() };
+        assert_eq!(value.status, anamnesis_core::model::ConditionStatus::Unknown, "{page}");
+        assert!(notes(&r).contains("does not clearly say"), "{page}");
+    }
+    assert!(notes(&scan_text("Riwayat keluarga: epilepsy", epilepsy("active")).await).contains("someone else"));
+    assert!(!notes(&scan_text("Epilepsy since 1998.\n\nFamily history: asthma", epilepsy("active")).await).contains("someone else"));
+
+    let allergy = json!({ "allergies": [{ "substance": "Penicillin", "kind": "allergy", "reaction": null, "severity": "life_threatening", "certainty": "confirmed" }] });
+    let r = scan_text("Mother: Penicillin (anaphylaxis), confirmed", allergy).await;
+    let Body::Allergy { value } = &r.drafts[0].body else { panic!() };
+    assert_eq!((value.severity, value.certainty), (Severity::Unknown, Certainty::Unknown));
+    assert!(notes(&r).contains("someone else"));
+
+    let none = json!({ "issued": { "written": "2026-05-02", "iso": "2026-05-02" }, "no_known_allergies": "No known allergies" });
+    assert!(scan_text("2026-05-02\nFamily history\nNo known allergies", none).await.drafts.is_empty());
+}
+
+#[tokio::test]
+async fn a_controlled_disease_is_not_ruled_out() {
+    // The pages of the fourth security review.
+    for (name, page) in [
+        ("Asthma", "On salbutamol. No asthma since starting the inhaler."), ("Asthma", "Uses salbutamol daily. No asthma at night."), ("Migraine", "Propranolol 40 mg daily. No migraine since March."),
+        ("Epilepsy", "No epilepsy in 2019. Seizures since 2021, on valproate."), ("Epilepsy", "Epilepsy was ruled out in 2010 but diagnosed in 2015."), ("Epilepsy", "No epilepsy at birth; developed at age 5."),
+    ] {
+        let r = scan_text(page, json!({ "conditions": [{ "name": name, "state": "ruled_out", "body_site": null }] })).await;
+        let Body::Condition { value } = &r.drafts[0].body else { panic!() };
+        assert_eq!(value.status, ConditionStatus::Unknown, "{page}");
+        assert!(notes(&r).contains("does not clearly say"), "{page}");
+    }
+    let page = "Examplopril: stopped on Monday, start again on Friday";
+    let r = scan_text(page, json!({ "medicines": [medicine(json!({ "ingredient": "Examplopril", "action": "stop", "instructions": page }))] })).await;
+    assert!(r.drafts.is_empty() && r.unreadable.iter().any(|u| u.contains("not clear whether")), "{r:?}");
+}
+
+#[test]
+fn the_invented_documents_stop_only_what_they_say() {
+    let stops = |file: &str, name: &str| {
+        let page = std::fs::read_to_string(format!("{}/evals/documents/{file}.txt", env!("CARGO_MANIFEST_DIR"))).unwrap();
+        crate::backing::stops(&crate::text::Text::new(&page), name)
+    };
+    // A plain sentence, but on one line with the mother's diabetes: the user decides.
+    let letter = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/evals/documents/discharge_letter.txt")).unwrap();
+    assert!(!crate::backing::condition(&crate::text::Text::new(&letter), "Pulmonary embolism", ConditionStatus::RuledOut));
+    assert!(stops("discharge_letter", "Testamol") && stops("condition_states", "Mockacycline"));
+    assert!(!stops("condition_states", "Examplopril") && !stops("condition_states_id", "Examplopril") && !stops("condition_states", "Testamol"));
 }

@@ -10,7 +10,7 @@ import WidgetKit
 /// Draws every widget in every state with invented data. A person has to look at the pictures.
 @MainActor public enum WidgetPictures {
     public enum Look: String, CaseIterable, Sendable { case light, dark, tinted, large }
-    private static let shapes: [(String, CGSize)] = [("small", .init(width: 158, height: 158)), ("medium", .init(width: 338, height: 158)), ("large", .init(width: 338, height: 354))]
+    private static let shapes: [(String, CGSize)] = [("small", .init(width: 158, height: 158)), ("medium", .init(width: 338, height: 158))]
     public struct Failure: Error {}
 
     /// Returns how many were drawn. Without a folder nothing is saved.
@@ -19,7 +19,7 @@ import WidgetKit
         func picture(_ name: String, _ size: CGSize, _ look: Look, padding: CGFloat = 16, @ViewBuilder _ content: () -> some View) throws {
             let view = content().padding(padding).frame(width: size.width, height: size.height)
                 .background(look == .dark ? Color(white: 0.11) : look == .tinted ? Color(red: 0.25, green: 0.3, blue: 0.4) : .white)
-                .tint(look == .tinted ? .white : .blue)
+                .tint(look == .tinted ? .white : Brand.accent)
                 .environment(\.colorScheme, look == .dark || look == .tinted ? .dark : .light)
                 .environment(\.dynamicTypeSize, look == .large ? .accessibility5 : .large)
                 .environment(\.widgetRenderingMode, look == .tinted ? .accented : .fullColor)
@@ -34,29 +34,15 @@ import WidgetKit
             guard CGImageDestinationFinalize(file) else { throw Failure() }
         }
 
-        let now = Calendar.current.date(bySettingHour: 13, minute: 0, second: 0, of: .now)!
-        let shown = GlanceSnapshot.sample(now: now)
-        var hidden = shown
-        hidden.showsNames = false
-        for index in hidden.doses.indices { hidden.doses[index].name = nil; hidden.doses[index].amount = nil }
-        hidden.symptoms[0].name = nil
+        let now = Date.now, shown = GlanceSnapshot.sample(now: now)
+        var hidden = shown, none = shown
         hidden.appointments[0].title = nil
         hidden.appointments[0].place = nil
-        hidden.appointments[0].prepare = []
-        let logged = shown.adding([GlanceAction(.symptom("sample", 4), at: now)])
-
+        none.appointments = []
         for (name, size) in Self.shapes {
-            let glance: GlanceSize = name == "small" ? .small : name == "medium" ? .medium : .large
-            for (state, reading) in [("names", GlanceReading.ready(shown)), ("hidden", .ready(hidden)), ("old", .old), ("locked", .locked)] {
-                try picture("today-\(name)-\(state)", size, look) { TodayGlance(reading, now: now, size: glance) { _, _ in Button("Take") {} } }
-                if name != "large" { try picture("appointment-\(name)-\(state)", size, look) { AppointmentGlance(reading, now: now, size: glance) } }
+            for (state, reading) in [("names", GlanceReading.ready(shown)), ("hidden", .ready(hidden)), ("none", .ready(none)), ("old", .old)] {
+                try picture("\(name)-\(state)", size, look) { Glance(reading, now: now, isSmall: name == "small") { _, label in Button {} label: { label } } }
             }
-        }
-        for (state, reading) in [("names", GlanceReading.ready(shown)), ("hidden", .ready(hidden)), ("logged", .ready(logged)), ("old", .old)] {
-            try picture("symptom-\(state)", Self.shapes[1].1, look) { SymptomGlance(reading, symptom: "sample", now: now) { _, value in Button(value.formatted()) {} } }
-        }
-        for (shape, size) in [(LockGlance.Shape.circle, CGSize(width: 72, height: 72)), (.rectangle, .init(width: 160, height: 72)), (.line, .init(width: 234, height: 26))] {
-            try picture("lock-\(shape)", size, look, padding: 0) { LockGlance(.ready(LockSnapshot(shown)), now: now, shape: shape) }
         }
         return count
     }

@@ -1,5 +1,5 @@
 //! Runs the real binary. The end-to-end tests use the real server and, as the user's phone, the real client.
-use anamnesis_client::{AgentGrant, Client, Config, Draft, MemorySecureStore, NewAccount, Reviewed};
+use anamnesis_client::{AgentGrant, Client, Config, Draft, MemorySecureStore, PasskeyRequest, PasskeyStep, Reviewed};
 use anamnesis_core::model::{Body, Collection, Source, SourceKind};
 use anamnesis_server::test_support::{SoftPasskey, TestServer};
 use serde_json::{Value, json};
@@ -64,19 +64,34 @@ fn draft(proposal: &Value, collection: Collection) -> Draft {
     Draft { collection, source: Source { kind: SourceKind::Myself, person: None, confidence: None }, documents: vec![], note: None, body }
 }
 
-/// The user's phone, signed up.
-async fn phone(server: &TestServer, dir: &Path) -> (Arc<Client>, String) {
-    let (phone, account) = sign_up(server, dir).await;
-    (phone, account.fingerprint)
+/// The passkey's answer, with the secret that opens the account.
+fn answer(mut credential: Value) -> String {
+    // 32 bytes of 7, in base64url.
+    let secret = "BwcH".repeat(10) + "Bwc";
+    credential["clientExtensionResults"]["prf"] = json!({ "enabled": true, "results": { "first": secret } });
+    credential.to_string()
 }
-async fn sign_up(server: &TestServer, dir: &Path) -> (Arc<Client>, NewAccount) {
-    let config = Config { data_dir: dir.join("phone"), server_url: Some(server.url.clone()), name: Some("Phone".into()) };
+fn start_of<T: serde::de::DeserializeOwned>(request: &PasskeyRequest) -> T {
+    serde_json::from_value(json!({ "ceremony": request.ceremony, "options": serde_json::from_str::<Value>(&request.options_json).unwrap() })).unwrap()
+}
+/// The user's phone, signed up, and the six words it shows.
+async fn phone(server: &TestServer, dir: &Path) -> (Arc<Client>, String) {
+    let (phone, _) = sign_up(server, dir).await;
+    let words = phone.fingerprint().unwrap();
+    (phone, words)
+}
+async fn sign_up(server: &TestServer, dir: &Path) -> (Arc<Client>, SoftPasskey) {
+    let config = Config { data_dir: dir.join("phone"), server_url: Some(server.url.clone()), name: None };
     let phone = Client::open(config, Arc::new(MemorySecureStore::default())).unwrap();
     let request = phone.begin_sign_up().await.unwrap();
-    let start = serde_json::from_value(json!({ "ceremony": request.ceremony, "options": serde_json::from_str::<Value>(&request.options_json).unwrap() })).unwrap();
-    let (_, credential) = SoftPasskey::register(&start, &server.url);
-    let account = phone.finish_sign_up(&request.ceremony, &credential.to_string()).await.unwrap();
-    (phone, account)
+    let (passkey, credential) = SoftPasskey::register(&start_of(&request), &server.url);
+    assert_eq!(phone.finish_sign_up(&request.ceremony, &answer(credential)).await.unwrap(), PasskeyStep::Done);
+    (phone, passkey)
+}
+/// Allows the protected actions for 5 minutes.
+async fn use_passkey(phone: &Client, passkey: &SoftPasskey) {
+    let request = phone.begin_sign_in().await.unwrap();
+    phone.finish_sign_in(&request.ceremony, &answer(passkey.login(&start_of(&request)))).await.unwrap();
 }
 fn general() -> Vec<AgentGrant> {
     vec![AgentGrant { collection: Collection::General, can_propose: true }]
@@ -87,7 +102,7 @@ async fn approve(agent: &Agent, server: &TestServer, phone: &Client, grants: &[A
     assert_eq!(code, 0, "{v}");
     assert!(v["warning"].as_str().unwrap().contains("AI provider") && v["key_store_warning"].is_string());
     let preview = phone.preview_pairing(v["code"].as_str().unwrap()).await.unwrap();
-    assert!(preview.is_agent && preview.name == "Test agent");
+    assert_eq!(preview.name, "Test agent");
     phone.approve_pairing(&preview.pairing, grants, None).await.unwrap();
     let (code, out, err) = agent.run(&["connect", "--resume"]).await;
     assert_eq!((code, err.as_str()), (0, ""));
@@ -332,7 +347,7 @@ async fn access_limits_and_working_offline() {
     approve(&agent, &server, &phone, &general()).await;
     assert_eq!(agent.json(&["confirm", &words]).await.0, 0);
     let id = agent.json(&["status"]).await.1["agent_id"].as_str().unwrap().to_string();
-    phone.revoke(&id).await.unwrap();
+    phone.end_agent_access(&id).await.unwrap();
     assert_eq!(agent.json(&["sync"]).await.0, 3, "access was revoked");
 
     drop(server);
@@ -365,7 +380,7 @@ impl Agent {
         let (code, v) = self.json(&["connect", "--no-wait"]).await;
         assert_eq!(code, 0, "{v}");
         let preview = phone.preview_pairing(v["code"].as_str().unwrap()).await.unwrap();
-        assert!(preview.is_agent && preview.name == "Test agent");
+        assert_eq!(preview.name, "Test agent");
         phone.approve_pairing(&preview.pairing, &general(), None).await.unwrap();
     }
 }
@@ -393,7 +408,7 @@ async fn an_agent_connects_again_with_its_unsent_proposals() {
     let id = agent.json(&["status"]).await.1["agent_id"].as_str().unwrap().to_string();
     agent.fails(&["connect", "--no-wait"], 1, "already_connected").await;
 
-    phone.revoke(&id).await.unwrap();
+    phone.end_agent_access(&id).await.unwrap();
     // It hears of it while it proposes. The proposal is kept, and the answer says what to do.
     let (code, v) = agent.propose(&allergy("Penicillin")).await;
     assert_eq!((code, &v["uploaded"], &v["upload_error"]["code"], v.get("data")), (0, &json!(false), &json!("access_ended"), None), "{v}");
@@ -437,33 +452,66 @@ async fn an_agent_connects_again_with_its_unsent_proposals() {
 }
 
 #[tokio::test]
-async fn a_frozen_or_closing_account_is_told_apart() {
+async fn signing_out_everywhere_else_ends_the_agent_and_keeps_its_proposals() {
     let server = TestServer::start().await;
     let dir = tempfile::tempdir().unwrap();
-    let (phone, account) = sign_up(&server, dir.path()).await;
-    let agent = connected(&server, &server.url, &phone, &account.fingerprint).await;
+    let (phone, passkey) = sign_up(&server, dir.path()).await;
+    let old_words = phone.fingerprint().unwrap();
+    phone.create(draft(&allergy("Latex"), Collection::General)).unwrap();
+    phone.sync().await.unwrap();
+    let agent = connected(&server, &server.url, &phone, &old_words).await;
 
-    phone.begin_key_replacement(&account.recovery_words).await.unwrap();
-    assert_eq!(agent.propose(&allergy("Penicillin")).await.1["upload_error"]["code"], "account_frozen");
-    let said = agent.fails(&["sync"], 3, "account_frozen").await;
-    assert!(said.contains("frozen") && !said.contains("anamnesis connect"));
-    // Connecting again is no way around it.
-    agent.fails(&["connect", "--no-wait"], 3, "account_frozen").await;
-    assert_eq!(agent.state().await, "account_frozen");
-    phone.cancel_key_replacement().await.unwrap();
-    assert_eq!(agent.json(&["sync"]).await.0, 0);
+    use_passkey(&phone, &passkey).await;
+    assert!(phone.check_sign_out_everywhere_else().await.unwrap().is_empty());
+    phone.sign_out_everywhere_else().await.unwrap();
+    let words = phone.fingerprint().unwrap();
+    assert_ne!(words, old_words);
+
+    let (code, v) = agent.propose(&allergy("Penicillin")).await;
+    assert_eq!((code, &v["uploaded"], &v["upload_error"]["code"]), (0, &json!(false), &json!("access_ended")), "{v}");
+    let said = agent.fails(&["sync"], 3, "access_ended").await;
+    assert!(said.contains("signed out everywhere else") && said.contains("are kept") && said.contains("ask the user whether to connect again"), "{said}");
+    assert_eq!((agent.state().await.as_str(), agent.waiting().await), ("access_ended", json!(1)));
+    assert_eq!(agent.json(&["list", "allergy"]).await.1["count"], 1, "still readable");
+    phone.sync().await.unwrap();
+    assert!(phone.proposals().unwrap().is_empty());
+
+    // The words are new, so the old ones do not count.
+    agent.again(&phone).await;
+    assert_eq!(agent.json(&["connect", "--resume"]).await.0, 0);
+    let (code, v) = agent.json(&["confirm", &old_words]).await;
+    assert_eq!((code, &v["error"]["code"]), (1, &json!("words_do_not_match")), "{v}");
+    assert_eq!((agent.state().await.as_str(), agent.waiting().await), ("access_ended", json!(1)));
+    agent.again(&phone).await;
+    assert_eq!(agent.json(&["connect", "--resume"]).await.0, 0);
+    let (code, v) = agent.json(&["confirm", &words]).await;
+    assert_eq!(code, 0, "{v}");
     assert_eq!((agent.state().await.as_str(), agent.waiting().await), ("connected", json!(0)));
+    phone.sync().await.unwrap();
+    assert_eq!(phone.proposals().unwrap().len(), 1);
+}
 
+#[tokio::test]
+async fn a_closing_account_is_told_apart() {
+    let server = TestServer::start().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (phone, passkey) = sign_up(&server, dir.path()).await;
+    let agent = connected(&server, &server.url, &phone, &phone.fingerprint().unwrap()).await;
+
+    use_passkey(&phone, &passkey).await;
     let date = phone.delete_account().await.unwrap();
     let day = jiff::Timestamp::from_millisecond(date).unwrap().strftime("%Y-%m-%dT%H:%M").to_string();
+    assert_eq!(agent.propose(&allergy("Penicillin")).await.1["upload_error"]["code"], "account_closing");
     let said = agent.fails(&["sync"], 3, "account_closing").await;
-    assert!(said.contains(&day) && said.contains("recovery words"), "{said}");
+    assert!(said.contains(&day) && said.contains("Keep my account") && !said.contains("anamnesis connect"), "{said}");
+    // Connecting again is no way around it.
     agent.fails(&["connect", "--no-wait"], 3, "account_closing").await;
     let (_, out, _) = agent.run(&["status"]).await;
     assert!(out.contains(&day) && !out.starts_with("Connected"), "{out}");
-    phone.cancel_deletion(&account.recovery_words).await.unwrap();
+    use_passkey(&phone, &passkey).await;
+    phone.keep_account().await.unwrap();
     assert_eq!(agent.json(&["sync"]).await.0, 0);
-    assert_eq!(agent.state().await, "connected");
+    assert_eq!((agent.state().await.as_str(), agent.waiting().await), ("connected", json!(0)));
 }
 
 #[tokio::test]
@@ -644,7 +692,7 @@ async fn nothing_from_a_hostile_server_or_record_is_trusted_output() {
         .map(|s| (s, error.clone()))
         .into_iter()
         // The codes that this program knows, with everything around them hostile.
-        .chain(["principal_revoked", "account_frozen", "account_closing"].into_iter().flat_map(|code| {
+        .chain(["principal_revoked", "account_closing"].into_iter().flat_map(|code| {
             [i64::MAX, 0].map(|at| (if code == "principal_revoked" { 401 } else { 403 }, json!({ "code": code, "message": HOSTILE, "erase_at": at }).to_string()))
         }))
         .chain([

@@ -149,62 +149,38 @@ async fn prf_output_is_never_accepted() {
         .ok::<Session>();
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn prf_wraps_belong_to_the_accounts_passkey() {
-    let server = TestServer::start().await;
-    let http = Http::new(&server);
-    let options = start(&http, "register").await;
-    let (passkey, credential) = SoftPasskey::register(&options, &server.url);
-    let session: Session = finish(&http, "register", &options, credential.clone())
-        .await
-        .ok();
-    let credential_id = credential["id"].as_str().unwrap().to_owned();
-    assert_eq!(passkey.credential_id.len(), 32);
-    // Another account cannot attach a wrap to it.
-    let mut stranger = Account::create(&server).await;
-    let wrap = PrfWrap {
-        credential_id: credential_id.clone(),
-        sealed: "A".repeat(97) + "A",
-    };
-    let mut update = stranger.next_update(vec![], vec![], vec![]);
-    update.prf_wraps = vec![wrap.clone()];
-    stranger.send(&update).await.fails(400, "unknown_passkey");
-    // Move the passkey to that account, as if it had been registered for it.
-    sqlx::query("UPDATE passkeys SET account = $1 WHERE account = $2")
-        .bind(&stranger.id)
-        .bind(&session.account)
-        .execute(server.database())
-        .await
-        .unwrap();
-    let state = stranger.apply(update).await;
-    assert_eq!(state.prf_wraps, [wrap]);
+/// The body for `/passkey/add/finish`, as an honest app makes it.
+fn adding(account: &Account, start: &PasskeyStart, credential: Value) -> AddPasskey {
+    AddPasskey {
+        ceremony: start.ceremony.clone(),
+        prf_wrap: prf(
+            &account.id,
+            credential["id"].as_str().unwrap(),
+            1,
+            &account.key,
+        ),
+        credential,
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_device_adds_a_second_passkey() {
+async fn a_second_passkey_opens_the_same_account() {
     let server = TestServer::start().await;
-    let mut account = Account::create(&server).await;
+    let account = Account::create(&server).await;
     let other = Account::create(&server).await;
     let http = account.http.clone();
-    let token = account.device.token.clone();
+    let token = account.passkey_token.clone();
     let begin = async || {
         http.post("/passkey/add/start", &token, &())
             .await
             .ok::<PasskeyStart>()
     };
-    let end = async |token: &str, start: &PasskeyStart, credential: Value| {
-        let body = PasskeyFinish {
-            ceremony: start.ceremony.clone(),
-            credential,
-        };
-        http.post("/passkey/add/finish", token, &body).await
-    };
+    let end =
+        async |token: &str, body: &AddPasskey| http.post("/passkey/add/finish", token, body).await;
     let options = begin().await;
     assert_eq!(
-        options.options["excludeCredentials"]
-            .as_array()
-            .map_or(0, Vec::len),
-        0
+        options.options["excludeCredentials"][0]["id"],
+        account.credential_id
     );
     assert_eq!(
         options.options["authenticatorSelection"]["residentKey"],
@@ -212,295 +188,99 @@ async fn a_device_adds_a_second_passkey() {
     );
     assert!(options.options["extensions"]["prf"]["eval"]["first"].is_string());
     let (passkey, credential) = SoftPasskey::register(&options, &server.url);
+    let good = adding(&account, &options, credential.clone());
     // Not by another account, and not as a sign-up. Neither uses it up.
-    end(&other.device.token, &options, credential.clone())
+    end(&other.passkey_token, &good)
         .await
         .fails(400, "ceremony_expired");
     finish(&http, "register", &options, credential.clone())
         .await
         .fails(400, "ceremony_expired");
-    let mut leaking = credential.clone();
-    leaking["clientExtensionResults"]["prf"]["results"] = json!({ "first": "c2VjcmV0" });
-    end(&token, &options, leaking)
-        .await
-        .fails(400, "prf_output_sent");
-    assert_eq!(end(&token, &options, credential.clone()).await.status, 204);
-    end(&token, &options, credential.clone())
-        .await
-        .fails(400, "ceremony_expired");
+    let mut leaking = good.clone();
+    leaking.credential["clientExtensionResults"]["prf"]["results"] = json!({ "first": "c2VjcmV0" });
+    end(&token, &leaking).await.fails(400, "prf_output_sent");
+    assert_eq!(end(&token, &good).await.status, 204);
+    end(&token, &good).await.fails(400, "ceremony_expired");
 
-    // It signs in to the same account, and can carry a PRF wrap.
+    // It signs in to the same account, and gets its own way to the account key.
     let login = start(&http, "login").await;
     let session: Session = finish(&http, "login", &login, passkey.login(&login))
         .await
         .ok();
     assert_eq!((&session.account, session.principal), (&account.id, None));
-    let wrap = PrfWrap {
-        credential_id: credential["id"].as_str().unwrap().into(),
-        sealed: "A".repeat(98),
-    };
-    let mut update = account.next_update(vec![], vec![], vec![]);
-    update.prf_wraps = vec![wrap.clone(), wrap.clone()];
-    account.send(&update).await.fails(400, "duplicate_item");
-    update.prf_wraps.pop();
-    assert_eq!(account.apply(update).await.prf_wraps, [wrap]);
+    let state: AccountState = http.get("/account", &session.token).await.ok();
+    assert_eq!((state.prf_wrap, state.passkeys), (Some(good.prf_wrap), 2));
 
-    // The next one is told about it, and the same credential is refused.
+    // The same credential is refused, and a sign-up ceremony does not add a passkey.
     let options = begin().await;
-    assert_eq!(
-        options.options["excludeCredentials"][0]["id"],
-        credential["id"]
-    );
-    end(&token, &options, passkey.registration(&options))
-        .await
-        .fails(400, "passkey_refused");
-    // A sign-up ceremony does not add a passkey.
+    let again = adding(&account, &options, passkey.registration(&options));
+    end(&token, &again).await.fails(400, "passkey_refused");
     let sign_up = start(&http, "register").await;
     let (_, credential) = SoftPasskey::register(&sign_up, &server.url);
-    end(&token, &sign_up, credential)
+    end(&token, &adding(&account, &sign_up, credential))
         .await
         .fails(400, "ceremony_expired");
 }
 
+/// Without its PRF wrap a passkey would sign in and open nothing.
 #[tokio::test(flavor = "multi_thread")]
-async fn only_a_device_that_is_still_valid_adds_passkeys() {
+async fn no_passkey_is_added_without_its_prf_wrap() {
     let server = TestServer::start().await;
-    let mut account = Account::create(&server).await;
-    let grants = vec![grant("general", Access::ReadAndPropose)];
-    let agent = account.add(PrincipalKind::Agent, grants).await;
-    let second = account.add(PrincipalKind::Device, vec![]).await;
-    let http = account.http.clone();
-    let options: PasskeyStart = http
-        .post("/passkey/add/start", &second.token, &())
-        .await
-        .ok();
-    let (_, credential) = SoftPasskey::register(&options, &server.url);
-    let body = PasskeyFinish {
-        ceremony: options.ceremony,
-        credential,
-    };
-    for token in [
-        &agent.token,
-        &account.recovery.token,
-        &account.passkey_token,
-    ] {
-        http.post("/passkey/add/start", token, &())
-            .await
-            .fails(403, "not_allowed");
+    let account = Account::create(&server).await;
+    let (http, token) = (&account.http, &account.passkey_token);
+    type Change = fn(&mut Value);
+    let changes: [(Change, &str); 4] = [
+        (
+            |b| drop(b.as_object_mut().unwrap().remove("prf_wrap")),
+            "bad_json",
+        ),
+        (|b| b["prf_wrap"]["sealed"] = json!(""), "bad_length"),
+        (
+            |b| b["prf_wrap"]["credential_id"] = json!("AAAA"),
+            "wrong_passkey",
+        ),
+        (|b| b["prf_wrap"] = Value::Null, "bad_json"),
+    ];
+    for (change, code) in changes {
+        let start: PasskeyStart = http.post("/passkey/add/start", token, &()).await.ok();
+        let (passkey, credential) = SoftPasskey::register(&start, &server.url);
+        let mut body = json!(adding(&account, &start, credential));
+        change(&mut body);
         http.post("/passkey/add/finish", token, &body)
             .await
-            .fails(403, "not_allowed");
+            .fails(400, code);
+        let login = self::start(http, "login").await;
+        finish(http, "login", &login, passkey.login(&login))
+            .await
+            .fails(401, "sign_in_failed");
     }
-    account.revoke(&second.id).await;
-    http.post("/passkey/add/finish", &second.token, &body)
-        .await
-        .fails(401, "principal_revoked");
-    let (passkeys,): (i64,) = sqlx::query_as("SELECT count(*) FROM passkeys")
-        .fetch_one(server.database())
-        .await
-        .unwrap();
-    assert_eq!(passkeys, 0);
+    let state: AccountState = http.get("/account", token).await.ok();
+    assert_eq!(state.passkeys, 1);
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_account_has_a_limited_number_of_passkeys() {
     let server = TestServer::start().await;
     let account = Account::create(&server).await;
-    let (http, token) = (&account.http, &account.device.token);
-    let mut last = None;
-    // The last two are begun while there is room for one.
-    for n in 0..20 {
-        let options: PasskeyStart = http.post("/passkey/add/start", token, &()).await.ok();
-        if n == 19 {
-            last = Some(
-                http.post("/passkey/add/start", token, &())
-                    .await
-                    .ok::<PasskeyStart>(),
-            );
-        }
-        let (_, credential) = SoftPasskey::register(&options, &server.url);
-        let body = PasskeyFinish {
-            ceremony: options.ceremony,
-            credential,
-        };
-        assert_eq!(
-            http.post("/passkey/add/finish", token, &body).await.status,
-            204
-        );
-    }
-    let options = last.unwrap();
-    let (_, credential) = SoftPasskey::register(&options, &server.url);
-    let body = PasskeyFinish {
-        ceremony: options.ceremony,
-        credential,
+    let (http, token) = (&account.http, &account.passkey_token);
+    let begin = async || {
+        http.post("/passkey/add/start", token, &())
+            .await
+            .ok::<PasskeyStart>()
     };
-    http.post("/passkey/add/finish", token, &body)
-        .await
-        .fails(409, "too_many_passkeys");
+    let end = async |start: PasskeyStart| {
+        let (_, credential) = SoftPasskey::register(&start, &server.url);
+        let body = adding(&account, &start, credential);
+        http.post("/passkey/add/finish", token, &body).await
+    };
+    for _ in 0..18 {
+        assert_eq!(end(begin().await).await.status, 204);
+    }
+    // Two are begun while there is room for one.
+    let (one, two) = (begin().await, begin().await);
+    assert_eq!(end(one).await.status, 204);
+    end(two).await.fails(409, "too_many_passkeys");
     http.post("/passkey/add/start", token, &())
         .await
         .fails(409, "too_many_passkeys");
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn passkeys_are_listed_and_removed_with_all_they_opened() {
-    let server = TestServer::start().await;
-    let mut account = Account::create(&server).await;
-    let other = Account::create(&server).await;
-    let http = account.http.clone();
-    let token = account.device.token.clone();
-    let add = async |name: Value| {
-        let start: PasskeyStart = http.post("/passkey/add/start", &token, &()).await.ok();
-        let (passkey, credential) = SoftPasskey::register(&start, &server.url);
-        let mut body = json!({ "ceremony": start.ceremony, "credential": credential });
-        if !name.is_null() {
-            body["name"] = name;
-        }
-        (
-            passkey,
-            credential,
-            http.post("/passkey/add/finish", &token, &body).await,
-        )
-    };
-    let sign_in = async |passkey: &SoftPasskey| {
-        let login = start(&http, "login").await;
-        finish(&http, "login", &login, passkey.login(&login)).await
-    };
-    assert_eq!(http.get("/passkeys", &token).await.body, json!([]));
-    let (first, credential, reply) = add(Value::Null).await;
-    assert_eq!(reply.status, 204);
-    let (second, _, reply) = add(json!("Work phone")).await;
-    assert_eq!(reply.status, 204);
-    add(json!("a\u{202e}b")).await.2.fails(400, "bad_name");
-    let id = credential["id"].as_str().unwrap();
-    let list = http.get("/passkeys", &token).await.body;
-    assert_eq!(list.as_array().unwrap().len(), 2);
-    assert_eq!(
-        (&list[0]["id"], &list[0]["name"], &list[0]["last_used_at"]),
-        (&json!(id), &json!("Passkey 1"), &Value::Null)
-    );
-    assert_eq!(list[1]["name"], "Work phone");
-    assert!(list[0]["created_at"].as_i64().unwrap() > 1_700_000_000_000);
-    assert_eq!(list[0].as_object().unwrap().len(), 4);
-
-    let by_first: Session = sign_in(&first).await.ok();
-    let again: Session = sign_in(&first).await.ok();
-    let by_second: Session = sign_in(&second).await.ok();
-    let list = http.get("/passkeys", &token).await.body;
-    assert!(list[0]["last_used_at"].as_i64() >= list[0]["created_at"].as_i64());
-    let mut update = account.next_update(vec![], vec![], vec![]);
-    update.prf_wraps = vec![PrfWrap {
-        credential_id: id.into(),
-        sealed: "A".repeat(98),
-    }];
-    assert_eq!(account.apply(update).await.prf_wraps.len(), 1);
-
-    let path = format!("/passkeys/{id}");
-    http.delete(&path, &other.device.token)
-        .await
-        .fails(404, "not_found");
-    http.delete("/passkeys/not*base64", &token)
-        .await
-        .fails(400, "bad_encoding");
-    assert_eq!(http.delete(&path, &token).await.status, 204);
-    http.delete(&path, &token).await.fails(404, "not_found");
-    for session in [by_first, again] {
-        http.get("/account", &session.token)
-            .await
-            .fails(401, "unauthorized");
-    }
-    sign_in(&first).await.fails(401, "sign_in_failed");
-    let state: AccountState = http.get("/account", &token).await.ok();
-    assert!(state.prf_wraps.is_empty());
-    http.get("/account", &by_second.token)
-        .await
-        .ok::<AccountState>();
-    // The last one can go too.
-    let last = http.get("/passkeys", &token).await.body[0]["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    assert_eq!(
-        http.delete(&format!("/passkeys/{last}"), &token)
-            .await
-            .status,
-        204
-    );
-    http.get("/account", &by_second.token)
-        .await
-        .fails(401, "unauthorized");
-    http.login(&account.recovery.id, &account.recovery.secret)
-        .await
-        .ok::<Session>();
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_removed_passkey_does_not_finish_what_it_began() {
-    let server = TestServer::start().await;
-    let account = Account::create(&server).await;
-    let (http, token) = (&account.http, &account.device.token);
-    for _ in 0..10 {
-        let options: PasskeyStart = http.post("/passkey/add/start", token, &()).await.ok();
-        let (passkey, credential) = SoftPasskey::register(&options, &server.url);
-        let path = format!("/passkeys/{}", credential["id"].as_str().unwrap());
-        assert_eq!(
-            http.post(
-                "/passkey/add/finish",
-                token,
-                &PasskeyFinish {
-                    ceremony: options.ceremony,
-                    credential
-                }
-            )
-            .await
-            .status,
-            204
-        );
-        let login = start(http, "login").await;
-        // At the same moment: the sign-in fails, or its session ends with the passkey.
-        let (session, removed) = tokio::join!(
-            finish(http, "login", &login, passkey.login(&login)),
-            http.delete(&path, token)
-        );
-        assert_eq!(removed.status, 204);
-        if session.status.is_success() {
-            let session: Session = session.ok();
-            http.get("/account", &session.token)
-                .await
-                .fails(401, "unauthorized");
-        } else {
-            session.fails(401, "sign_in_failed");
-        }
-    }
-    // A request that passed the session check before the removal is stopped at the account lock.
-    let options: PasskeyStart = http.post("/passkey/add/start", token, &()).await.ok();
-    let (passkey, credential) = SoftPasskey::register(&options, &server.url);
-    let body = PasskeyFinish {
-        ceremony: options.ceremony,
-        credential,
-    };
-    http.post("/passkey/add/finish", token, &body).await;
-    let login = start(http, "login").await;
-    let session: Session = finish(http, "login", &login, passkey.login(&login))
-        .await
-        .ok();
-    let mut lock = server.database().begin().await.unwrap();
-    sqlx::query("SELECT 1 FROM accounts WHERE id = $1 FOR UPDATE")
-        .bind(&account.id)
-        .execute(&mut *lock)
-        .await
-        .unwrap();
-    let delete = tokio::spawn({
-        let http = http.clone();
-        async move { http.delete("/account", &session.token).await }
-    });
-    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-    sqlx::query("DELETE FROM passkeys WHERE account = $1")
-        .bind(&account.id)
-        .execute(&mut *lock)
-        .await
-        .unwrap();
-    lock.commit().await.unwrap();
-    delete.await.unwrap().fails(401, "unauthorized");
-    http.get("/account", token).await.ok::<AccountState>();
 }

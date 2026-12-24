@@ -200,7 +200,7 @@ These records describe the person, not the plan. Allergies matter most: they sho
 | Record | Main fields | Notes |
 | --- | --- | --- |
 | Allergy or bad reaction | `substance`, `kind` (`allergy`, `intolerance`, `side_effect`), `reaction`, `severity`, `certainty`, `first_seen`, `status` | Point to the ingredient, not only the brand |
-| Condition | `name`, `status` (`suspected`, `active`, `in_remission`, `resolved`, `ruled_out`), `began`, `ended`, `body_site`, `diagnosed_in` | Keep `ruled_out`, so nobody investigates it twice |
+| Condition | `name`, `status` (`suspected`, `active`, `in_remission`, `resolved`, `ruled_out`, `unknown`), `began`, `ended`, `body_site`, `diagnosed_in` | Keep `ruled_out`, so nobody investigates it twice. `unknown` when a document does not say |
 | Symptom | `name`, `began`, `ended`, `body_site`, `pattern`, `suspected_causes`, `check_in?` | The ongoing problem; severity is logged in symptom entries. A suspected cause can be an Intake or Course |
 | Result | `test`, `value`, `reference_range`, `flag`, `taken_at`, `reported_at`, `lab`, `method`, `panel` | Store the lab’s own range; ranges differ between labs |
 | Measurement | `kind`, `value`, `happened_at`, `device`, `context` | Weight, blood pressure, temperature |
@@ -269,7 +269,7 @@ What charts, doctors and AIs normally use. It can always be recalculated while t
 | --- | --- | --- |
 | `metric`, `day` | as above | What and when |
 | `minimum`, `maximum`, `average`, `total` | Quantity? | Only those that make sense: a total for steps, not for heart rate |
-| `coverage` | 0–100% | How much of the day has data |
+| `coverage` | 0–100%? | How much of the day has data; empty when the source does not say |
 | `streams` | Stream ID\[\] | Which devices were used |
 | `method` | text + version | How it was calculated |
 

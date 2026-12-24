@@ -14,8 +14,8 @@ const MAX_MANIFEST: usize = 1024 * 1024;
 /// With quotes and a comma.
 const HASH: usize = 46;
 
-/// What the last key replacement kept. It does not count towards the limits, so a replacement gives
-/// an account room again that a thief filled.
+/// What the last sign-out of everyone else kept. It does not count towards the limits, so signing
+/// everyone out gives an account room again that a thief filled.
 #[derive(Default)]
 pub struct Carried {
     pub principals: usize,
@@ -159,7 +159,7 @@ pub async fn check_and_store(
         ));
     }
 
-    // Whoever unlocks the account key must be able to open every key version that is listed.
+    // Whoever unlocks the account key must be able to open every key version that is not lost.
     let copies: Vec<(String, i64)> =
         sqlx::query_as("SELECT collection, key_version FROM account_keys WHERE account = $1")
             .bind(account)
@@ -175,6 +175,7 @@ pub async fn check_and_store(
         .flat_map(|(name, ids)| {
             (1i64..)
                 .zip(ids)
+                .filter(|(_, id)| id.is_some())
                 .map(|(version, _)| (name.as_str(), version))
         })
         .collect();

@@ -1,13 +1,11 @@
-//! Sign-in with a device, agent or recovery key.
+//! Sign-in with the key of a device or agent.
 use crate::{
-    auth::{
-        By, access_ended, check_active, check_open, kind_to_text, lock_for_sign_in, new_session,
-    },
+    auth::{By, access_ended, check_active, check_open, is_held, lock_for_sign_in, new_session},
     error::{AppError, AppResult},
     state::AppState,
     util::{ApiJson, MINUTE, now_ms, random_id, random_token},
 };
-use anamnesis_protocol::{Challenge, KeyLogin, PrincipalKind, Session};
+use anamnesis_protocol::{Challenge, KeyLogin, Session};
 use axum::{Json, extract::State};
 
 pub async fn challenge(State(state): State<AppState>) -> AppResult<Json<Challenge>> {
@@ -38,11 +36,10 @@ pub async fn key_login(
     .fetch_optional(&state.db)
     .await?
     .ok_or_else(refused)?;
-    type Row = (String, String, String);
-    // Principals that a key replacement removed come from the second table.
-    let (account, sign_public, kind): Row = sqlx::query_as(
-        "SELECT account, sign_public, kind FROM principals WHERE id = $1
-         UNION ALL SELECT account, sign_public, 'retired' FROM retired_principals WHERE id = $1",
+    // The second table has those that were removed when everyone was signed out.
+    let (account, sign_public): (String, String) = sqlx::query_as(
+        "SELECT account, sign_public FROM principals WHERE id = $1
+         UNION ALL SELECT account, sign_public FROM retired_principals WHERE id = $1",
     )
     .bind(&body.principal)
     .fetch_optional(&state.db)
@@ -51,8 +48,7 @@ pub async fn key_login(
     anamnesis_crypto::verify_challenge(&sign_public, &challenge, &body.signature)
         .map_err(|_| refused())?;
 
-    let recovery = kind == kind_to_text(PrincipalKind::Recovery);
-    let (_slot, mut tx, locked) = lock_for_sign_in(&state, &account, recovery).await?;
+    let (_slot, mut tx, locked) = lock_for_sign_in(&state, &account, false).await?;
     // Again under the lock: it may have been revoked or removed just now.
     let current: Option<(Option<i64>, Option<i64>)> =
         sqlx::query_as("SELECT revoked_at, expires_at FROM principals WHERE id = $1")
@@ -61,8 +57,9 @@ pub async fn key_login(
             .await?;
     let (revoked_at, expires_at) = current.ok_or_else(access_ended)?;
     check_active(revoked_at, expires_at)?;
-    if !recovery {
-        check_open(&locked.status)?;
+    check_open(locked.erase_at)?;
+    if is_held(&mut tx, &account).await? {
+        return Err(AppError::busy());
     }
     let by = By::Principal {
         id: &body.principal,

@@ -1,5 +1,7 @@
 package app.anamnesis
 
+import java.time.format.FormatStyle
+import java.time.format.DateTimeFormatter
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -14,7 +16,7 @@ import java.time.ZoneId
 import uniffi.anamnesis_core.*
 import uniffi.anamnesis_core.Collection
 import uniffi.anamnesis_ffi.AgentGrant
-import uniffi.anamnesis_ffi.Principal
+import uniffi.anamnesis_ffi.Agent
 import uniffi.anamnesis_ffi.Proposal
 import uniffi.anamnesis_ffi.RecordConflict
 import uniffi.anamnesis_ffi.ScanFile
@@ -32,7 +34,7 @@ object FakePasskeys : Passkeys {
     override suspend fun get(activity: android.app.Activity, optionsJson: String) = "{}"
 }
 
-fun fakeBackend(repo: FakeRepository) = Backend(repo, FakePasskeys, FakeSecureStore(), isDemo = true)
+fun fakeBackend(repo: FakeRepository) = Backend(repo, FakePasskeys, FakeSecureStore(), isDemo = true, ::samplePaper)
 
 private fun t(text: String) = Term(text, null, emptyList())
 private fun q(value: String, unit: String) = Quantity(value, unit, null)
@@ -86,6 +88,15 @@ fun FakeRepository.fill(): FakeRepository = apply {
         put("e-$days", Body.SymptomEntry(SymptomEntry("dizzy", fuzzy(ago(days).atTime(20, 5)), severity.toUByte(), null, if (days == 16) listOf(t("Hot day")) else emptyList(), emptyList())), at = at(ago(days), 20))
     }
 
+    mapOf(28 to 4, 27 to 3, 23 to 5, 22 to 6, 18 to 2, 12 to 6, 11 to 4, 6 to 3, 2 to 4).forEach { (days, severity) ->
+        put("h-$days", Body.SymptomEntry(SymptomEntry("headache", fuzzy(ago(days).atTime(18, 30)), severity.toUByte(), null, emptyList(), emptyList())), at = at(ago(days), 18), note = if (days == 12) "After a bad night" else null)
+    }
+
+    put("sleep", Body.Symptom(Symptom(t("Poor sleep"), null, null, null, null, emptyList(), null)), at = at(ago(14)))
+    mapOf(14 to 5, 13 to 4, 12 to 6, 8 to 3, 4 to 2).forEach { (days, severity) ->
+        put("s-$days", Body.SymptomEntry(SymptomEntry("sleep", fuzzy(ago(days).atTime(7, 45)), severity.toUByte(), null, emptyList(), emptyList())), at = at(ago(days), 7))
+    }
+
     put("rec", Body.Recommendation(Recommendation("dr", "v2", RecommendationKind.TEST, t("Repeat the blood test in three months"), listOf("pressure"), fuzzy(YearMonth.from(today.plusDays(75))), null, RecommendationStatus.PLANNED, null, listOf("a2"), emptyList())), source = doctor)
     put("rec2", Body.Recommendation(Recommendation("dr", "v2", RecommendationKind.RETURN_IF, t("Come back if you faint or the dizziness gets worse"), emptyList(), null, null, RecommendationStatus.OPEN, null, emptyList(), emptyList())), source = doctor)
     put("a1", Body.Appointment(Appointment("dr", AppointmentKind.FOLLOW_UP, fuzzy(today.plusDays(9).atTime(10, 30)), AppointmentStatus.BOOKED, listOf("pressure"), listOf("Bring the home readings"), listOf(Question("Do I still need this medicine?", null), Question("Can I take it in the evening?", null)), null, null)))
@@ -101,33 +112,36 @@ fun FakeRepository.fill(): FakeRepository = apply {
     proposePrescription("doc")
     val agent = Envelope("lab", Collection.GENERAL, 2u, null, FakeRepository.newId(), at(ago(0)).toEpochMilli(), at(ago(26)).toEpochMilli(), "agent", self, RecordState.PROPOSED, emptyList(), "The unit on the report is mmol/L and it was taken fasting.")
     val lab = versions.getValue("lab").last()
-    waiting += Proposal(Record(agent, Body.LabResult((lab.body as Body.LabResult).value.copy(method = "Fasting sample"))), lab, "Desk assistant", true)
+    waiting += Proposal(Record(agent, Body.LabResult((lab.body as Body.LabResult).value.copy(method = "Fasting sample"))), lab, "Desk assistant")
 
     val bp = versions.getValue("bp").last()
     val theirs = bp.copy(envelope = bp.envelope.copy(versionId = FakeRepository.newId(), recordedAt = at(ago(1), 18).toEpochMilli()), body = Body.Measurement((bp.body as Body.Measurement).value.copy(value = q("182", "mmHg"))))
     clashes += RecordConflict("bp", bp, theirs)
 
-    devices += Principal("this-device", "My phone", false, true, emptyList(), at(ago(30)).toEpochMilli(), null, false)
-    devices += Principal("tablet", "Living room tablet", false, false, emptyList(), at(ago(12)).toEpochMilli(), null, false)
-    devices += Principal("agent", "Desk assistant", true, false, listOf(AgentGrant(Collection.GENERAL, true)), at(ago(4)).toEpochMilli(), at(today.plusDays(26)).toEpochMilli(), false)
-    devices += Principal("old-agent", "Trial assistant", true, false, listOf(AgentGrant(Collection.GENERAL, false)), at(ago(20)).toEpochMilli(), at(ago(13)).toEpochMilli(), true)
+    agents += Agent("agent", "Desk assistant", listOf(AgentGrant(Collection.GENERAL, true)), at(ago(4)).toEpochMilli(), at(today.plusDays(26)).toEpochMilli(), false)
+    agents += Agent("old-agent", "Trial assistant", listOf(AgentGrant(Collection.GENERAL, false)), at(ago(20)).toEpochMilli(), at(ago(13)).toEpochMilli(), true)
 }
 
-/** What a scan finds on [paper]: a medicine, why, and instructions with a dose nobody could read. */
+private fun nextVisit(today: LocalDate) = today.plusDays(21)
+
+/** What a scan finds on [paper]: a medicine with a dose nobody could read, and the next appointment. */
 fun FakeRepository.proposePrescription(document: String): List<String> {
     val scan = Source(SourceKind.AI_SCAN, null, 0.82)
-    val ids = List(3) { FakeRepository.newId() }
+    val ids = List(4) { FakeRepository.newId() }
     val today = now().atZone(ZoneId.systemDefault()).toLocalDate()
     val bodies = listOf(
         Body.Product(Product(null, listOf(Ingredient(t("Placebex"), q("250", "mg"))), ProductForm.CAPSULE, null, ProductCategory.PRESCRIPTION)),
         Body.Course(Course(listOf(t("Placebex")), emptyList(), "dr", null)),
-        Body.Regimen(Regimen(ids[1], RegimenChange.START, fuzzy(today), ids[0], null, t("By mouth"), Schedule(ScheduleKind.Daily(emptyList(), listOf(Meal.BREAKFAST, Meal.DINNER)), ScheduleEnd.AfterDays(7u)), t("Take with breakfast and dinner for 7 days"), null, emptyList(), Decider.Provider("dr"), null)),
+        Body.Regimen(Regimen(ids[1], RegimenChange.START, fuzzy(today), ids[0], null, t("By mouth"), Schedule(ScheduleKind.Daily(listOf("08:00", "20:00"), emptyList()), ScheduleEnd.AfterDays(7u)), t("Take at 8:00 and 20:00 for 7 days"), null, emptyList(), Decider.Provider("dr"), null)),
+        Body.Appointment(Appointment("dr", AppointmentKind.FOLLOW_UP, fuzzy(nextVisit(today).atTime(10, 30)), AppointmentStatus.BOOKED, emptyList(), emptyList(), emptyList(), null, null)),
     )
     ids.zip(bodies) { id, body ->
-        waiting += Proposal(Record(Envelope(id, Collection.GENERAL, 1u, null, FakeRepository.newId(), now().toEpochMilli(), now().toEpochMilli(), "this-device", scan, RecordState.PROPOSED, listOf(document), if (body is Body.Regimen) "The paper says twice a day. Breakfast and dinner were filled in." else null), body), null, "Scan", false)
+        waiting += Proposal(Record(Envelope(id, Collection.GENERAL, 1u, null, FakeRepository.newId(), now().toEpochMilli(), now().toEpochMilli(), "this-device", scan, RecordState.PROPOSED, listOf(document), if (body is Body.Regimen) "The paper does not say when to start. Today was filled in." else null), body), null, null)
     }
     return ids
 }
+
+fun samplePaper() = ScanFile("paper.png", "image/png", paper())
 
 /** A drawn, made-up prescription. */
 fun paper(): ByteArray {
@@ -140,8 +154,9 @@ fun paper(): ByteArray {
     canvas.drawText("Dr Example · General practice", 60f, 145f, small)
     canvas.drawLine(60f, 175f, 840f, 175f, small)
     canvas.drawText("Placebex 250 mg capsules", 60f, 270f, ink)
-    canvas.drawText("Take       with breakfast and dinner", 60f, 340f, ink)
+    canvas.drawText("Take       at 8:00 and 20:00", 60f, 340f, ink)
     canvas.drawText("for 7 days", 60f, 400f, ink)
+    canvas.drawText("Next visit: ${nextVisit(LocalDate.now()).format(DateTimeFormatter.ofLocalizedDate(FormatStyle.LONG))}, 10:30", 60f, 490f, small)
     // The smudge over the amount.
     canvas.drawOval(150f, 300f, 235f, 356f, Paint().apply { color = Color.rgb(120, 120, 135) })
     canvas.drawText("Invented sample. Not a real prescription.", 60f, 640f, small)

@@ -5,17 +5,13 @@ import Foundation
 public struct CalendarChoices: Equatable, Sendable {
     public var events = false
     public var reminders = false
-    public var doses = false
-    public var checkIns = false
     /// Off by default: other apps can read calendars.
     public var details = false
     /// The user agreed that entries are copied to an account such as iCloud, because this device has no local calendar.
     public var allowsCopies = false
-    public init(events: Bool = false, reminders: Bool = false, doses: Bool = false, checkIns: Bool = false, details: Bool = false, allowsCopies: Bool = false) {
+    public init(events: Bool = false, reminders: Bool = false, details: Bool = false, allowsCopies: Bool = false) {
         self.events = events
         self.reminders = reminders
-        self.doses = doses
-        self.checkIns = checkIns
         self.details = details
         self.allowsCopies = allowsCopies
     }
@@ -70,8 +66,6 @@ struct CalendarPlan: Equatable, Sendable {
         var recommendations: [Record] = []
         /// Names of providers by record.
         var providers: [String: String] = [:]
-        var doses: [PlannedDose] = []
-        var checkIns: [CheckIn] = []
     }
 
     static func appointmentKey(_ record: String, _ kind: CalendarKind) -> String { "\(kind.rawValue)/\(record)" }
@@ -112,16 +106,6 @@ struct CalendarPlan: Equatable, Sendable {
                 // The advice itself may name a condition, so it never goes in.
                 plan.items["advice/\(record.id)"] = CalendarItem(
                     kind: .reminder, title: String(localized: "Health reminder"), notes: String(localized: "Open Anamnesis to see it."), when: .day(Day.string(date, zone: due.zone)))
-            }
-        }
-        if choices.events, choices.doses {
-            for time in Set(input.doses.map(\.plannedFor)) where Date(timestamp: time) >= today {
-                plan.items["dose/\(time)"] = CalendarItem(kind: .event, title: String(localized: "Medicine time"), when: .time(Date(timestamp: time), minutes: 10, zone: zone))
-            }
-        }
-        if choices.events, choices.checkIns {
-            for time in Set(input.checkIns.map(\.plannedFor)) where Date(timestamp: time) >= today {
-                plan.items["checkin/\(time)"] = CalendarItem(kind: .event, title: String(localized: "Health check-in"), when: .time(Date(timestamp: time), minutes: 10, zone: zone))
             }
         }
         return plan

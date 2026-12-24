@@ -99,7 +99,11 @@ async fn requests_that_hang_hold_up_only_their_own_account() {
             "/tombstones",
             json!(hostile.tombstone(&hostile.device, &version)),
         ),
-        (Method::PUT, "/blobs/x?collection=general", json!("data")),
+        (
+            Method::PUT,
+            "/blobs/x?collection=general&key_version=1",
+            json!("data"),
+        ),
         (Method::DELETE, "/blobs/x?collection=general", Value::Null),
         (Method::GET, "/versions", Value::Null),
         (Method::GET, "/account", Value::Null),
@@ -112,7 +116,11 @@ async fn requests_that_hang_hold_up_only_their_own_account() {
         for _ in 0..6 {
             let (http, token, refused) = (
                 hostile.http.clone(),
-                hostile.device.token.clone(),
+                if method == Method::DELETE && path == "/account" {
+                    hostile.passkey_token.clone()
+                } else {
+                    hostile.device.token.clone()
+                },
                 refused.clone(),
             );
             let (method, body) = (method.clone(), body.clone());

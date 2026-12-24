@@ -143,10 +143,13 @@ dependencies = [
 name = "anamnesis-client"
 version = "0.1.0"
 dependencies = [
+ "anamnesis-ai",
+ "anamnesis-client",
  "anamnesis-core",
  "anamnesis-crypto",
  "anamnesis-protocol",
  "anamnesis-server",
+ "async-trait",
  "axum",
  "base64 0.23.1",
  "bip39",
@@ -158,6 +161,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.3",
+ "sqlx",
  "tempfile",
  "thiserror 2.0.24",
  "tokio",

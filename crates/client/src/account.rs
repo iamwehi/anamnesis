@@ -1,21 +1,21 @@
-//! Sign-up, sign-in, unlocking, joining, approving and revoking.
+//! Passkeys, connecting agents, and ending access. See `docs/accounts.md`.
 use crate::{
     Client,
     client::*,
     db,
     http::*,
     keys::*,
-    sync::{NextState, absorb_state, known_manifest, recovery_pin, verify_state},
+    sync::{LOG_CHANGED, NextState, absorb_state, known_manifest, tampered, verify_state},
     types::*,
 };
 use anamnesis_crypto::{self as crypto, AccountKey, CollectionKey, PrincipalSecret};
-use anamnesis_protocol::{Access, AccountPhase, AccountSetup, AccountState, AccountStatus, AccountUpdate, Grant, Manifest, PairingApproval, PairingCreated, PairingRequest, PairingStatus, PasskeyFinish, PasskeyStart, PrfWrap, PrincipalCert, PrincipalKind, Revocation, Session, SignedCert, SignedManifest, SignedRevocation, WrappedKey};
+use anamnesis_protocol::{Access, AccountClosing, AccountSetup, AccountState, AccountUpdate, AddPasskey, Grant, Manifest, PairingApproval, PairingCreated, PairingRequest, PairingStatus, PasskeyFinish, PasskeyStart, PrfWrap, PrincipalCert, PrincipalKind, Revocation, Session, SignedCert, SignedRevocation, WrappedKey};
 use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD};
 use reqwest::Method;
 use rusqlite::params;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
-use std::time::Duration;
+use std::{collections::BTreeMap, time::{Duration, Instant}};
 use zeroize::{Zeroize, Zeroizing};
 
 const PRF_SALT: &[u8] = b"anamnesis/prf/v1";
@@ -28,7 +28,6 @@ struct Join {
     pairing: String,
     poll_secret: String,
     expires_at: i64,
-    kind: PrincipalKind,
     secret: String,
     code: String,
     server_url: String,
@@ -53,7 +52,6 @@ struct Change {
     certs: Vec<SignedCert>,
     revocations: Vec<SignedRevocation>,
     wrapped_keys: Vec<WrappedKey>,
-    prf_wraps: Vec<PrfWrap>,
     /// All keys after the change.
     ring: Keyring,
 }
@@ -66,7 +64,45 @@ enum Target<'a> {
     Pairing(&'a str),
 }
 type Secret = Zeroizing<Vec<u8>>;
-type PrfOutput = (String, Secret);
+
+/// The server's passkey sessions end after 5 minutes. One that holds the account lasts that long after each
+/// request, up to `HOLDS` in total, and may then only read, sign the others out, or give up.
+const FRESH: Duration = Duration::from_secs(5 * 60);
+const HOLDS: Duration = Duration::from_secs(60 * 60);
+/// A passkey that the user has just used. In memory only.
+#[derive(Clone)]
+pub(crate) struct Fresh {
+    pub session: Session,
+    pub passkey: Passkey,
+    since: Instant,
+    /// When the server last did something for it.
+    used: Instant,
+}
+/// The account key, and how often it was replaced before. Only a passkey tells: whoever has an old account key can
+/// sign any account state, but cannot make this.
+pub(crate) struct Opened {
+    pub key: AccountKey,
+    pub generation: u64,
+}
+/// Its credential ID and PRF output.
+#[derive(Clone)]
+pub(crate) struct Passkey {
+    id: String,
+    output: Secret,
+}
+impl Passkey {
+    pub fn wrap(&self, account: &str, generation: u64, key: &AccountKey) -> Result<PrfWrap> {
+        crypto::prf_wrap(account, &self.id, &self.output, generation, key).map_err(|_| ClientError::PasskeyUnsuitable)
+    }
+}
+/// A passkey that is being made. Some give their PRF output only when they are used, so the user confirms
+/// once more. The server hears of the passkey only after that.
+pub(crate) struct Creating {
+    ceremony: String,
+    rp_id: Option<String>,
+    /// What to send, and its ID, while the output is missing.
+    made: Option<(Value, String)>,
+}
 
 fn unb64(text: &str) -> Option<Vec<u8>> {
     let text: String = text.trim_end_matches('=').chars().map(|c| match c { '+' => '-', '/' => '_', c => c }).collect();
@@ -84,9 +120,6 @@ pub(crate) fn new_cert(account: &str, principal: String, kind: PrincipalKind, na
         issued_at: now(),
         expires_at: None,
     }
-}
-pub(crate) fn recovery_cert(account: &str, keys: &PrincipalSecret) -> PrincipalCert {
-    new_cert(account, recovery_id(&keys.sign_public()), PrincipalKind::Recovery, RECOVERY_NAME, keys)
 }
 pub(crate) fn wrap_account_key(key: &AccountKey, cert: &PrincipalCert) -> Result<WrappedKey> {
     wrap(key, cert, "account", &Zeroizing::new(key.to_bytes()))
@@ -114,6 +147,9 @@ fn take_prf(credential_json: &str) -> Result<(Value, String, Option<Secret>)> {
     Ok((credential, id, output))
 }
 
+fn ask_for_prf() -> Value {
+    json!({ "eval": { "first": BASE64_URL_SAFE_NO_PAD.encode(PRF_SALT) } })
+}
 fn passkey_request(start: PasskeyStart) -> Result<PasskeyRequest> {
     let mut options = start.options;
     if let Some(inner) = options.get_mut("publicKey").map(Value::take) {
@@ -125,7 +161,7 @@ fn passkey_request(start: PasskeyStart) -> Result<PasskeyRequest> {
     if !extensions.is_object() {
         *extensions = json!({});
     }
-    extensions["prf"] = json!({ "eval": { "first": BASE64_URL_SAFE_NO_PAD.encode(PRF_SALT) } });
+    extensions["prf"] = ask_for_prf();
     Ok(PasskeyRequest { ceremony: start.ceremony, options_json: options.to_string() })
 }
 
@@ -133,31 +169,73 @@ impl Client {
     // ---- passkeys ----
 
     pub async fn begin_sign_up(&self) -> Result<PasskeyRequest> {
-        self.not_a_member()?;
-        passkey_request(self.api()?.json(Call::new(Method::POST, "/passkey/register/start"), None::<&()>).await?)
+        self.no_records()?;
+        let start = self.api()?.json(Call::new(Method::POST, "/passkey/register/start"), None::<&()>).await?;
+        self.create_passkey(start)
     }
-    /// Makes the account. The recovery words exist nowhere else: show them before anything else.
-    pub async fn finish_sign_up(&self, ceremony: &str, credential_json: &str) -> Result<NewAccount> {
-        self.not_a_member()?;
-        let name = self.own_name()?;
-        let (credential, credential_id, prf) = take_prf(credential_json)?;
-        let api = self.api()?;
-        let session: Session = api.json(Call::new(Method::POST, "/passkey/register/finish"), Some(&PasskeyFinish { ceremony: ceremony.into(), credential })).await?;
-        let account = session.account.clone();
-
+    /// `Confirm`: show the platform's **sign-in** sheet with that request, and call this again with its answer.
+    /// `PasskeyUnsuitable`: this passkey cannot protect the records, and nothing was made.
+    pub async fn finish_sign_up(&self, ceremony: &str, credential_json: &str) -> Result<PasskeyStep> {
+        self.no_records()?;
+        let (credential, passkey) = match self.created(ceremony, credential_json)? {
+            Ok(done) => done,
+            Err(again) => return Ok(PasskeyStep::Confirm(again)),
+        };
+        let finish = PasskeyFinish { ceremony: ceremony.into(), credential };
+        let session: Session = self.api()?.json(Call::new(Method::POST, "/passkey/register/finish"), Some(&finish)).await?;
+        let fresh = self.remember(session, passkey);
+        let _one = self.online.lock().await;
+        self.set_up(&fresh).await?;
+        self.changed();
+        Ok(PasskeyStep::Done)
+    }
+    fn create_passkey(&self, start: PasskeyStart) -> Result<PasskeyRequest> {
+        let request = passkey_request(start)?;
+        let options: Value = serde_json::from_str(&request.options_json).unwrap_or_default();
+        let rp_id = options["rp"]["id"].as_str().map(Into::into);
+        *lock(&self.creating) = Some(Creating { ceremony: request.ceremony.clone(), rp_id, made: None });
+        Ok(request)
+    }
+    /// What to send to the server and the passkey's output, or else the request that gets the output.
+    fn created(&self, ceremony: &str, credential_json: &str) -> Result<std::result::Result<(Value, Passkey), PasskeyRequest>> {
+        let (credential, id, output) = take_prf(credential_json)?;
+        let mut creating = lock(&self.creating);
+        let Some(mut now) = creating.take().filter(|c| c.ceremony == ceremony) else {
+            return Err(ClientError::NotAllowed("this passkey request was used or replaced; start again".into()));
+        };
+        match (now.made.take(), output) {
+            (Some((_, made)), _) if made != id => Err(ClientError::NotAllowed("this is another passkey; start again".into())),
+            (Some((made, id)), Some(output)) => Ok(Ok((made, Passkey { id, output }))),
+            (None, Some(output)) => Ok(Ok((credential, Passkey { id, output }))),
+            (Some(_), None) => Err(ClientError::PasskeyUnsuitable),
+            (None, None) => {
+                // Nobody checks this signature, only the output counts. So the challenge can be our own.
+                let options = json!({
+                    "challenge": BASE64_URL_SAFE_NO_PAD.encode(*random_32()?),
+                    "rpId": now.rp_id,
+                    "allowCredentials": [{ "type": "public-key", "id": id }],
+                    "userVerification": "required",
+                    "timeout": 300_000,
+                    "extensions": { "prf": ask_for_prf() },
+                });
+                now.made = Some((credential, id));
+                *creating = Some(now);
+                Ok(Err(PasskeyRequest { ceremony: ceremony.into(), options_json: options.to_string() }))
+            }
+        }
+    }
+    /// The first account state, for a passkey that has none yet.
+    async fn set_up(&self, fresh: &Fresh) -> Result<()> {
+        let account = &fresh.session.account;
         let key = AccountKey::generate();
         let sign_public = key.sign_public();
         let secret = PrincipalSecret::generate();
-        let (words, recovery) = crypto::new_recovery_key();
-        let words = Zeroizing::new(words);
         let ring = Keyring::fresh();
-        let device = new_cert(&account, new_id(), PrincipalKind::Device, &name, &secret);
-        let spare = recovery_cert(&account, &recovery);
-
-        let mut wrapped_keys = vec![wrap_account_key(&key, &device)?, self_wrap(&recovery, &spare, &key)?];
+        let device = new_cert(account, new_id(), PrincipalKind::Device, "", &secret);
+        let mut wrapped_keys = vec![wrap_account_key(&key, &device)?];
         wrapped_keys.extend(ring.wrap_for(&key, &device)?);
-        wrapped_keys.extend(ring.account_copies(&key, &account)?);
-        let certs = vec![key.sign_cert(&device), key.sign_cert(&spare)];
+        wrapped_keys.extend(ring.account_copies(&key, account)?);
+        let certs = vec![key.sign_cert(&device)];
         let manifest = key.sign_manifest_v1(&Manifest {
             account: account.clone(),
             epoch: 1,
@@ -169,166 +247,176 @@ impl Client {
             log_hash: db::EMPTY_LOG.into(),
             issued_at: now(),
         });
-        let prf_wraps = prf_wrap(&account, &key, prf.map(|p| (credential_id, p)).as_ref())?;
-        let setup = AccountSetup { account_sign_public: sign_public.clone(), certs, wrapped_keys, prf_wraps, manifest };
+        let prf_wrap = fresh.passkey.wrap(account, 1, &key)?;
+        let setup = AccountSetup { account_sign_public: sign_public.clone(), certs, wrapped_keys, prf_wrap, manifest };
 
-        let call = |method| Call { token: Some(&session.token), ..Call::new(method, "/account") };
-        let mut result: Result<AccountState> = api.json(call(Method::PUT), Some(&setup)).await;
+        let mut result: Result<AccountState> = self.protected(fresh, Method::PUT, "/account", Some(&setup)).await;
         if matches!(result, Err(ClientError::Offline)) {
-            result = api.json(call(Method::PUT), Some(&setup)).await;
+            result = self.protected(fresh, Method::PUT, "/account", Some(&setup)).await;
         }
         if matches!(result, Err(ClientError::Conflict)) {
             // The first try got through and only its answer was lost.
-            result = api.json(call(Method::GET), None::<&()>).await;
+            result = self.protected(fresh, Method::GET, "/account", None::<&()>).await;
         }
         let state = result?;
-        let me = Me { account, principal: device.principal, kind: PrincipalKind::Device, account_sign_public: sign_public.clone(), secret, account_key: Some(key), confirmed: true };
-        self.become_member(me.clone(), |tx| Ok(absorb_state(tx, &me, &state)?.1))?;
-        self.changed();
-        Ok(NewAccount { recovery_words: words.to_string(), fingerprint: crypto::account_fingerprint(&sign_public) })
+        let me = Me { account: account.clone(), principal: device.principal, kind: PrincipalKind::Device, account_sign_public: sign_public, secret, account_key: Some(key), confirmed: true };
+        self.join(me, &state, 1, false)
     }
 
     pub async fn begin_sign_in(&self) -> Result<PasskeyRequest> {
         passkey_request(self.api()?.json(Call::new(Method::POST, "/passkey/login/start"), None::<&()>).await?)
     }
-    /// `Ready` when the passkey gave a PRF result that opens the account; otherwise `SignedInLocked`.
+    /// Lets this device in: a new one, one whose access has ended, or one that belongs already. After that,
+    /// and also after `OthersMustSignOut`, the calls that need a fresh passkey work for 5 minutes.
     pub async fn finish_sign_in(&self, ceremony: &str, credential_json: &str) -> Result<State> {
-        let (credential, credential_id, prf) = take_prf(credential_json)?;
-        if self.may_rejoin() {
-            return Err(ClientError::NotAllowed("scan this device again, or use the recovery words".into()));
+        if self.member().is_some_and(|me| me.is_agent()) {
+            return Err(ClientError::NotAllowed("only a device can do this".into()));
         }
-        let api = self.api()?;
-        let session: Session = self.heard(api.try_json(Call::new(Method::POST, "/passkey/login/finish"), Some(&PasskeyFinish { ceremony: ceremony.into(), credential })).await)?;
-        let prf = prf.map(|p| (credential_id, p));
-        if let Some(me) = self.member() {
-            if me.account != session.account {
-                return Err(ClientError::NotAllowed("that passkey is for another account; sign out first".into()));
-            }
-            if let Some(prf) = prf.filter(|_| me.confirmed) {
-                self.add_prf(&me, &prf).await?;
-            }
-            return Ok(self.state());
+        let (credential, id, output) = take_prf(credential_json)?;
+        let finish = PasskeyFinish { ceremony: ceremony.into(), credential };
+        let session: Session = self.api()?.json(Call::new(Method::POST, "/passkey/login/finish"), Some(&finish)).await?;
+        if self.member().is_some_and(|me| me.account != session.account) {
+            return Err(ClientError::NotAllowed("that passkey is for another account; sign out first".into()));
         }
-        let state: AccountState = match api.json(Call { token: Some(&session.token), ..Call::new(Method::GET, "/account") }, None::<&()>).await {
-            Err(ClientError::NotFound) => return Err(ClientError::NotAllowed("sign-up was not finished with this passkey; sign up again".into())),
-            r => r?,
-        };
-        self.save_session(&session)?;
-        let key = prf.as_ref().and_then(|(id, output)| {
-            let wrap = state.prf_wraps.iter().find(|w| w.credential_id == *id)?;
-            crypto::prf_unwrap(&session.account, output, wrap).ok()
-        });
-        *lock(&self.prf) = prf;
-        if let Some(key) = key {
-            self.enrol(&session, key, state, None).await?;
-        }
+        let fresh = self.remember(session, Passkey { id, output: output.ok_or(ClientError::PasskeyUnsuitable)? });
+        let _one = self.online.lock().await;
+        self.enter(&fresh).await?;
         self.changed();
         Ok(self.state())
     }
-    /// Lets this passkey open the account next time.
+    /// Nothing changes while the account is closing: the phase says so.
+    async fn enter(&self, fresh: &Fresh) -> Result<()> {
+        let state: AccountState = match self.protected(fresh, Method::GET, "/account", None::<&()>).await {
+            Err(ClientError::NotFound) if self.member().is_none() => return self.set_up(fresh).await,
+            Err(_) if matches!(self.phase(), Phase::Closing { .. }) => return Ok(()),
+            r => r?,
+        };
+        let opened = self.unlock(fresh, &state)?;
+        let sign_public = opened.key.sign_public();
+        if let Some(me) = self.member().filter(|me| me.account_sign_public == sign_public) {
+            // The same key: nobody has signed the others out since. A log that has changed can only be left that way.
+            if self.phase() == Phase::LogChanged {
+                return self.restored();
+            }
+            let known = self.with_db(|db| known_manifest(db))?;
+            match verify_state(&state, &me.account, &sign_public, known.as_ref()) {
+                Err(ClientError::Integrity(m)) if LOG_CHANGED.contains(&m.as_str()) => return self.restored(),
+                r => r?,
+            };
+            if !principals(&state, &sign_public)?.1.contains_key(&me.principal) {
+                return self.set_phase(Phase::Open);
+            }
+        }
+        self.enrol(fresh, opened, state).await
+    }
+    /// The server shows an older copy of the account than this phone has seen. Whoever has lost the access since then
+    /// has it again, so only signing everyone else out leads on.
+    fn restored<T>(&self) -> Result<T> {
+        self.set_phase(Phase::LogChanged)?;
+        Err(ClientError::ServerRestored)
+    }
+    /// Opens the account key. A phone that knows the account takes another key only when the passkey itself says
+    /// that it is newer: the server could show an old one, which a thief may have.
+    fn unlock(&self, fresh: &Fresh, state: &AccountState) -> Result<Opened> {
+        let opened = self.open_key(fresh, state)?;
+        if self.is_older(&opened)? { self.restored() } else { Ok(opened) }
+    }
+    /// Another key than this phone's, which came before it or beside it.
+    pub(crate) fn is_older(&self, opened: &Opened) -> Result<bool> {
+        let Some(me) = self.member() else { return Ok(false) };
+        Ok(me.account_sign_public != opened.key.sign_public() && opened.generation <= self.with_db(|db| generation(db))?)
+    }
+    pub(crate) fn open_key(&self, fresh: &Fresh, state: &AccountState) -> Result<Opened> {
+        let wrap = state.prf_wrap.as_ref().filter(|w| w.credential_id == fresh.passkey.id).ok_or_else(|| tampered("the account key for this passkey is missing"))?;
+        let (generation, key) = crypto::prf_unwrap(&fresh.session.account, &fresh.passkey.output, wrap).map_err(|_| tampered("the account key for this passkey cannot be opened"))?;
+        Ok(Opened { key, generation })
+    }
+    fn remember(&self, session: Session, passkey: Passkey) -> Fresh {
+        let now = Instant::now();
+        let fresh = Fresh { session, passkey, since: now, used: now };
+        *lock(&self.fresh) = Some(fresh.clone());
+        fresh
+    }
+    pub(crate) fn fresh(&self) -> Result<Fresh> {
+        self.holding().ok().filter(|f| f.since.elapsed() < FRESH).ok_or(ClientError::PasskeyNeeded)
+    }
+    /// The same, or one that lasts longer because it holds the account.
+    pub(crate) fn holding(&self) -> Result<Fresh> {
+        let mut fresh = lock(&self.fresh);
+        *fresh = fresh.take().filter(|f| f.used.elapsed() < FRESH && f.since.elapsed() < HOLDS);
+        fresh.clone().ok_or(ClientError::PasskeyNeeded)
+    }
+    /// A request with the session of a passkey.
+    pub(crate) async fn protected<T: DeserializeOwned>(&self, fresh: &Fresh, method: Method, route: impl Into<Route<'_>>, body: Option<&impl Serialize>) -> Result<T> {
+        self.protected_get(fresh, method, route, &[], body).await
+    }
+    pub(crate) async fn protected_get<T: DeserializeOwned>(&self, fresh: &Fresh, method: Method, route: impl Into<Route<'_>>, query: &[(&str, &str)], body: Option<&impl Serialize>) -> Result<T> {
+        let call = Call { token: Some(&fresh.session.token), query, ..Call::new(method, route) };
+        let sent = Instant::now();
+        let answer = self.api()?.try_json(call, body).await;
+        if answer.is_ok()
+            && let Some(fresh) = lock(&self.fresh).as_mut().filter(|f| f.session.token == fresh.session.token)
+        {
+            fresh.used = sent;
+        }
+        answer.or_else(|refused| {
+            if let Some(phase @ Phase::Closing { .. }) = refused.phase {
+                self.set_phase(phase)?;
+            }
+            Err(match refused.error {
+                ClientError::SignedOut => {
+                    *lock(&self.fresh) = None;
+                    ClientError::PasskeyNeeded
+                }
+                e => e,
+            })
+        })
+    }
+
+    /// For another kind of phone, or a spare. Needs a fresh passkey.
     pub async fn begin_add_passkey(&self) -> Result<PasskeyRequest> {
         self.me()?.device_key()?;
-        passkey_request(self.authed(Method::POST, "/passkey/add/start", &[], None::<&()>).await.map_err(no_room)?)
+        let start = self.protected(&self.fresh()?, Method::POST, "/passkey/add/start", None::<&()>).await.map_err(no_room)?;
+        self.create_passkey(start)
     }
-    /// Adds a passkey to this account. True when it can also open the account on a new device; when
-    /// false, that still happens at the first sign-in with it here that gives a PRF result.
-    pub async fn finish_add_passkey(&self, ceremony: &str, credential_json: &str) -> Result<bool> {
-        let me = self.me()?;
-        me.device_key()?;
-        let (credential, credential_id, prf) = take_prf(credential_json)?;
-        let finish = PasskeyFinish { ceremony: ceremony.into(), credential };
-        self.authed::<serde::de::IgnoredAny>(Method::POST, "/passkey/add/finish", &[], Some(&finish)).await.map_err(no_room)?;
-        let Some(prf) = prf else { return Ok(false) };
-        match self.add_prf(&me, &(credential_id, prf)).await {
-            Ok(()) => Ok(true),
-            // The passkey was added all the same, so this is not a failure to repeat.
-            Err(ClientError::Offline) => Ok(false),
-            Err(e) => Err(e),
-        }
-    }
-    pub async fn passkeys(&self) -> Result<Vec<PasskeyInfo>> {
-        let me = self.me()?;
-        me.device_key()?;
-        let _one = self.online.lock().await;
-        let (state, _) = self.refresh_account(&me).await?;
-        let all: Vec<anamnesis_protocol::PasskeyInfo> = self.authed(Method::GET, "/passkeys", &[], None::<&()>).await?;
-        let unlocks = |id: &str| state.prf_wraps.iter().any(|w| w.credential_id == id);
-        Ok(all.into_iter().map(|p| PasskeyInfo { unlocks: unlocks(&p.id), name: shown_name(&p.name), id: p.id, created_at: p.created_at, last_used_at: p.last_used_at }).collect())
-    }
-    /// Ends the sign-ins of this passkey and removes its copy of the account key. The last one may go
-    /// too: the devices and the recovery words still open the account.
-    pub async fn remove_passkey(&self, id: &str) -> Result<()> {
+    /// Like `finish_sign_up`. The passkey is stored together with its way to the account key, or not at all.
+    pub async fn finish_add_passkey(&self, ceremony: &str, credential_json: &str) -> Result<PasskeyStep> {
         self.me()?.device_key()?;
-        self.authed_bytes(Method::DELETE, Route::passkey(id), &[], Payload::None).await?;
-        Ok(())
-    }
-    async fn add_prf(&self, me: &Me, prf: &PrfOutput) -> Result<()> {
+        let fresh = self.fresh()?;
+        let (credential, passkey) = match self.created(ceremony, credential_json)? {
+            Ok(done) => done,
+            Err(again) => return Ok(PasskeyStep::Confirm(again)),
+        };
         let _one = self.online.lock().await;
-        let (state, _) = self.refresh_account(me).await?;
-        if state.prf_wraps.iter().any(|w| w.credential_id == prf.0) {
-            return Ok(());
-        }
-        let key = me.device_key()?;
-        self.change_account(me, Target::Account, |at| Ok(Change { prf_wraps: prf_wrap(&me.account, key, Some(prf))?, ring: at.ring.clone(), ..Default::default() })).await
+        // The key as it is now: another phone may have replaced the one that this phone has.
+        let state: AccountState = self.protected(&fresh, Method::GET, "/account", None::<&()>).await?;
+        let Opened { key, generation } = self.unlock(&fresh, &state)?;
+        let prf_wrap = passkey.wrap(&fresh.session.account, generation, &key)?;
+        let add = AddPasskey { ceremony: ceremony.into(), credential, prf_wrap };
+        self.protected::<serde::de::IgnoredAny>(&fresh, Method::POST, "/passkey/add/finish", Some(&add)).await.map_err(no_room)?;
+        Ok(PasskeyStep::Done)
     }
 
-    /// A session of the recovery key, the only one that works while the account is frozen or closing.
-    pub(crate) async fn recovery_login(&self, recovery: &PrincipalSecret) -> Result<Session> {
-        let session = self.key_login(&recovery_id(&recovery.sign_public()), recovery).await.map_err(|r| match r.error {
-            ClientError::SignedOut => wrong_words(),
-            e => e,
-        })?;
-        if self.member().is_some_and(|me| me.account != session.account) {
-            return Err(ClientError::NotAllowed("these recovery words belong to another account".into()));
-        }
-        Ok(session)
-    }
-    fn require_open(&self, status: &AccountStatus) -> Result<()> {
-        let (phase, why) = match (status.state, status.erase_at) {
-            (AccountPhase::Active, _) => return Ok(()),
-            (AccountPhase::Closing, Some(erase_at)) => (Phase::Closing { erase_at }, "the account is being deleted; cancel that first"),
-            _ => (Phase::Frozen, "the account is frozen; continue with replacing the keys, or lift the freeze"),
-        };
-        self.set_phase(phase)?;
-        Err(ClientError::NotAllowed(why.into()))
-    }
-    /// Works after a passkey sign-in and, when the passkey is lost, without one.
-    pub async fn unlock_with_recovery(&self, words: &str) -> Result<()> {
-        self.not_a_member()?;
-        let recovery = recovery_from(words)?;
-        let id = recovery_id(&recovery.sign_public());
-        let session = match self.session()?.filter(|s| s.principal.is_none() && s.expires_at > now() + 60_000) {
-            Some(s) => s,
-            None => self.recovery_login(&recovery).await?,
-        };
-        let status: AccountStatus = self.api()?.json(Call { token: Some(&session.token), ..Call::new(Method::GET, "/account/status") }, None::<&()>).await?;
-        self.require_open(&status)?;
-        let state: AccountState = self.api()?.json(Call { token: Some(&session.token), ..Call::new(Method::GET, "/account") }, None::<&()>).await?;
-        let sealed = state.wrapped_keys.iter().find(|w| w.principal == id && w.purpose == "account").ok_or_else(wrong_words)?;
-        let key = recovery.self_unwrap_key(&session.account, sealed).map_err(|_| wrong_words())?;
-        self.enrol(&session, AccountKey::from_bytes(key), state, Some(recovery_pin(&recovery_cert(&session.account, &recovery)))).await?;
-        self.changed();
-        Ok(())
-    }
-
-    /// Adds this device to an account whose key was just unlocked.
-    /// `recovery`: the recovery key, when the user has just typed it.
-    pub(crate) async fn enrol(&self, session: &Session, key: AccountKey, mut state: AccountState, mut recovery: Option<String>) -> Result<()> {
-        let name = self.own_name()?;
-        let api = self.api()?;
-        let account = &session.account;
+    /// Adds this device to an account whose key was just opened.
+    async fn enrol(&self, fresh: &Fresh, opened: Opened, mut state: AccountState) -> Result<()> {
+        let account = &fresh.session.account;
+        let key = &opened.key;
         let sign_public = key.sign_public();
-        let mut known: Option<SignedManifest> = None;
+        let known = match self.member() {
+            Some(me) if me.account_sign_public == sign_public => self.with_db(|db| known_manifest(db))?,
+            _ => None,
+        };
         for _ in 0..TRIES {
-            let manifest = verify_state(&state, account, &sign_public, known.as_ref(), &mut recovery)?;
-            let ring = Keyring::open_account_copies(&key, account, &state.wrapped_keys);
-            ring.check(&manifest, |_| true)?;
-
+            let manifest = verify_state(&state, account, &sign_public, known.as_ref())?;
+            let ring = self.good_keys(key, &state, &manifest);
+            if !ring.missing(&manifest).is_empty() {
+                return Err(ClientError::OthersMustSignOut("some of the account's encryption keys on the server are damaged, perhaps by a stolen phone".into()));
+            }
             let secret = PrincipalSecret::generate();
-            let cert = new_cert(account, new_id(), PrincipalKind::Device, &name, &secret);
+            let cert = new_cert(account, new_id(), PrincipalKind::Device, "", &secret);
             let signed = key.sign_cert(&cert);
-            let mut wrapped_keys = vec![wrap_account_key(&key, &cert)?];
-            wrapped_keys.extend(ring.wrap_for(&key, &cert)?);
+            let mut wrapped_keys = vec![wrap_account_key(key, &cert)?];
+            wrapped_keys.extend(ring.wrap_for(key, &cert)?);
             let next = NextState {
                 current: &state.manifest,
                 manifest: &manifest,
@@ -338,27 +426,52 @@ impl Client {
                 // This device has not read the log yet, so it repeats the last signed head.
                 head: (manifest.log_seq, manifest.log_hash.clone()),
             };
-            let prf_wraps = prf_wrap(account, &key, lock(&self.prf).as_ref())?;
-            let update = AccountUpdate { certs: vec![signed], revocations: vec![], wrapped_keys, prf_wraps, manifest: next.sign(&key) };
-            let call = |method, route: &'static str| Call { token: Some(&session.token), ..Call::new(method, route) };
-            match api.json::<AccountState>(call(Method::POST, "/account/update"), Some(&update)).await {
+            let update = AccountUpdate { certs: vec![signed], revocations: vec![], wrapped_keys, manifest: next.sign(key) };
+            match self.protected::<AccountState>(fresh, Method::POST, "/account/update", Some(&update)).await {
                 Ok(after) => {
-                    verify_state(&after, account, &sign_public, Some(&state.manifest), &mut recovery)?;
-                    let me = Me { account: account.clone(), principal: cert.principal, kind: PrincipalKind::Device, account_sign_public: sign_public, secret, account_key: Some(key), confirmed: true };
-                    self.become_member(me.clone(), |tx| Ok(absorb_state(tx, &me, &after)?.1))?;
-                    *lock(&self.prf) = None;
-                    return Ok(());
+                    let me = Me { account: account.clone(), principal: cert.principal, kind: PrincipalKind::Device, account_sign_public: sign_public, secret, account_key: Some(key.clone()), confirmed: true };
+                    return self.join(me, &after, opened.generation, false);
                 }
                 Err(ClientError::Conflict) => {
-                    known = Some(state.manifest);
-                    state = api.json(call(Method::GET, "/account"), None::<&()>).await?;
+                    state = self.protected(fresh, Method::GET, "/account", None::<&()>).await?;
                 }
                 Err(e) => return Err(e),
             }
         }
         Err(busy())
     }
+    /// This phone becomes the device `me`, which `state` lets in. `ended_all`: it has just signed everyone else out.
+    pub(crate) fn join(&self, me: Me, state: &AccountState, generation: u64, ended_all: bool) -> Result<()> {
+        self.become_member(me.clone(), ended_all, |tx| {
+            let ring = absorb_state(tx, &me, state)?.1;
+            db::set_meta(tx, "generation", Some(&generation.to_string()))?;
+            Ok(ring)
+        })
+    }
+    /// Every key of the manifest that this phone can find: in the account copies, in its own set, or sealed to it since
+    /// its last sync. A thief can store a false copy, or the server hold one back.
+    pub(crate) fn good_keys(&self, key: &AccountKey, state: &AccountState, manifest: &Manifest) -> Keyring {
+        let mut sources = vec![Keyring::open_account_copies(key, &state.account, &state.wrapped_keys, manifest)];
+        if let Some(me) = self.member() {
+            sources.push(read(&self.ring));
+            let mine = state.wrapped_keys.iter().filter(|w| w.principal == me.principal);
+            sources.push(Keyring::open(&state.account, &key.sign_public(), &me.secret, mine));
+        }
+        let mut good = Keyring::default();
+        for (collection, ids) in &manifest.keys {
+            for (version, id) in (1..).zip(ids) {
+                if let Some(key) = sources.iter().filter_map(|s| s.get(collection, version)).find(|k| Some(k.key_id()) == *id) {
+                    good.add(collection, version, key.clone());
+                }
+            }
+        }
+        good
+    }
 
+    /// A new account would take the place of the records here, also when this device lost its access.
+    fn no_records(&self) -> Result<()> {
+        if self.member().is_some() { Err(ClientError::NotAllowed("this device still holds the records of an account; sign out first".into())) } else { Ok(()) }
+    }
     fn not_a_member(&self) -> Result<()> {
         if self.member().is_some() && !self.may_rejoin() { Err(ClientError::NotAllowed("this device already belongs to an account; sign out first".into())) } else { Ok(()) }
     }
@@ -367,28 +480,20 @@ impl Client {
         self.member().is_some() && matches!(self.phase(), Phase::AccessEnded | Phase::LogChanged)
     }
 
-    // ---- joining an account ----
+    // ---- connecting an agent ----
 
-    /// For agents. Creates a key and a pairing request. Returns the code (XXXX-XXXX-XXXX-XXXX) to show the user.
+    /// Creates a key and a pairing request. Returns the code (XXXX-XXXX-XXXX-XXXX) to show the user.
     pub async fn begin_connect(&self) -> Result<String> {
-        self.request_pairing(PrincipalKind::Agent).await
-    }
-    /// The same for a new device. The code is also the text of the QR code.
-    pub async fn begin_join(&self) -> Result<String> {
-        self.request_pairing(PrincipalKind::Device).await
-    }
-    async fn request_pairing(&self, kind: PrincipalKind) -> Result<String> {
         self.not_a_member()?;
         let secret = PrincipalSecret::generate();
-        let code = crypto::pairing_code(kind, &secret.sign_public(), &secret.kem_public());
+        let code = crypto::pairing_code(&secret.sign_public(), &secret.kem_public());
         let code_prefix = crypto::pairing_prefix(&code).ok_or_else(|| ClientError::Other("the pairing code could not be made".into()))?;
-        let request = PairingRequest { code_prefix, kind, name: self.own_name()?, sign_public: secret.sign_public(), kem_public: secret.kem_public() };
+        let request = PairingRequest { code_prefix, name: self.own_name()?, sign_public: secret.sign_public(), kem_public: secret.kem_public() };
         let made: PairingCreated = self.api()?.json(Call::new(Method::POST, "/pairings"), Some(&request)).await?;
         let join = Join {
             pairing: made.pairing,
             poll_secret: made.poll_secret,
             expires_at: made.expires_at,
-            kind,
             secret: BASE64_URL_SAFE_NO_PAD.encode(Zeroizing::new(secret.to_bytes())),
             code: code.clone(),
             server_url: self.server_url().ok_or_else(|| ClientError::Input("no server address was given".into()))?,
@@ -499,7 +604,7 @@ impl Client {
         let Approved { me, ring, manifest } = approved;
         let text = serde_json::to_string(&approval.manifest).map_err(|_| ClientError::Other("the account state cannot be stored".into()))?;
         let principal = me.principal.clone();
-        self.become_member(me, |tx| {
+        self.become_member(me, false, |tx| {
             tx.execute("INSERT INTO certs (principal, cert) VALUES (?1, ?2)", params![principal, approval.cert.cert])?;
             for w in approval.wrapped_keys.iter().filter(|w| w.principal == principal && w.purpose != "account") {
                 tx.execute("INSERT OR IGNORE INTO wraps (purpose, sealed) VALUES (?1, ?2)", params![w.purpose, w.sealed])?;
@@ -520,30 +625,12 @@ impl Client {
         let Some(text) = self.with_db(|db| db::meta(db, "approval"))? else { return Ok(None) };
         Ok(self.pending()?.zip(serde_json::from_str(&text).ok()))
     }
-    /// The six words of an approval that waits for `confirm_join`: of a new device, or of one that joins again.
-    pub fn join_to_confirm(&self) -> Option<String> {
-        let words = |key: &str| Some(crypto::account_fingerprint(key));
-        match self.member() {
-            Some(me) if !me.confirmed && !me.is_agent() => words(&me.account_sign_public),
-            // An agent must ask the user, who reads them elsewhere.
-            Some(me) if me.is_agent() => None,
-            Some(_) => self.approval().ok()?.and_then(|(_, a)| words(&a.account_sign_public)),
-            None => None,
-        }
-    }
-    /// Six words that name the account, the same on every device. Agents never get them from here:
-    /// the user must read them on the approving device.
+    /// Six words that name the account. The user reads them on the phone and types them into the agent, which
+    /// never gets them from here.
     pub fn fingerprint(&self) -> Option<String> {
         self.member().filter(|m| !m.is_agent()).map(|m| crypto::account_fingerprint(&m.account_sign_public))
     }
-    /// The user says that `fingerprint` is the same on the approving device. To refuse, call `disconnect`.
-    pub async fn confirm_join(&self) -> Result<()> {
-        self.join_again().await?;
-        let me = self.member().ok_or(ClientError::SignedOut)?;
-        me.device_key()?;
-        self.confirmed().await
-    }
-    /// Turns an approval that the user has just confirmed into the membership of this device.
+    /// Turns an approval that the user has just confirmed into the membership of this agent.
     async fn join_again(&self) -> Result<()> {
         let _online = self.online.lock().await;
         let _one = lock(&self.joining);
@@ -589,56 +676,60 @@ impl Client {
             Err(e) => Err(e),
         }
     }
-    /// Erases every local record and key. The server keeps this device or agent until another device revokes it.
+    /// For agents. Erases every local record and key. The server keeps the agent until the user ends its access.
     pub async fn disconnect(&self) -> Result<()> {
         let _one = self.online.lock().await;
         self.erase()
     }
-    /// Closes the account for everyone at once; the server erases it on the date returned, in 7 days.
-    /// This device keeps its records. Until then only the recovery words can cancel it. Also works
-    /// right after a sign-in with only a passkey (`SignedInLocked`), for a user who lost everything else.
-    pub async fn delete_account(&self) -> Result<i64> {
-        if self.member().is_some() {
-            self.me()?.device_key()?;
-        }
+    /// Sends what is waiting, ends the access of this device and erases it. When the first two are not possible,
+    /// nothing is erased, unless the user agreed to `lose_unsent`.
+    pub async fn sign_out(&self, lose_unsent: bool) -> Result<()> {
         let _one = self.online.lock().await;
-        let only_passkey = self.member().is_none() && self.session()?.is_some();
-        let answer = match self.authed_bytes(Method::DELETE, "/account", &[], Payload::None).await {
-            Err(ClientError::NotAllowed(_) | ClientError::SignedOut) if only_passkey && self.phase() == Phase::Open => {
-                return Err(ClientError::NotAllowed("first sign in with your passkey again".into()));
+        if let Some(me) = self.member() {
+            me.device_key()?;
+            let ended = self.end_own_access(&me).await;
+            if !lose_unsent {
+                ended?;
             }
-            // A second try gets the same date.
-            Err(e) => match self.phase() {
-                Phase::Closing { erase_at } => return Ok(erase_at),
-                _ => return Err(e),
-            },
-            Ok(answer) => answer,
-        };
-        // An account that was never set up is gone at once, without a date.
-        let erase_at = if answer.is_empty() { None } else { parse::<AccountStatus>(&answer)?.erase_at };
-        let Some(erase_at) = erase_at else { return Ok(now()) };
+        }
+        self.erase()
+    }
+    async fn end_own_access(&self, me: &Me) -> Result<()> {
+        let sent = self.sync_locked(me).await;
+        let status = self.sync_status();
+        if status.waiting > 0 || status.conflicts > 0 {
+            sent?;
+            return Err(ClientError::NotAllowed("some changes are only on this phone".into()));
+        }
+        // Its access is over already, and everything had been sent.
+        if self.phase() == Phase::AccessEnded {
+            return Ok(());
+        }
+        sent?;
+        self.replace(me, |c| c.principal == me.principal).await
+    }
+    /// Closes the account for everyone at once; the server erases it on the date returned, in 7 days. The
+    /// records on this device stay. Needs a fresh passkey.
+    pub async fn delete_account(&self) -> Result<i64> {
+        let fresh = self.fresh()?;
+        let _one = self.online.lock().await;
+        // A second try gets the same date.
+        let AccountClosing { erase_at } = self.protected(&fresh, Method::DELETE, "/account", None::<&()>).await?;
         self.set_phase(Phase::Closing { erase_at })?;
         Ok(erase_at)
     }
-    /// Erases the account on the server at once, and then this device if it belongs to it.
-    pub async fn delete_account_now(&self, words: &str) -> Result<()> {
-        let recovery = recovery_from(words)?;
+    /// Ends the deletion and lets this device in. Needs a fresh passkey.
+    pub async fn keep_account(&self) -> Result<()> {
+        let fresh = self.fresh()?;
         let _one = self.online.lock().await;
-        let session = self.recovery_login(&recovery).await?;
-        let call = Call { token: Some(&session.token), query: &[("now", "true")], ..Call::new(Method::DELETE, "/account") };
-        self.api()?.bytes(call, Payload::None).await?;
-        self.erase()
-    }
-    /// Opens the account again. After a theft, replace the keys instead: the thief still has them.
-    pub async fn cancel_deletion(&self, words: &str) -> Result<()> {
-        let recovery = recovery_from(words)?;
-        let _one = self.online.lock().await;
-        let session = self.recovery_login(&recovery).await?;
-        self.api()?.bytes(Call { token: Some(&session.token), ..Call::new(Method::DELETE, "/account/deletion") }, Payload::None).await?;
-        self.set_phase(Phase::Open)
+        self.protected::<serde::de::IgnoredAny>(&fresh, Method::DELETE, "/account/deletion", None::<&()>).await?;
+        self.set_phase(Phase::Open)?;
+        self.enter(&fresh).await?;
+        self.changed();
+        Ok(())
     }
 
-    // ---- approving and revoking ----
+    // ---- agents of the user ----
 
     /// Accepts QR text or a typed code. Fails unless the keys behind it give exactly this code.
     pub async fn preview_pairing(&self, code: &str) -> Result<PairingPreview> {
@@ -649,39 +740,31 @@ impl Client {
         if found.is_empty() {
             return Err(ClientError::Pairing("was not found; it may have run out of time".into()));
         }
-        let fits = |r: &PairingRequest| r.kind != PrincipalKind::Recovery && crypto::pairing_code_matches(&typed, r.kind, &r.sign_public, &r.kem_public);
+        let fits = |r: &PairingRequest| crypto::pairing_code_matches(&typed, &r.sign_public, &r.kem_public);
         let Some(Listed { pairing, request }) = found.into_iter().find(|l| fits(&l.request)) else {
             return Err(ClientError::NotAllowed("the keys behind this request do not match the code".into()));
         };
         let preview = PairingPreview {
             pairing: pairing.clone(),
-            is_agent: request.kind == PrincipalKind::Agent,
             name: shown_name(&request.name),
-            code: crypto::pairing_code(request.kind, &request.sign_public, &request.kem_public),
+            code: crypto::pairing_code(&request.sign_public, &request.kem_public),
         };
         lock(&self.previews).insert(pairing, request);
         Ok(preview)
     }
-    /// `grants` and `expires_at` apply to agents only.
     pub async fn approve_pairing(&self, pairing: &str, grants: &[AgentGrant], expires_at: Option<i64>) -> Result<()> {
         let me = self.me()?;
         let key = me.device_key()?;
         // Exactly the keys that matched the code. The request is not fetched again.
         let request = lock(&self.previews).get(pairing).cloned().ok_or_else(|| ClientError::NotAllowed("check the code again first".into()))?;
-        let agent = request.kind == PrincipalKind::Agent;
-        let grants = if agent {
-            let access = |g: &AgentGrant| if g.can_propose { Access::ReadAndPropose } else { Access::Read };
-            grants.iter().map(|g| Grant { collection: db::word(g.collection), access: access(g) }).collect()
-        } else {
-            full_grants()
-        };
+        let access = |g: &AgentGrant| if g.can_propose { Access::ReadAndPropose } else { Access::Read };
+        let grants: Vec<Grant> = grants.iter().map(|g| Grant { collection: db::word(g.collection), access: access(g) }).collect();
         let mut names: Vec<_> = grants.iter().map(|g| &g.collection).collect();
         names.sort();
         names.dedup();
         if names.len() != grants.len() || grants.is_empty() {
             return Err(ClientError::Input("choose at least one collection, and each only once".into()));
         }
-        let expires_at = expires_at.filter(|_| agent);
         if expires_at.is_some_and(|at| at <= now()) {
             return Err(ClientError::Input("the end of access must be in the future".into()));
         }
@@ -691,7 +774,7 @@ impl Client {
             let cert = PrincipalCert {
                 account: me.account.clone(),
                 principal: new_id(),
-                kind: request.kind,
+                kind: PrincipalKind::Agent,
                 name: name.clone(),
                 sign_public: request.sign_public.clone(),
                 kem_public: request.kem_public.clone(),
@@ -699,11 +782,7 @@ impl Client {
                 issued_at: now(),
                 expires_at,
             };
-            let mut wrapped_keys = at.ring.wrap_for(key, &cert)?;
-            if !agent {
-                wrapped_keys.push(wrap_account_key(key, &cert)?);
-            }
-            Ok(Change { certs: vec![key.sign_cert(&cert)], wrapped_keys, ring: at.ring.clone(), ..Default::default() })
+            Ok(Change { certs: vec![key.sign_cert(&cert)], wrapped_keys: at.ring.wrap_for(key, &cert)?, ring: at.ring.clone(), ..Default::default() })
         })
         .await?;
         lock(&self.previews).remove(pairing);
@@ -717,15 +796,12 @@ impl Client {
         Ok(())
     }
 
-    /// Ends the access of a device or agent and replaces every key it could read. What it already
-    /// read cannot be taken back.
-    pub async fn revoke(&self, principal: &str) -> Result<()> {
+    /// Ends the access of an agent and replaces every key it could read. What it already read cannot be
+    /// taken back.
+    pub async fn end_agent_access(&self, agent: &str) -> Result<()> {
         let me = self.me()?;
-        if principal == me.principal {
-            return Err(ClientError::NotAllowed("to remove this device, sign out, or revoke it from another device".into()));
-        }
         let _one = self.online.lock().await;
-        self.replace(&me, |c| c.principal == principal && c.kind != PrincipalKind::Recovery).await?;
+        self.replace(&me, |c| c.principal == agent && c.kind == PrincipalKind::Agent).await?;
         self.changed();
         // Waiting versions are sealed again under the new keys.
         match self.sync_locked(&me).await {
@@ -733,16 +809,9 @@ impl Client {
             r => r,
         }
     }
-    /// Deprecated: always fails. The recovery key is fixed when the account is made, because whoever
-    /// steals a device could otherwise replace it and lock the user out.
-    pub async fn replace_recovery_key(&self) -> Result<NewAccount> {
-        self.me()?.device_key()?;
-        Err(ClientError::NotAllowed("the recovery words of an account cannot be changed; keep the ones you wrote down".into()))
-    }
     pub(crate) async fn replace(&self, me: &Me, target: impl Fn(&PrincipalCert) -> bool) -> Result<()> {
         let key = me.device_key()?;
         self.change_account(me, Target::Account, |at| {
-            let mut change = Change { ring: at.ring.clone(), ..Default::default() };
             let (all, valid) = self.with_db(|db| {
                 let all = db::certs(db)?;
                 let mut valid = Vec::new();
@@ -756,25 +825,13 @@ impl Client {
             let (gone, stay): (Vec<_>, Vec<_>) = valid.into_iter().partition(&target);
             if gone.is_empty() {
                 // Already revoked, by an earlier try or another device.
-                return if all.iter().any(&target) { Ok(change) } else { Err(ClientError::NotFound) };
+                return if all.iter().any(&target) { Ok(Change { ring: at.ring.clone(), ..Default::default() }) } else { Err(ClientError::NotFound) };
             }
-            let mut fresh = Keyring::default();
-            for collection in COLLECTIONS.iter().filter(|c| gone.iter().any(|g| db::may_read(g, c))) {
-                let version = at.ring.latest(collection).map_or(1, |(v, _)| v + 1);
-                let new = CollectionKey::generate();
-                fresh.add(collection, version, new.clone());
-                change.ring.add(collection, version, new);
+            let leaves = gone.iter().any(|g| g.principal == me.principal);
+            if leaves && self.with_db(|db| db::meta(db, "bad_copies"))?.is_some() {
+                return Err(ClientError::NotAllowed("a new phone could not open some of the account's encryption keys, and this one can".into()));
             }
-            for g in &gone {
-                let r = Revocation { account: me.account.clone(), principal: g.principal.clone(), revoked_at: now(), log_seq: at.head.0, log_hash: at.head.1.clone() };
-                change.revocations.push(key.sign_revocation(&r));
-            }
-            // The recovery key opens the account key, and with it the account copies.
-            for c in stay.iter().filter(|c| c.kind != PrincipalKind::Recovery && c.expires_at.is_none_or(|e| e > now())) {
-                change.wrapped_keys.extend(fresh.wrap_for(key, c)?);
-            }
-            change.wrapped_keys.extend(fresh.account_copies(key, &me.account)?);
-            Ok(change)
+            end_access(key, &me.account, &gone, at.head, &stay, at.ring)
         })
         .await
     }
@@ -795,7 +852,7 @@ impl Client {
             let head = self.with_db(|db| db::head(db))?;
             let ring = read(&self.ring);
             let change = build(&Now { head: &head, ring: &ring })?;
-            if change.certs.is_empty() && change.revocations.is_empty() && change.wrapped_keys.is_empty() && change.prf_wraps.is_empty() {
+            if change.certs.is_empty() && change.revocations.is_empty() && change.wrapped_keys.is_empty() {
                 return Ok(());
             }
             let next = NextState {
@@ -807,9 +864,10 @@ impl Client {
                 head,
             };
             let signed = next.sign(key);
+            let leaves = change.revocations.iter().filter_map(|r| crypto::verify_revocation(&me.account_sign_public, r).ok()).any(|r| r.principal == me.principal);
             let sent = match target {
                 Target::Account => {
-                    let update = AccountUpdate { certs: change.certs, revocations: change.revocations, wrapped_keys: change.wrapped_keys, prf_wraps: change.prf_wraps, manifest: signed };
+                    let update = AccountUpdate { certs: change.certs, revocations: change.revocations, wrapped_keys: change.wrapped_keys, manifest: signed };
                     self.authed::<AccountState>(Method::POST, "/account/update", &[], Some(&update)).await.map(Some)
                 }
                 Target::Pairing(id) => {
@@ -819,6 +877,8 @@ impl Client {
                 }
             };
             match sent {
+                // This device has no more keys.
+                Ok(_) if leaves => return Ok(()),
                 Ok(Some(after)) => return self.absorb(me, &after).map(|_| ()),
                 Ok(None) => return self.refresh_account(me).await.map(|_| ()),
                 Err(ClientError::Conflict) => {}
@@ -829,6 +889,41 @@ impl Client {
     }
 }
 
+/// Revokes `gone` from a log position on, and replaces every key that they could read for those who `stay`.
+fn end_access(key: &AccountKey, account: &str, gone: &[PrincipalCert], (log_seq, log_hash): &(u64, String), stay: &[PrincipalCert], ring: &Keyring) -> Result<Change> {
+    let mut change = Change { ring: ring.clone(), ..Default::default() };
+    let mut fresh = Keyring::default();
+    for collection in COLLECTIONS.iter().filter(|c| gone.iter().any(|g| db::may_read(g, c))) {
+        let version = ring.latest(collection).map_or(1, |(v, _)| v + 1);
+        let new = CollectionKey::generate();
+        fresh.add(collection, version, new.clone());
+        change.ring.add(collection, version, new);
+    }
+    for g in gone {
+        let r = Revocation { account: account.into(), principal: g.principal.clone(), revoked_at: now(), log_seq: *log_seq, log_hash: log_hash.clone() };
+        change.revocations.push(key.sign_revocation(&r));
+    }
+    for c in stay.iter().filter(|c| c.expires_at.is_none_or(|e| e > now())) {
+        change.wrapped_keys.extend(fresh.wrap_for(key, c)?);
+    }
+    change.wrapped_keys.extend(fresh.account_copies(key, account)?);
+    Ok(change)
+}
+/// Everyone in a verified account state, and where the access of some of them ended.
+pub(crate) fn principals(state: &AccountState, sign_public: &str) -> Result<(Vec<PrincipalCert>, BTreeMap<String, Revocation>)> {
+    let malformed = |_| tampered("the account state is malformed");
+    let certs = state.certs.iter().map(|c| crypto::verify_cert(sign_public, c)).collect::<std::result::Result<_, _>>().map_err(malformed)?;
+    let mut revocations = BTreeMap::new();
+    for r in &state.revocations {
+        let r = crypto::verify_revocation(sign_public, r).map_err(malformed)?;
+        revocations.insert(r.principal.clone(), r);
+    }
+    Ok((certs, revocations))
+}
+/// The highest generation of the account key that this phone has opened.
+pub(crate) fn generation(db: &rusqlite::Connection) -> Result<u64> {
+    Ok(db::meta_i64(db, "generation")?.and_then(|g| u64::try_from(g).ok()).unwrap_or(0))
+}
 /// An approval that fits together.
 struct Approved {
     me: Me,
@@ -845,7 +940,7 @@ impl Approved {
         let sign_public = &approval.account_sign_public;
         let manifest = crypto::verify_signed_manifest(sign_public, &approval.manifest).map_err(|_| bad("the account state is not signed"))?;
         let cert = crypto::verify_cert(sign_public, &approval.cert).map_err(|_| bad("the certificate is not signed"))?;
-        if cert.sign_public != secret.sign_public() || cert.kem_public != secret.kem_public() || cert.kind != join.kind {
+        if cert.sign_public != secret.sign_public() || cert.kem_public != secret.kem_public() || cert.kind != PrincipalKind::Agent {
             return Err(bad("the certificate is for other keys"));
         }
         if cert.account != manifest.account || cert.principal == crypto::ACCOUNT_PRINCIPAL || !manifest.certs.contains(&crypto::cert_hash(&approval.cert)) {
@@ -854,19 +949,7 @@ impl Approved {
         let mine = || approval.wrapped_keys.iter().filter(|w| w.principal == cert.principal);
         let ring = Keyring::open(&cert.account, sign_public, &secret, mine());
         ring.check(&manifest, |c| db::may_read(&cert, c))?;
-        let account_key = match cert.kind {
-            PrincipalKind::Device => {
-                let sealed = mine().find(|w| w.purpose == "account").ok_or_else(|| bad("the account key is missing"))?;
-                let key = secret.unwrap_signed_key(&cert.account, sign_public, sealed).map_err(|_| bad("the account key cannot be opened"))?;
-                let key = AccountKey::from_bytes(key);
-                if key.sign_public() != *sign_public {
-                    return Err(bad("the account key is another one"));
-                }
-                Some(key)
-            }
-            _ => None,
-        };
-        let me = Me { account: cert.account.clone(), principal: cert.principal.clone(), kind: cert.kind, account_sign_public: sign_public.clone(), secret, account_key, confirmed: false };
+        let me = Me { account: cert.account.clone(), principal: cert.principal.clone(), kind: cert.kind, account_sign_public: sign_public.clone(), secret, account_key: None, confirmed: false };
         Ok(Self { me, ring, manifest })
     }
 }
@@ -876,21 +959,8 @@ fn no_room(e: ClientError) -> ClientError {
         e => e,
     }
 }
-pub(crate) fn wrong_words() -> ClientError {
-    ClientError::NotAllowed("this recovery key does not open the account".into())
-}
-pub(crate) fn recovery_from(words: &str) -> Result<PrincipalSecret> {
-    crypto::recovery_from_words(words).map_err(|_| ClientError::Input("these are not 24 valid recovery words; check the spelling and the order".into()))
-}
 fn busy() -> ClientError {
     ClientError::Other("the account keeps changing, or this was already answered; try again".into())
-}
-pub(crate) fn self_wrap(secret: &PrincipalSecret, cert: &PrincipalCert, key: &AccountKey) -> Result<WrappedKey> {
-    secret.self_wrap_key(&cert.account, &cert.principal, "account", &Zeroizing::new(key.to_bytes())).map_err(|_| ClientError::Integrity("a key cannot be sealed".into()))
-}
-fn prf_wrap(account: &str, key: &AccountKey, prf: Option<&PrfOutput>) -> Result<Vec<PrfWrap>> {
-    let wrap = prf.map(|(id, output)| crypto::prf_wrap(account, id, output, key)).transpose();
-    Ok(wrap.map_err(|_| ClientError::Integrity("the account key cannot be sealed".into()))?.into_iter().collect())
 }
 
 #[cfg(test)]
@@ -928,5 +998,27 @@ mod tests {
         for options in [json!("x"), json!(null), json!({ "publicKey": 1 }), json!([])] {
             assert!(passkey_request(PasskeyStart { ceremony: "c".into(), options }).is_err());
         }
+    }
+
+    #[test]
+    fn a_passkey_is_fresh_for_five_minutes() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = crate::Config { data_dir: dir.path().into(), server_url: Some("https://x.example".into()), name: None };
+        let client = Client::open(config, std::sync::Arc::new(crate::MemorySecureStore::default())).unwrap();
+        assert!(matches!(client.fresh(), Err(ClientError::PasskeyNeeded)));
+        let session = Session { token: "t".into(), account: "a".into(), principal: None, expires_at: i64::MAX };
+        let mut fresh = client.remember(session, Passkey { id: "p".into(), output: Zeroizing::new(vec![7; 32]) });
+        assert!(client.fresh().is_ok());
+        // Whatever the server said about its session.
+        fresh.since = Instant::now().checked_sub(FRESH).unwrap();
+        *lock(&client.fresh) = Some(fresh.clone());
+        assert!(matches!(client.fresh(), Err(ClientError::PasskeyNeeded)));
+        assert!(client.holding().is_ok(), "a hold lasts as long as it is used");
+        let long = Instant::now().checked_sub(HOLDS).unwrap();
+        for (since, used) in [(fresh.since, fresh.since), (long, fresh.used)] {
+            *lock(&client.fresh) = Some(Fresh { since, used, ..fresh.clone() });
+            assert!(matches!(client.holding(), Err(ClientError::PasskeyNeeded)));
+        }
+        assert!(lock(&client.fresh).is_none(), "the output is not kept any longer");
     }
 }

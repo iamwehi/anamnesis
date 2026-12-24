@@ -18,8 +18,8 @@ public struct RootView: View {
             .environment(lock)
             .modifier(PrivacyShielding(lock: lock))
             .task { await model.start() }
-            .onOpenURL { model.open($0) }
             .onChange(of: scenePhase) { _, phase in
+                if phase == .background { model.wentAway() }
                 if phase == .active { Task { await model.becameActive() } }
             }
     }
@@ -38,30 +38,26 @@ struct PhaseView: View {
                 ContentUnavailableView {
                     Label(problem.title, systemImage: "exclamationmark.triangle")
                 } description: { Text(problem.message) } actions: {
-                    AsyncButton("Try again") { await model.start() }.buttonStyle(.borderedProminent)
-                    if canErase { Button("Clear this device", role: .destructive) { asksErase = true }
-                        .confirmationDialog("Clear the record on this device?", isPresented: $asksErase, titleVisibility: .visible) {
-                            Button("Clear this device", role: .destructive) { model.run(withoutCore: { try await model.eraseLocal() }) }
+                    AsyncButton("Try again") { await model.start() }.buttonStyle(.main)
+                    if canErase { Button("Clear this phone", role: .destructive) { asksErase = true }
+                        .confirmationDialog("Clear the records on this phone?", isPresented: $asksErase, titleVisibility: .visible) {
+                            Button("Clear this phone", role: .destructive) { model.run(withoutCore: { try await model.eraseLocal() }) }
                         } message: {
-                            Text("Your account stays on the server. Changes that were not uploaded from this device are lost.")
+                            Text("Your account stays on the server. Changes that were not sent from this phone are lost.")
                         } }
                 }
             case .signedOut: WelcomeScreen()
-            case .locked: LockedScreen()
-            case .comparing(let words): CompareWordsScreen(words: words)
-            case .saveWords(let account):
-                RecoveryWordsScreen(words: account.recoveryWords, title: "Recovery words", intro: "Write these words on paper, in this order. They open your record if you lose this device.", doneLabel: "Done") {
-                    await model.recoveryWordsSaved()
-                } extra: {}
-            case .stopped: NavigationStack { StandingScreen(hasRecords: false).routes() }
-            case .replacing(let pending): ReplacingScreen(pending: pending)
-            case .replaced(let reconnect): ReplacedScreen(reconnect: reconnect)
-            case .moving(let pending): MovingScreen(pending: pending)
-            case .moved(let result): MovedScreen(result: result)
+            case .firstScan: NavigationStack { FirstScanScreen() }
+            case .confirming: NavigationStack { ConfirmPasskeyScreen { try await model.confirmPasskey() } }
+            case .offeringPasskey: NavigationStack { OfferPasskeyScreen() }
+            case .othersMustSignOut: NavigationStack { SignOutElsewhereScreen(reason: .needsRepair) }
+            case .serverRestored: NavigationStack { SignOutElsewhereScreen(reason: .serverRestored).routes() }
+            case .stopped: NavigationStack { StandingScreen(isWhole: true) }
             case .ready: MainTabs()
             }
         }
         .problemAlert($model.problem)
+        .background { Color.clear.problemAlert($model.notice) }
     }
 }
 
@@ -71,12 +67,12 @@ struct MainTabs: View {
     var body: some View {
         @Bindable var model = model
         TabView(selection: $model.tab) {
-            Tab("Today", systemImage: "sun.max", value: AppModel.Tab.today) { TodayScreen() }
-            Tab("Medicines", systemImage: "pills", value: AppModel.Tab.medicines) { MedicinesScreen() }
-            Tab("Symptoms", systemImage: "waveform.path.ecg", value: AppModel.Tab.symptoms) { SymptomsScreen() }
-            Tab("Care", systemImage: "stethoscope", value: AppModel.Tab.care) { CareScreen() }
+            Tab("Home", systemImage: "house", value: AppModel.Tab.home) { HomeScreen() }
             Tab("Records", systemImage: "folder", value: AppModel.Tab.records) { RecordsScreen() }
         }
-        .tabViewStyle(.sidebarAdaptable)
+        .fullScreen(isPresented: $model.isScanning) { ScanSheet() }
+        .sheet(isPresented: $model.isAsking) { ChatSheet() }
+        .sheet(isPresented: $model.isAdding, onDismiss: model.closedAdding) { AddSheet() }
+        .sheet(isPresented: $model.isFeeling) { FeelingSheet() }
     }
 }

@@ -52,9 +52,10 @@ struct RecordEditor: View {
                 }
                 if isNew { SensitiveToggle(isOn: $isSensitive) }
             }
-            .formStyle(.grouped)
+            .formStyle(.grouped).scrollDismissesKeyboard(.interactively)
             .environment(checks)
-            .navigationTitle(isNew ? Text("Add: \(kind.name)") : Text(kind.label))
+            .environment(\.isNewRecord, isNew)
+            .navigationTitle(isNew ? Text(kind.shortName) : Text(kind.label))
             .inlineTitle()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -97,9 +98,9 @@ struct SensitiveToggle: View {
     @Binding var isOn: Bool
     var body: some View {
         Section {
-            Toggle("Keep as sensitive", isOn: $isOn)
+            Toggle("Private: ask me before the AI uses it", isOn: $isOn)
         } footer: {
-            Text("Sensitive records have their own key. AI agents and answers leave them out unless you allow it.")
+            Text("For something you share only when you want to.")
         }
     }
 }

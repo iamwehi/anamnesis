@@ -48,10 +48,10 @@ class SystemCalendar(private val context: Context, private val account: String, 
 
     override fun events(calendar: Long): Map<Long, Event> {
         val found = mutableMapOf<Long, Event>()
-        val columns = arrayOf(Events._ID, Events.TITLE, Events.EVENT_LOCATION, Events.DESCRIPTION, Events.DTSTART, Events.DTEND, Events.ALL_DAY, Events.EVENT_TIMEZONE)
+        val columns = arrayOf(Events._ID, Events.TITLE, Events.EVENT_LOCATION, Events.DESCRIPTION, Events.DTSTART, Events.DTEND, Events.ALL_DAY, Events.EVENT_TIMEZONE, Events.RRULE)
         resolver.query(Events.CONTENT_URI, columns, "${Events.CALENDAR_ID} = ? AND ${Events.DELETED} = 0", arrayOf("$calendar"), null)?.use {
             while (it.moveToNext()) {
-                found[it.getLong(0)] = Event(it.getString(1).orEmpty(), it.getString(2)?.ifEmpty { null }, it.getString(3)?.ifEmpty { null }, it.getLong(4), it.getLong(5), it.getInt(6) == 1, it.getString(7).orEmpty())
+                found[it.getLong(0)] = Event(it.getString(1).orEmpty(), it.getString(2)?.ifEmpty { null }, it.getString(3)?.ifEmpty { null }, it.getLong(4), it.getLong(5), it.getInt(6) == 1, it.getString(7).orEmpty(), it.getString(8)?.ifEmpty { null })
             }
         }
         return found
@@ -63,12 +63,15 @@ class SystemCalendar(private val context: Context, private val account: String, 
         put(Events.EVENT_LOCATION, e.place)
         put(Events.DESCRIPTION, e.text)
         put(Events.DTSTART, e.start)
-        put(Events.DTEND, e.end)
+        // A repeating event has a length instead of an end.
+        put(Events.DTEND, e.end.takeIf { e.rule == null })
+        put(Events.DURATION, e.rule?.let { "PT${(e.end - e.start) / 60_000}M" })
+        put(Events.RRULE, e.rule)
         put(Events.ALL_DAY, if (e.allDay) 1 else 0)
         put(Events.EVENT_TIMEZONE, e.zone)
         put(Events.HAS_ALARM, if (entry.alerts.isEmpty()) 0 else 1)
         // Doses take no time from the day; an appointment does.
-        put(Events.AVAILABILITY, if (e.allDay || entry.alerts.isEmpty()) Events.AVAILABILITY_FREE else Events.AVAILABILITY_BUSY)
+        put(Events.AVAILABILITY, if (e.allDay || entry.isReminder) Events.AVAILABILITY_FREE else Events.AVAILABILITY_BUSY)
         put(Events.ACCESS_LEVEL, Events.ACCESS_PRIVATE)
     }
 
@@ -91,7 +94,11 @@ class SystemCalendar(private val context: Context, private val account: String, 
         )
     }
 
-    override fun remove(event: Long) { resolver.delete(ContentUris.withAppendedId(Events.CONTENT_URI, event).asOwner(), null, null) }
+    override fun remove(event: Long) {
+        // Days that the person changed by hand are events of their own.
+        resolver.delete(Events.CONTENT_URI.asOwner(), "${Events.ORIGINAL_ID} = ?", arrayOf("$event"))
+        resolver.delete(ContentUris.withAppendedId(Events.CONTENT_URI, event).asOwner(), null, null)
+    }
 
     override fun removeCalendar() { resolver.delete(Calendars.CONTENT_URI.asOwner(), OURS, arrayOf(account, CalendarContract.ACCOUNT_TYPE_LOCAL)) }
 

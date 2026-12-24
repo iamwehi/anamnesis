@@ -1,5 +1,5 @@
 //! The Anamnesis server: passkey accounts, an append-only log of encrypted record versions,
-//! encrypted files, pairing, and a relay for sealed AI requests. It never holds a decryption key.
+//! encrypted files, pairing of agents, and a relay for sealed AI requests. It never holds a decryption key.
 //!
 //! Routes are listed in `docs/contracts.md`. To embed it:
 //!
@@ -46,7 +46,8 @@ use axum::{
 };
 use rate::Class;
 use routes::{
-    account, blobs, key_login, lock, log, pairing, passkey, relay, replace_key, well_known,
+    account, blobs, closing, deleted_blobs, key_login, log, pairing, passkey, relay, sign_out,
+    well_known,
 };
 use state::AppState;
 use std::{future::Future, net::SocketAddr, time::Duration};
@@ -140,19 +141,29 @@ fn router(state: AppState) -> Router {
             get(pairing::poll).route_layer(limited(Class::PairingPoll)),
         )
         .route("/pairings/{id}/decline", post(pairing::decline))
-        .route("/passkeys", get(passkey::list))
-        .route("/passkeys/{id}", delete(passkey::remove))
+        .route("/blobs", get(deleted_blobs::list_live))
+        .route("/blobs/deleted", get(deleted_blobs::list_deleted))
+        .route("/blobs/{id}/restore", post(deleted_blobs::restore))
         .merge(sign_in)
         .layer(DefaultBodyLimit::max(64 * KIB));
     let medium = Router::new()
         .route(
             "/account",
-            put(account::set_up).get(account::get).delete(lock::delete),
+            put(account::set_up)
+                .get(account::get)
+                .delete(closing::delete),
         )
-        .route("/account/status", get(lock::status))
-        .route("/account/freeze", post(lock::freeze).delete(lock::unfreeze))
-        .route("/account/deletion", delete(lock::cancel_deletion))
-        .route("/account/update", post(account::update))
+        .route("/account/deletion", delete(closing::keep))
+        .route(
+            "/account/hold",
+            post(sign_out::hold).delete(sign_out::release),
+        )
+        .route(
+            "/account/update",
+            // A new device gets every key version, also those that sign-outs carried over.
+            post(account::update).layer(DefaultBodyLimit::max(8 * MIB)),
+        )
+        .route("/account/key-copies", post(account::add_key_copies))
         .route("/passkey/add/start", post(passkey::add_start))
         .route("/passkey/add/finish", post(passkey::add_finish))
         .route("/pairings/{id}/approve", post(pairing::approve))
@@ -170,15 +181,22 @@ fn router(state: AppState) -> Router {
     let quick = small.merge(medium).merge(attestation).layer(timeout(30));
     let versions = Router::new()
         .route("/versions", post(log::push).get(log::pull))
-        // About 6 KiB for each of 2,000 old authors, and 6,000 wrapped keys.
-        .route("/account/replace-key", post(replace_key::replace_key))
         .layer(DefaultBodyLimit::max(32 * MIB))
+        // It must never be too large. A thief can fill the account with 2,000 authors, 3,000 key
+        // versions and 60,000 files, which takes 9 MiB, and the next one can add as many authors
+        // and versions again.
+        .route(
+            "/account/sign-out-others",
+            post(sign_out::sign_out_others).layer(DefaultBodyLimit::max(64 * MIB)),
+        )
         .layer(timeout(120));
     // These two read the body as a stream and count it themselves.
     let slow = Router::new()
         .route(
             "/blobs/{id}",
-            put(blobs::put).get(blobs::get).merge(delete(blobs::delete)),
+            put(blobs::put)
+                .get(blobs::get)
+                .merge(delete(deleted_blobs::delete)),
         )
         .route("/tinfoil/proxy/{*path}", post(relay::proxy))
         .layer(DefaultBodyLimit::disable())

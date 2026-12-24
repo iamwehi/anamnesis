@@ -1,5 +1,7 @@
 package app.anamnesis.ui.kit
 
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -127,7 +129,7 @@ fun <T> ListPage(
     when (state) {
         is Load.Loading -> Box(Modifier.fillMaxSize().padding(padding), Alignment.Center) { CircularProgressIndicator() }
         is Load.Failed -> Box(Modifier.fillMaxSize().padding(padding), Alignment.Center) { Blank(Icons.Rounded.ErrorOutline, state.why.resolve()) }
-        is Load.Ready -> Box(Modifier.fillMaxSize(), Alignment.TopStart) {
+        is Load.Ready -> Box(Modifier.fillMaxSize().imePadding(), Alignment.TopStart) {
             LazyColumn(
                 modifier = Modifier.widthIn(max = ReadableWidth).fillMaxSize(),
                 contentPadding = PaddingValues(16.dp, padding.calculateTopPadding() + 4.dp, 16.dp, padding.calculateBottomPadding() + 96.dp),
@@ -246,14 +248,22 @@ fun Labelled(label: String, value: String, modifier: Modifier = Modifier) = Colu
 
 /** The full-width button at the end of a form. */
 @Composable
-fun MainButton(text: String, busy: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) =
-    Button(onClick, Modifier.fillMaxWidth(), enabled = enabled && !busy) {
+fun MainButton(text: String, busy: Boolean = false, enabled: Boolean = true, serious: Boolean = false, onClick: () -> Unit) =
+    Button(
+        onClick, Modifier.fillMaxWidth().heightIn(min = 56.dp), enabled = enabled && !busy,
+        colors = if (serious) ButtonDefaults.buttonColors(MaterialTheme.colorScheme.error, MaterialTheme.colorScheme.onError) else ButtonDefaults.buttonColors(),
+    ) {
         if (busy) {
             CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
             Spacer(Modifier.size(12.dp))
         }
-        Text(text)
+        Text(text, style = MaterialTheme.typography.titleMedium)
     }
+
+/** The second choice on a page, as large as the first. */
+@Composable
+fun OtherButton(text: String, enabled: Boolean = true, onClick: () -> Unit) =
+    OutlinedButton(onClick, Modifier.fillMaxWidth().heightIn(min = 56.dp), enabled = enabled) { Text(text, style = MaterialTheme.typography.titleMedium) }
 
 @Composable
 fun Confirm(title: String, text: String, confirm: String, serious: Boolean = true, onDismiss: () -> Unit, onConfirm: () -> Unit) = AlertDialog(

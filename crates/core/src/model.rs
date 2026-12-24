@@ -49,7 +49,7 @@ choices! {
     Severity { Mild, Moderate, Severe, LifeThreatening, Unknown }
     Certainty { Suspected, Confirmed, Refuted, Unknown }
     ActiveStatus { Active, Inactive, Unknown }
-    ConditionStatus { Suspected, Active, InRemission, Resolved, RuledOut }
+    ConditionStatus { Suspected, Active, InRemission, Resolved, RuledOut, Unknown }
     ResultFlag { Low, Normal, High, CriticalLow, CriticalHigh, Abnormal }
     StreamVia { HealthConnect, Healthkit, VendorApi, File }
     SessionKind { Sleep, Workout, Ecg }
@@ -138,7 +138,7 @@ records! {
     SectionStatus { section: RecordKind, known: Known, asked_at: Timestamp }
     Document { kind: String, title: Option<String>, issued_at: Option<FuzzyDate>, issuer: Option<Id>, language: Option<String>, files: Vec<FileRef>, pages: Option<u32>, expires_at: Option<FuzzyDate>, text: Option<String> }
     Stream { metric: String, device: DeviceInfo, via: StreamVia, priority: i32, /** None means forever. */ keep_raw_for_days: Option<u32> }
-    DailySummary { metric: String, day: LocalDate, time_zone: String, minimum: Option<Quantity>, maximum: Option<Quantity>, average: Option<Quantity>, total: Option<Quantity>, coverage: u8, streams: Vec<Id>, method: String }
+    DailySummary { metric: String, day: LocalDate, time_zone: String, minimum: Option<Quantity>, maximum: Option<Quantity>, average: Option<Quantity>, total: Option<Quantity>, /** Percent of the day with data. None when the source does not say. */ coverage: Option<u8>, streams: Vec<Id>, method: String }
     SessionSegment { label: String, began: Timestamp, ended: Timestamp }
     Session { kind: SessionKind, began: Timestamp, ended: Timestamp, segments: Vec<SessionSegment>, stream: Id }
     DeviceAlert { kind: String, happened_at: FuzzyDate, device: DeviceInfo, text: String }

@@ -1,17 +1,14 @@
 //! Passkey sign-up and sign-in. No email or user name is asked for.
 use crate::{
-    auth::{By, Caller, check_open, lock_for_sign_in, new_session},
+    auth::{By, Caller, lock_for_sign_in, new_session},
     error::{AppError, AppResult},
     gate::Lane,
+    routes::account::store_prf_wrap,
     state::AppState,
-    util::{ApiJson, MINUTE, b64_decode, b64_encode, check_name, now_ms, random_id},
+    util::{ApiJson, MINUTE, b64_encode, now_ms, random_id},
 };
-use anamnesis_protocol::{NewPasskey, PasskeyFinish, PasskeyInfo, PasskeyStart, Session};
-use axum::{
-    Json,
-    extract::{Path, State},
-    http::StatusCode,
-};
+use anamnesis_protocol::{AddPasskey, PasskeyFinish, PasskeyStart, Session};
+use axum::{Json, extract::State, http::StatusCode};
 use serde_json::{Value, json};
 use sqlx::{PgConnection, PgExecutor};
 use uuid::Uuid;
@@ -24,11 +21,6 @@ const PRF_SALT: &[u8] = b"anamnesis/prf/v1";
 const CEREMONY_LIFETIME: i64 = 10 * MINUTE;
 /// For one account.
 pub const MAX_PASSKEYS: usize = 20;
-
-fn check_new(passkey: &NewPasskey) -> AppResult<()> {
-    passkey.name.as_deref().map_or(Ok(()), check_name)?;
-    refuse_prf_output(&passkey.credential)
-}
 
 /// The `publicKey` object itself, which is what Android's Credential Manager takes, with the PRF
 /// extension added.
@@ -150,37 +142,43 @@ fn check_registration(state: &AppState, credential: Value, ceremony: Value) -> A
 }
 
 /// The caller holds the account lock, or has just made the account.
-async fn insert_passkey(
-    db: &mut PgConnection,
-    account: &str,
-    passkey: &Passkey,
-    name: Option<String>,
-) -> AppResult<()> {
-    let names: Vec<(String,)> = sqlx::query_as("SELECT name FROM passkeys WHERE account = $1")
+async fn insert_passkey(db: &mut PgConnection, account: &str, passkey: &Passkey) -> AppResult<()> {
+    let (count,): (i64,) = sqlx::query_as("SELECT count(*) FROM passkeys WHERE account = $1")
         .bind(account)
-        .fetch_all(&mut *db)
+        .fetch_one(&mut *db)
         .await?;
-    if names.len() >= MAX_PASSKEYS {
+    if usize::try_from(count).map_or(true, |count| count >= MAX_PASSKEYS) {
         return Err(too_many_passkeys());
     }
-    let free = |name: &String| !names.iter().any(|(taken,)| taken == name);
-    let numbered = || (1..).map(|n| format!("Passkey {n}")).find(free);
-    let name = name.or_else(numbered).ok_or_else(AppError::internal)?;
     let added = sqlx::query(
-        "INSERT INTO passkeys (credential_id, account, passkey, created_at, name)
-         VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING",
+        "INSERT INTO passkeys (credential_id, account, passkey) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING",
     )
     .bind(cred_id(passkey))
     .bind(account)
-    .bind(serde_json::to_value(passkey).map_err(|_| AppError::internal())?)
-    .bind(now_ms())
-    .bind(name)
+    .bind(without_device_data(passkey)?)
     .execute(db)
     .await?;
     if added.rows_affected() == 0 {
         return Err(passkey_refused());
     }
     Ok(())
+}
+
+/// The passkey as it is stored. Some phones send an attestation although none was asked for: a model
+/// ID and certificates of the maker. The kinds of connection say something of the device, too.
+fn without_device_data(passkey: &Passkey) -> AppResult<Value> {
+    let mut value = serde_json::to_value(passkey).map_err(|_| AppError::internal())?;
+    let fields = value
+        .get_mut("cred")
+        .and_then(Value::as_object_mut)
+        .ok_or_else(AppError::internal)?;
+    fields.insert(
+        "attestation".into(),
+        json!({ "data": "None", "metadata": "None" }),
+    );
+    fields.insert("attestation_format".into(), "none".into());
+    fields.insert("transports".into(), Value::Null);
+    Ok(value)
 }
 
 fn cred_id(passkey: &Passkey) -> &[u8] {
@@ -193,16 +191,16 @@ pub async fn register_start(State(state): State<AppState>) -> AppResult<Json<Pas
 
 pub async fn register_finish(
     State(state): State<AppState>,
-    ApiJson(body): ApiJson<NewPasskey>,
+    ApiJson(body): ApiJson<PasskeyFinish>,
 ) -> AppResult<Json<Session>> {
-    check_new(&body)?;
+    refuse_prf_output(&body.credential)?;
     let (account, ceremony) = take_ceremony(&state, "register", &body.ceremony, None).await?;
     let account = account.ok_or_else(AppError::internal)?;
     let passkey = check_registration(&state, body.credential, ceremony)?;
     let mut tx = state.db.begin().await?;
     insert_account(&mut tx, &account).await?;
-    insert_passkey(&mut tx, &account, &passkey, body.name).await?;
-    let session = new_session(&mut tx, &account, By::Passkey(Some(cred_id(&passkey)))).await?;
+    insert_passkey(&mut tx, &account, &passkey).await?;
+    let session = new_session(&mut tx, &account, By::Passkey(cred_id(&passkey))).await?;
     tx.commit().await?;
     Ok(Json(session))
 }
@@ -211,15 +209,16 @@ fn too_many_passkeys() -> AppError {
     AppError::conflict("too_many_passkeys", "the account has too many passkeys")
 }
 
-/// Another passkey for the caller's account, for example from a second password manager.
+/// Another passkey for the caller's account, for example from the password manager of another kind of phone.
+/// Only with a passkey: whoever stole a device could otherwise add their own.
 pub async fn add_start(
     State(state): State<AppState>,
     caller: Caller,
 ) -> AppResult<Json<PasskeyStart>> {
-    caller.device()?;
+    caller.fresh_passkey()?;
     caller.count_change(&state)?;
     let account = Uuid::parse_str(&caller.account).map_err(|_| AppError::internal())?;
-    // Under the account lock, so that a freeze finds every ceremony.
+    // Under the account lock, so that signing everyone else out finds every ceremony.
     let (_slot, mut tx, _) = caller.write(&state).await?;
     let existing: Vec<(Vec<u8>,)> =
         sqlx::query_as("SELECT credential_id FROM passkeys WHERE account = $1")
@@ -238,65 +237,19 @@ pub async fn add_start(
 pub async fn add_finish(
     State(state): State<AppState>,
     caller: Caller,
-    ApiJson(body): ApiJson<NewPasskey>,
+    ApiJson(body): ApiJson<AddPasskey>,
 ) -> AppResult<StatusCode> {
-    caller.device()?;
-    check_new(&body)?;
+    caller.fresh_passkey()?;
+    refuse_prf_output(&body.credential)?;
     let slot = caller.wait(Lane::Read).await?;
     // Another account's ceremony is not found, and is not used up either.
     let (_, ceremony) = take_ceremony(&state, "add", &body.ceremony, Some(&caller.account)).await?;
     drop(slot);
     let passkey = check_registration(&state, body.credential, ceremony)?;
     let (_slot, mut tx, _) = caller.write(&state).await?;
-    insert_passkey(&mut tx, &caller.account, &passkey, body.name).await?;
-    tx.commit().await?;
-    Ok(StatusCode::NO_CONTENT)
-}
-
-pub async fn list(
-    State(state): State<AppState>,
-    caller: Caller,
-) -> AppResult<Json<Vec<PasskeyInfo>>> {
-    caller.device()?;
-    let (_slot, mut tx) = caller.read(&state).await?;
-    let passkeys: Vec<(Vec<u8>, String, i64, Option<i64>)> = sqlx::query_as(
-        "SELECT credential_id, name, created_at, last_used_at FROM passkeys WHERE account = $1
-         ORDER BY created_at, credential_id",
-    )
-    .bind(&caller.account)
-    .fetch_all(&mut *tx)
-    .await?;
-    Ok(Json(
-        passkeys
-            .into_iter()
-            .map(|(id, name, created_at, last_used_at)| PasskeyInfo {
-                id: b64_encode(&id),
-                name,
-                created_at,
-                last_used_at,
-            })
-            .collect(),
-    ))
-}
-
-/// Also deletes its PRF wrap and its sessions, by cascade. The last passkey may go too: devices
-/// and the recovery key still open the account.
-pub async fn remove(
-    State(state): State<AppState>,
-    caller: Caller,
-    Path(id): Path<String>,
-) -> AppResult<StatusCode> {
-    caller.device()?;
-    let id = b64_decode(&id)?;
-    let (_slot, mut tx, _) = caller.write(&state).await?;
-    let removed = sqlx::query("DELETE FROM passkeys WHERE credential_id = $1 AND account = $2")
-        .bind(id)
-        .bind(&caller.account)
-        .execute(&mut *tx)
-        .await?;
-    if removed.rows_affected() == 0 {
-        return Err(AppError::not_found());
-    }
+    insert_passkey(&mut tx, &caller.account, &passkey).await?;
+    let id = cred_id(&passkey);
+    store_prf_wrap(&mut tx, &caller.account, id, &body.prf_wrap).await?;
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -340,9 +293,10 @@ pub async fn login_finish(
         .identify_discoverable_authentication(&credential)
         .map_err(|_| refused())?;
 
-    // The account before the passkey, as in `remove`, or the two could wait for each other.
-    let locked = lock_for_sign_in(&state, &user.to_string(), false).await;
-    let (_slot, mut tx, locked) = locked.map_err(|error| match error.status {
+    // The account before the passkey, as everywhere, or two could wait for each other. An account that
+    // is closing or held lets a passkey in: to keep it, or to take the hold over.
+    let locked = lock_for_sign_in(&state, &user.to_string(), true).await;
+    let (_slot, mut tx, _) = locked.map_err(|error| match error.status {
         StatusCode::UNAUTHORIZED => refused(),
         _ => error,
     })?;
@@ -361,16 +315,13 @@ pub async fn login_finish(
     if !result.user_verified() {
         return Err(refused());
     }
-    // Only now: whoever cannot sign in learns nothing about the account.
-    check_open(&locked.status)?;
     passkey.update_credential(&result);
-    sqlx::query("UPDATE passkeys SET passkey = $2, last_used_at = $3 WHERE credential_id = $1")
+    sqlx::query("UPDATE passkeys SET passkey = $2 WHERE credential_id = $1")
         .bind(credential_id)
-        .bind(serde_json::to_value(&passkey).map_err(|_| AppError::internal())?)
-        .bind(now_ms())
+        .bind(without_device_data(&passkey)?)
         .execute(&mut *tx)
         .await?;
-    let session = new_session(&mut tx, &account, By::Passkey(Some(credential_id))).await?;
+    let session = new_session(&mut tx, &account, By::Passkey(credential_id)).await?;
     tx.commit().await?;
     Ok(Json(session))
 }
@@ -389,5 +340,33 @@ mod tests {
         }
         refuse_prf_output(&json!({"clientExtensionResults": {"prf": {"enabled": true}}})).unwrap();
         refuse_prf_output(&json!({})).unwrap();
+    }
+
+    /// A phone that sends an attestation although none was asked for.
+    #[test]
+    fn what_the_maker_says_of_the_device_is_not_stored() {
+        let sent = json!({ "cred": {
+            "cred_id": "uZcVDBVS68E_MtAgeQpElA",
+            "cred": { "type_": "ES256", "key": { "EC_EC2": { "curve": "SECP256R1",
+                "x": [194,126,127,109,252,23,131,21,252,6,223,99,44,254,140,27,230,17,94,5,133,28,104,41,144,69,171,149,161,26,200,243],
+                "y": [143,123,183,156,24,178,21,248,117,159,162,69,171,52,188,252,26,59,6,47,103,92,19,58,117,103,249,0,219,8,95,196] } } },
+            "counter": 2, "transports": ["internal"], "user_verified": true, "backup_eligible": false,
+            "backup_state": false, "registration_policy": "required",
+            "extensions": { "cred_protect": "NotRequested", "hmac_create_secret": "NotRequested" },
+            "attestation": { "data": "Self_",
+                "metadata": { "Packed": { "aaguid": "c5ef55ff-ad9a-4b9f-b580-adebafe026d0" } } },
+            "attestation_format": "packed" } });
+        let passkey: Passkey = serde_json::from_value(sent).unwrap();
+        assert!(serde_json::to_string(&passkey).unwrap().contains("aaguid"));
+        let stored = without_device_data(&passkey).unwrap();
+        let text = stored.to_string();
+        for word in [
+            "aaguid", "c5ef55ff", "packed", "Packed", "Self_", "internal",
+        ] {
+            assert!(!text.contains(word), "{word}: {text}");
+        }
+        let again: Passkey = serde_json::from_value(stored.clone()).unwrap();
+        assert_eq!(again.cred_id(), passkey.cred_id());
+        assert_eq!(without_device_data(&again).unwrap(), stored);
     }
 }

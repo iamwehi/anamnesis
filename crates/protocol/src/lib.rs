@@ -7,17 +7,14 @@ macro_rules! wire { ($($(#[$m:meta])* $n:ident { $($(#[$fm:meta])* $f:ident : $t
 )*}}
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum PrincipalKind { Device, Agent, Recovery }
+pub enum PrincipalKind { Device, Agent }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Access { Read, ReadAndPropose, Full }
-/// Frozen: by the recovery key, until it lifts the freeze or replaces the keys. Closing: deleted, but not erased yet.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum AccountPhase { Active, Frozen, Closing }
 wire! {
     Grant { collection: String, access: Access }
     /// Signed by the account signing key, so the server cannot invent a device or widen a grant.
+    /// `name` is for agents; a device's is empty, and its `principal` is a random ID.
     PrincipalCert { account: Id, principal: Id, kind: PrincipalKind, name: String, sign_public: B64, kem_public: B64, grants: Vec<Grant>, issued_at: i64, expires_at: Option<i64> }
     /// `cert` is the exact signed JSON text.
     SignedCert { cert: String, signature: B64 }
@@ -30,8 +27,10 @@ wire! {
     Manifest {
         account: Id, epoch: u64, certs: Vec<B64>, revocations: Vec<B64>,
         /// Key ids (`CollectionKey::key_id`) of each collection, oldest first: position 0 is key version 1, the last is current.
-        /// Only ever appended to.
-        keys: std::collections::BTreeMap<String, Vec<B64>>,
+        /// None: this version is lost. Whoever made it handed out another key than it listed, so nobody could open it when
+        /// everyone else was signed out. Nothing is encrypted under it any more. Never the current one.
+        /// Under one account key the list is only ever appended to, and never with None.
+        keys: std::collections::BTreeMap<String, Vec<Option<B64>>>,
         /// SHA-256 of the previous epoch's exact manifest text. None only for epoch 1.
         previous: Option<B64>,
         /// Log head known to the signer: a floor, not the latest. Sequence 0 has the all-zero hash.
@@ -41,7 +40,7 @@ wire! {
     SignedManifest { manifest: String, signature: B64 }
     /// A key sealed (HPKE) to one principal. `purpose` is "account" or "collection:<name>:<key_version>".
     WrappedKey { principal: Id, purpose: String, sealed: B64 }
-    /// Account key encrypted under a passkey PRF output.
+    /// Account key and its generation, encrypted under a passkey PRF output. The only way to the account key without a signed-in device.
     PrfWrap { credential_id: B64, sealed: B64 }
 
     /// One encrypted record version. `signature` covers `signing_bytes()` in the crypto crate.
@@ -63,29 +62,33 @@ wire! {
     Session { token: String, account: Id, principal: Option<Id>, expires_at: i64 }
     PasskeyStart { ceremony: Id, options: serde_json::Value }
     PasskeyFinish { ceremony: Id, credential: serde_json::Value }
-    /// Sent once, right after the passkey is registered.
-    AccountSetup { account_sign_public: B64, certs: Vec<SignedCert>, wrapped_keys: Vec<WrappedKey>, prf_wraps: Vec<PrfWrap>, manifest: SignedManifest }
-    AccountState { account: Id, account_sign_public: B64, certs: Vec<SignedCert>, revocations: Vec<SignedRevocation>, wrapped_keys: Vec<WrappedKey>, prf_wraps: Vec<PrfWrap>, manifest: SignedManifest }
-    /// Add or revoke principals and rotate keys, atomically.
-    AccountUpdate { certs: Vec<SignedCert>, revocations: Vec<SignedRevocation>, wrapped_keys: Vec<WrappedKey>, prf_wraps: Vec<PrfWrap>, manifest: SignedManifest }
-
-    /// A new account key and recovery key, for a frozen account. See docs/round-3.md. All but `authorization` is signed
-    /// by the new account key.
-    KeyReplacement {
-        account_sign_public: B64, certs: Vec<SignedCert>, revocations: Vec<SignedRevocation>, wrapped_keys: Vec<WrappedKey>, manifest: SignedManifest,
-        /// By the old recovery key: `PrincipalSecret::sign_key_replacement`.
-        authorization: B64,
-    }
-    /// `erase_at` is set only while closing.
-    AccountStatus { state: AccountPhase, erase_at: Option<i64> }
+    /// For `/passkey/add/finish`: a passkey is never stored without its way to the account key.
+    AddPasskey { ceremony: Id, credential: serde_json::Value, prf_wrap: PrfWrap }
+    /// Sent once, from the session of the new passkey. `certs` is this device's; `prf_wrap` is for that passkey.
+    AccountSetup { account_sign_public: B64, certs: Vec<SignedCert>, wrapped_keys: Vec<WrappedKey>, prf_wrap: PrfWrap, manifest: SignedManifest }
+    /// `prf_wrap` is that of the passkey that began the session, and None for devices and agents.
+    /// `passkeys` is how many there are, and 0 for agents.
+    AccountState { account: Id, account_sign_public: B64, certs: Vec<SignedCert>, revocations: Vec<SignedRevocation>, wrapped_keys: Vec<WrappedKey>, prf_wrap: Option<PrfWrap>, passkeys: u32, manifest: SignedManifest }
+    /// Add or revoke principals and rotate keys, atomically. A passkey session always adds exactly one device.
+    AccountUpdate { certs: Vec<SignedCert>, revocations: Vec<SignedRevocation>, wrapped_keys: Vec<WrappedKey>, manifest: SignedManifest }
+    /// Sign out everywhere else: a new account key, wrapped only for the passkey of this session. Everything is signed by
+    /// the new key. `certs`: every author in the log, unchanged, and one new device. `revocations`: one for each of those
+    /// authors, where it was already cut off, or at the log head. The manifest has one key version
+    /// more than before for each of the three collections. `wrapped_keys`: an account copy of every version that is not
+    /// lost, and all of these and the account key for the new device.
+    /// `files`: those that records name. Exactly these are live afterwards, also if they were deleted. The server keeps
+    /// all others for 30 days and ignores IDs that it does not have.
+    SignOutOthers { account_sign_public: B64, certs: Vec<SignedCert>, revocations: Vec<SignedRevocation>, wrapped_keys: Vec<WrappedKey>, prf_wrap: PrfWrap, manifest: SignedManifest, files: Vec<Id> }
+    /// Account copies of keys that exist already, from a device that found the stored ones to be false. They are kept
+    /// beside those: `AccountState` can hold several with one purpose, and the key ID in the manifest tells which is right.
+    KeyCopies { wrapped_keys: Vec<WrappedKey> }
+    /// The account was deleted and is erased at `erase_at`, unless it is kept.
+    AccountClosing { erase_at: i64 }
     /// The error body with code `account_closing`: an `ApiError` with the date.
     ClosingError { code: String, message: String, erase_at: i64 }
-    /// `PasskeyFinish` for `/passkey/register/finish` and `/passkey/add/finish`. Without a name the server numbers them.
-    NewPasskey { ceremony: Id, credential: serde_json::Value, name: Option<String> }
-    /// `id` is the credential id, as in `PrfWrap`. `last_used_at` is None before the first sign-in.
-    PasskeyInfo { id: B64, name: String, created_at: i64, last_used_at: Option<i64> }
 
-    PairingRequest { code_prefix: String, kind: PrincipalKind, name: String, sign_public: B64, kem_public: B64 }
+    /// Only agents pair. A device signs in with a passkey.
+    PairingRequest { code_prefix: String, name: String, sign_public: B64, kem_public: B64 }
     PairingCreated { pairing: Id, poll_secret: String, expires_at: i64 }
     PairingApproval { account_sign_public: B64, cert: SignedCert, wrapped_keys: Vec<WrappedKey>, manifest: SignedManifest }
     ApiError { code: String, message: String }

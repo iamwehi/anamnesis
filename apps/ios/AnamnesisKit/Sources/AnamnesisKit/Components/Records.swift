@@ -9,18 +9,27 @@ enum Route: Hashable {
     case visit(String)
     case document(String)
     case section(RecordKind)
-    case proposals
-    case conflicts
+    case group(RecordGroup)
+    case medicines
+    case symptoms
+    case visits
+    case check
+    case late
+    case lateEntry(String)
+    case health
+    case conflict(String)
     case summary
-    case ask
     case advice
-    case devices
-    case syncStatus
+    case agents
     case standing
-    case reconnect
-    case theftReview
-    case passkeys
+    case account
+    case addPasskey
+    case signOutElsewhere
+    case signOut
+    case deleteAccount
     case calendar
+    case privateAI
+    case appLock
 
     /// The best screen for a record.
     init(_ record: Record) {
@@ -49,18 +58,27 @@ extension View {
             case .visit(let id): VisitScreen(id: id)
             case .document(let id): DocumentScreen(id: id)
             case .section(let kind): SectionScreen(kind: kind)
-            case .proposals: ProposalsScreen()
-            case .conflicts: ConflictsScreen()
+            case .group(let group): GroupScreen(group: group)
+            case .medicines: MedicinesScreen()
+            case .symptoms: SymptomsScreen()
+            case .visits: CareScreen()
+            case .check: CheckScreen()
+            case .late: LateEntriesScreen()
+            case .lateEntry(let version): LateEntryScreen(version: version)
+            case .health: HealthNowScreen()
+            case .conflict(let id): ConflictScreen(id: id)
             case .summary: SummaryScreen()
-            case .ask: AskScreen()
             case .advice: AdviceScreen()
-            case .devices: DevicesScreen()
-            case .syncStatus: SyncScreen()
+            case .agents: AgentsScreen()
             case .standing: StandingScreen()
-            case .reconnect: ReconnectScreen()
-            case .theftReview: TheftReviewScreen()
-            case .passkeys: PasskeysScreen()
+            case .account: AccountScreen()
+            case .addPasskey: AddPasskeyScreen()
+            case .signOutElsewhere: SignOutElsewhereScreen()
+            case .signOut: SignOutScreen()
+            case .deleteAccount: DeleteAccountScreen()
             case .calendar: CalendarScreen()
+            case .privateAI: PrivateAIScreen()
+            case .appLock: AppLockScreen()
             }
         }
     }
@@ -69,11 +87,14 @@ extension View {
 struct RecordRow: View {
     let record: Record
     var showsKind = false
+    @Environment(\.dynamicTypeSize) private var size
 
     var body: some View {
         Label {
             VStack(alignment: .leading, spacing: 2) {
                 Text(record.title)
+                // There the lock is left out.
+                if record.isSensitive, size.isAccessibilitySize { Text("Sensitive").font(.caption).foregroundStyle(.secondary) }
                 if showsKind { Text(record.kind.label).font(.caption).foregroundStyle(.secondary) }
                 if let subtitle = record.subtitle { Text(subtitle).font(.subheadline).foregroundStyle(.secondary) }
             }
@@ -156,6 +177,8 @@ struct RecordMenu: View {
     @Environment(\.dismiss) private var dismiss
     @State private var isEditing = false
     @State private var showsHistory = false
+    @State private var isAsking = false
+    @Environment(\.isInChat) private var isInChat
     @State private var asksMistake = false
     @State private var asksDelete = false
 
@@ -165,14 +188,17 @@ struct RecordMenu: View {
                 Button("Edit", systemImage: "pencil") { isEditing = true }
             }
             Button("All versions", systemImage: "clock.arrow.circlepath") { showsHistory = true }
+            if !isInChat { Button("Ask about this", systemImage: "bubble.left.and.text.bubble.right") { isAsking = true } }
             Section {
                 Button("Mark as a mistake", systemImage: "xmark.circle") { asksMistake = true }
                 Button("Delete forever", systemImage: "trash", role: .destructive) { asksDelete = true }
             }
         } label: {
-            Label("More", systemImage: "ellipsis.circle")
+            Text("More")
         }
         .sheet(isPresented: $isEditing) { RecordEditor(editing: record) }
+        // The name of a sensitive record is not filled in: what is typed is sent without another question.
+        .sheet(isPresented: $isAsking) { ChatSheet(draft: record.isSensitive ? "" : String(localized: "About \(record.title): ")) }
         .sheet(isPresented: $showsHistory) { HistoryScreen(id: record.id) }
         .confirmationDialog("Mark this as a mistake?", isPresented: $asksMistake, titleVisibility: .visible) {
             Button("Mark as a mistake", role: .destructive) { finish { try await $0.markError(id: record.id, versionId: record.envelope.versionId) } }
@@ -182,7 +208,7 @@ struct RecordMenu: View {
         .confirmationDialog("Delete this forever?", isPresented: $asksDelete, titleVisibility: .visible) {
             Button("Delete forever", role: .destructive) { finish { try await $0.deleteForever(id: record.id) } }
         } message: {
-            Text("Every version is deleted from all your devices and the server. This cannot be undone.")
+            Text("Every version is deleted from all your phones and the server. This cannot be undone.")
         }
     }
 
@@ -198,4 +224,9 @@ struct FootnoteRow: View {
     let text: LocalizedStringKey
     init(_ text: LocalizedStringKey) { self.text = text }
     var body: some View { Text(text).font(.footnote).foregroundStyle(.secondary) }
+}
+
+extension EnvironmentValues {
+    /// A record opened from an answer does not offer a second chat on top.
+    @Entry var isInChat = false
 }

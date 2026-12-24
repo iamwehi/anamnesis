@@ -30,7 +30,7 @@ async fn before_there_is_an_account() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().to_str().unwrap().to_owned();
     let store = Arc::new(Store::default());
-    let new = |url: &str| AppCore::new(path.clone(), url.into(), "Phone".into(), store.clone());
+    let new = |url: &str| AppCore::new(path.clone(), url.into(), store.clone());
     assert!(matches!(new("http://example.org"), Err(AppError::Other { .. })), "not encrypted");
 
     // A locked keystore is not a lost key.
@@ -40,12 +40,19 @@ async fn before_there_is_an_account() {
     // Nothing listens on this port.
     let app = new("http://127.0.0.1:9").unwrap();
     assert!(app.state() == SessionState::NoAccount);
-    assert!(app.fingerprint().is_none() && app.pending_join().unwrap().is_none());
+    assert!(app.fingerprint().is_none());
     assert!(matches!(app.begin_sign_up().await, Err(AppError::Offline)));
+    assert!(matches!(app.sign_out_everywhere_else().await, Err(AppError::PasskeyNeeded)));
+    assert!(matches!(app.importer(), Err(AppError::SignedOut)));
     // An empty list would look like "nothing recorded".
     assert!(matches!(app.list(RecordKind::Allergy), Err(AppError::SignedOut)));
     assert!(matches!(app.clinician_summary("2026-03-01".into()), Err(AppError::SignedOut)));
     assert!(matches!(app.export_ips(0), Err(AppError::SignedOut)));
     assert!(matches!(app.ask("Why?".into(), false).await, Err(AppError::SignedOut)));
+    assert!(matches!(app.chats(), Err(AppError::SignedOut)));
+    assert!(matches!(app.start_chat(), Err(AppError::SignedOut)));
+    assert!(matches!(app.pending_approval("x".into()), Ok(None)));
+    app.close_chat("x".into());
+    assert!(emergency_note("I have chest pain".into()).is_some() && emergency_note("When is my visit?".into()).is_none());
     erase_local_data(path.clone(), store.clone()).unwrap();
 }

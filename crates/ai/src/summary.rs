@@ -86,7 +86,7 @@ pub async fn visit_summary(model: &dyn Model, appointment: Option<&str>, records
         let (take, material) = match &r.body {
             Body::Regimen { .. } => (recent(r, &since), true),
             Body::Symptom { value } => (value.ended.is_none(), true),
-            Body::Condition { value } => (matches!(value.status, ConditionStatus::Active | ConditionStatus::Suspected), false),
+            Body::Condition { value } => (matches!(value.status, ConditionStatus::Active | ConditionStatus::Suspected | ConditionStatus::Unknown), false),
             Body::Recommendation { value } if !matches!(value.status, RecommendationStatus::Open | RecommendationStatus::Planned) => (false, false),
             Body::Recommendation { value } if value.kind == RecommendationKind::ReturnIf => {
                 warnings.push((r, value));
@@ -132,7 +132,7 @@ pub async fn visit_summary(model: &dyn Model, appointment: Option<&str>, records
             ("Open advice", reply.advice, vec![]),
         ];
         for (title, list, scores) in sections {
-            let checked = check(&facts, &selection, list);
+            let checked = check(&selection, list);
             complete &= !checked.removed;
             if checked.lines.is_empty() && scores.is_empty() {
                 continue;

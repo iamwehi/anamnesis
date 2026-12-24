@@ -1,5 +1,4 @@
 //! Reading and writing records locally. Nothing here needs the network.
-use std::sync::atomic::Ordering::SeqCst;
 use crate::{Client, client::*, db, keys::Me, types::*};
 use anamnesis_core::{
     model::*,
@@ -55,8 +54,7 @@ impl Client {
                 let Some(proposed) = c.pending else { continue };
                 let author = db::cert(db, &proposed.envelope.recorded_by)?;
                 out.push(Proposal {
-                    author_is_agent: author.as_ref().is_some_and(|a| a.kind == PrincipalKind::Agent),
-                    author_name: author.map_or_else(|| "Unknown".into(), |a| shown_name(&a.name)),
+                    agent_name: author.filter(|a| a.kind == PrincipalKind::Agent).map(|a| shown_name(&a.name)),
                     proposed,
                     current: c.fact,
                 });
@@ -69,9 +67,14 @@ impl Client {
     pub fn problems(&self) -> Result<Vec<Problem>> {
         self.reader(|db| {
             let mut q = db.prepare_cached(&format!(
-                "SELECT record, version_id, coalesce(problem, 'the server refused it: ' || refused), n FROM versions
+                "SELECT record, version_id, coalesce(problem, 'the server refused it: ' || refused), n FROM versions v
                  WHERE branch = 0 AND (problem IS NOT NULL OR (refused IS NOT NULL AND seq IS NULL))
-                 UNION ALL {} ORDER BY 4",
+                   AND problem_kind IS NOT 'dropped'
+                   AND NOT (problem_kind IS 'cut' AND EXISTS (SELECT 1 FROM versions n WHERE n.record = v.record AND n.branch = 0 AND n.version > v.version AND n.problem IS NULL))
+                 UNION ALL {}
+                 UNION ALL SELECT record, '', 'erased by a phone whose access had ended. Another of your phones may still have it: open the app there', 0 FROM erased
+                   WHERE record NOT IN (SELECT record FROM versions UNION ALL SELECT record FROM tombstones)
+                 ORDER BY 4",
                 db::BACKDATED
             ))?;
             let rows = q.query_map([], |r| Ok(Problem { record: r.get(0)?, version_id: r.get(1)?, message: r.get(2)? }))?;
@@ -111,7 +114,8 @@ impl Client {
             return Err(ClientError::NotAllowed("a newer version cannot be read yet; sync first".into()));
         }
         let base = db::base(&line);
-        if head.is_some() && base.is_none() {
+        let only_late = line.iter().all(db::VersionRow::is_late);
+        if base.is_none() && !only_late {
             return Err(ClientError::NotAllowed("no version of this record can be trusted; it can only be deleted".into()));
         }
         if base.as_ref().is_some_and(|r| r.body.kind() != draft.body.kind()) {
@@ -148,7 +152,7 @@ impl Client {
             body: draft.body,
         };
         let author = if me.is_agent() { AuthorKind::Agent } else { AuthorKind::Device };
-        if let Some(v) = db::check(tx, &record, base.as_ref(), author)? {
+        if let Some(v) = db::check(tx, &record, db::base_for(&line, &record, author).as_ref(), author)? {
             return Err(ClientError::Rules(v));
         }
         if db::to_json(&record)?.len() > MAX_RECORD {
@@ -157,6 +161,7 @@ impl Client {
         db::insert_version(
             tx,
             &db::NewVersion {
+                uploaded_at: None,
                 version_id: &record.envelope.version_id,
                 record: id,
                 version: record.envelope.version,
@@ -175,9 +180,6 @@ impl Client {
     pub(crate) fn write<T>(&self, f: impl FnOnce(&Transaction, &Me) -> Result<T>) -> Result<T> {
         let me = self.me()?;
         let out = self.transact(|tx| {
-            if self.moved.load(SeqCst) {
-                return Err(ClientError::NotAllowed("this account was just moved; open the app again".into()));
-            }
             f(tx, &me)
         })?;
         self.changed();
@@ -300,6 +302,54 @@ impl Client {
             Ok(out)
         })
     }
+    /// Entries that do not count because of when they were written, each the newest of its record.
+    pub fn late_entries(&self) -> Result<Vec<LateEntry>> {
+        self.reader(late_entries)
+    }
+    /// Makes one of them the user's own. Not while it names another one that does not count either.
+    pub fn keep_late_entry(&self, version_id: &str) -> Result<Record> {
+        self.device_write(|tx, me| {
+            let late = late_entry(tx, version_id)?.entry;
+            let state = if late.envelope.state == RecordState::EnteredInError { RecordState::EnteredInError } else { RecordState::Confirmed };
+            // The rules look only at what a version changes, and this one changes nothing.
+            if db::lacks_reference(tx, &late)? {
+                return Err(ClientError::NotAllowed("another record that this one names must be kept first".into()));
+            }
+            self.append(tx, me, &late.envelope.id.clone(), state, same_content(late))
+        })
+    }
+    /// Drops this version only: the next late one below it is offered then. After the last one the record is as before
+    /// on all phones, or deleted for good if nothing of it ever counted.
+    pub async fn discard_late_entry(&self, version_id: &str) -> Result<()> {
+        let id = self.with_db(|db| late_entry(db, version_id))?.entry.envelope.id;
+        let settled = self.device_write(|tx, me| {
+            late_entry(tx, version_id)?;
+            self.drop_late(tx, me, &id, version_id)
+        })?;
+        if settled { Ok(()) } else { self.delete(&id, Some(version_id)).await }
+    }
+    /// False, and nothing changed: only deleting the record is left.
+    pub(crate) fn drop_late(&self, tx: &Connection, me: &Me, id: &str, version_id: &str) -> Result<bool> {
+        let mut line = db::main_line(tx, id)?;
+        let counts = line.iter().rposition(|r| r.problem.is_none());
+        let after = line.split_off(counts.map_or(0, |n| n + 1));
+        if !after.iter().any(|r| r.version_id == version_id) {
+            // Something newer counts by now.
+            return Ok(true);
+        }
+        let mut others = after.iter().filter(|r| r.version_id != version_id).map(|r| r.problem_kind.as_deref());
+        match line.pop().and_then(|r| r.data) {
+            Some(before) if !others.any(|k| k == Some("cut")) => {
+                self.append(tx, me, id, before.envelope.state, same_content(before))?;
+            }
+            // The rest can never count.
+            None if others.all(|k| matches!(k, Some("junk" | "trust" | "dropped"))) => return Ok(false),
+            _ => {
+                tx.execute("UPDATE versions SET problem_kind = 'dropped' WHERE version_id = ?1", [version_id])?;
+            }
+        }
+        Ok(true)
+    }
     pub fn reject(&self, id: &str, version_id: &str) -> Result<()> {
         self.device_write(|tx, me| {
             let proposed = seen(db::current(tx, id)?.and_then(|c| c.pending), version_id)?;
@@ -333,6 +383,31 @@ impl Client {
             Ok(())
         })
     }
+}
+
+fn late_entries(db: &Connection) -> Result<Vec<LateEntry>> {
+    let mut out = Vec::new();
+    let newest = "branch = 0 AND problem_kind = 'cut' AND NOT EXISTS (SELECT 1 FROM versions n WHERE n.record = versions.record AND n.branch = 0
+                  AND n.version > versions.version AND (n.problem IS NULL OR n.problem_kind = 'cut')) ORDER BY n";
+    for row in db::versions(db, newest, [])? {
+        let Some(entry) = row.data else { continue };
+        let current = db::current(db, &row.record)?.and_then(|c| c.fact);
+        // One that takes back something which is not there says nothing.
+        let says = match entry.envelope.state {
+            RecordState::Confirmed | RecordState::Proposed => true,
+            RecordState::EnteredInError => current.is_some(),
+            RecordState::Rejected => false,
+        };
+        if says {
+            let agent_name = db::cert(db, &entry.envelope.recorded_by)?.filter(|c| c.kind == PrincipalKind::Agent).map(|c| c.name);
+            let at = db.query_row("SELECT uploaded_at FROM versions WHERE n = ?1", [row.n], |r| r.get(0))?;
+            out.push(LateEntry { entry, current, agent_name, at });
+        }
+    }
+    Ok(out)
+}
+fn late_entry(db: &Connection, version_id: &str) -> Result<LateEntry> {
+    late_entries(db)?.into_iter().find(|l| l.entry.envelope.version_id == version_id).ok_or(ClientError::Conflict)
 }
 
 /// Current facts, limited to some collections. Owned and `Send + Sync`; reads are live.
@@ -387,11 +462,11 @@ pub(crate) fn same_content(r: Record) -> Draft {
 }
 
 /// Lower case, without accents.
-fn fold(text: &str) -> String {
+pub(crate) fn fold(text: &str) -> String {
     use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
     text.nfkd().filter(|c| !is_combining_mark(*c)).flat_map(char::to_lowercase).collect()
 }
-fn collect_text(v: &serde_json::Value, out: &mut String) {
+pub(crate) fn collect_text(v: &serde_json::Value, out: &mut String) {
     use serde_json::Value::*;
     match v {
         String(s) if uuid::Uuid::try_parse(s).is_err() => {

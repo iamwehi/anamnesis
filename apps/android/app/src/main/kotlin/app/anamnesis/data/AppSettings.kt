@@ -12,17 +12,14 @@ class AppSettings(context: Context) {
 
     private val _appLock = MutableStateFlow(prefs.getBoolean(APP_LOCK, false))
     val appLock: StateFlow<Boolean> = _appLock
-    private val _doseReminders = MutableStateFlow(prefs.getBoolean(DOSES, false))
-    val doseReminders: StateFlow<Boolean> = _doseReminders
-    private val _checkInReminders = MutableStateFlow(prefs.getBoolean(CHECK_INS, false))
-    val checkInReminders: StateFlow<Boolean> = _checkInReminders
 
     private val _calendar = MutableStateFlow(prefs.getBoolean(CALENDAR, false))
     val calendar: StateFlow<Boolean> = _calendar
     private val _calendarDetails = MutableStateFlow(prefs.getBoolean(CALENDAR_DETAILS, false))
     val calendarDetails: StateFlow<Boolean> = _calendarDetails
-    private val _calendarDoses = MutableStateFlow(prefs.getBoolean(CALENDAR_DOSES, false))
-    val calendarDoses: StateFlow<Boolean> = _calendarDoses
+    /** The person read what the AI chat sends, and said yes. */
+    private val _chat = MutableStateFlow(prefs.getBoolean(CHAT, false))
+    val chat: StateFlow<Boolean> = _chat
     /** Null until the person chooses. */
     private val _widgetNames = MutableStateFlow(if (prefs.contains(WIDGET_NAMES)) prefs.getBoolean(WIDGET_NAMES, false) else null)
     val widgetNamesChoice: StateFlow<Boolean?> = _widgetNames
@@ -34,7 +31,7 @@ class AppSettings(context: Context) {
     var calendarLeft: Boolean
         get() = prefs.getBoolean(CALENDAR_LEFT, false)
         set(value) = prefs.edit { putBoolean(CALENDAR_LEFT, value) }
-    /** Which version of the widget previews the system has. */
+    /** Which version of the widget preview the system has. */
     var previewsFor: Int
         get() = prefs.getInt(PREVIEWS, 0)
         set(value) = prefs.edit { putInt(PREVIEWS, value) }
@@ -43,7 +40,7 @@ class AppSettings(context: Context) {
         get() = prefs.getString(SERVER, null) ?: BuildConfig.DEFAULT_SERVER
         set(value) = prefs.edit { putString(SERVER, value) }
 
-    /** Turning the lock on also hides names on widgets until they are allowed again. */
+    /** Turning the lock on also hides names on the widget until they are allowed again. */
     fun setAppLock(on: Boolean) {
         save(APP_LOCK, on, _appLock)
         prefs.edit { remove(WIDGET_NAMES) }
@@ -51,22 +48,18 @@ class AppSettings(context: Context) {
     }
     fun setCalendar(on: Boolean) = save(CALENDAR, on, _calendar)
     fun setCalendarDetails(on: Boolean) = save(CALENDAR_DETAILS, on, _calendarDetails)
-    fun setCalendarDoses(on: Boolean) = save(CALENDAR_DOSES, on, _calendarDoses)
+    fun setChat(on: Boolean) = save(CHAT, on, _chat)
     fun setWidgetNames(on: Boolean) {
         prefs.edit { putBoolean(WIDGET_NAMES, on) }
         _widgetNames.value = on
     }
-    fun setDoseReminders(on: Boolean) = save(DOSES, on, _doseReminders)
-    fun setCheckInReminders(on: Boolean) = save(CHECK_INS, on, _checkInReminders)
 
     /** After signing out. The server address stays, so the person can sign in again. */
     fun clearPersonal() {
         setAppLock(false)
-        setDoseReminders(false)
-        setCheckInReminders(false)
         setCalendar(false)
         setCalendarDetails(false)
-        setCalendarDoses(false)
+        setChat(false)
     }
 
     private fun save(key: String, on: Boolean, flow: MutableStateFlow<Boolean>) {
@@ -76,11 +69,9 @@ class AppSettings(context: Context) {
 
     private companion object {
         const val APP_LOCK = "app_lock"
-        const val DOSES = "dose_reminders"
-        const val CHECK_INS = "check_in_reminders"
+        const val CHAT = "chat"
         const val CALENDAR = "calendar"
         const val CALENDAR_DETAILS = "calendar_details"
-        const val CALENDAR_DOSES = "calendar_doses"
         const val CALENDAR_LEFT = "calendar_left"
         const val WIDGET_NAMES = "widget_names"
         const val PREVIEWS = "widget_previews"

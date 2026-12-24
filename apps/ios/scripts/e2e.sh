@@ -1,5 +1,5 @@
 #!/bin/bash
-# The real app against a real server on this Mac, with invented data: joining, syncing and replacing the keys.
+# The real app against a real server on this Mac, with invented data: signing in, syncing, reminders, signing out everywhere else.
 # Build the host first: CARGO_TARGET_DIR=target-ios cargo gc build --manifest-path apps/ios/e2e/Cargo.toml (from the repository).
 # HOST names another copy of it. Makes a simulator named anamnesis-test-real and deletes it at the end.
 set -euo pipefail
@@ -8,7 +8,8 @@ host="${HOST:-$here/../../target-ios/debug/anamnesis-ios-e2e}"
 [[ -x "$host" ]] || { echo "Build the host first, see the top of this script." >&2; exit 1; }
 work="$(mktemp -d)"; data="${DERIVED_DATA:-$work/data}"; simulator=""; server=""
 cleanup() {
-  [[ -z "$server" ]] || kill "$server" 2>/dev/null || true
+  # Its database is a child that outlives it.
+  [[ -z "$server" ]] || { pkill -INT -P "$server"; sleep 2; kill "$server"; } 2>/dev/null || true
   [[ -z "$simulator" ]] || { xcrun simctl shutdown "$simulator" 2>/dev/null || true; xcrun simctl delete "$simulator"; }
   rm -r "$work"
 }

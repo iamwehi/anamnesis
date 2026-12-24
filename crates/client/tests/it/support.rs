@@ -22,6 +22,7 @@ use std::{
 use tokio::sync::Notify;
 
 type Lie = Box<dyn FnMut(&str, &mut Value) + Send>;
+type Before = Arc<dyn Fn(String) -> std::pin::Pin<Box<dyn Future<Output = ()> + Send>> + Send + Sync>;
 struct Gate {
     route: String,
     reached: Arc<Notify>,
@@ -47,14 +48,22 @@ pub struct Proxy {
     failing: Mutex<Option<(String, usize)>>,
     /// The server does what was asked, but these routes answer like this.
     changed: Mutex<Vec<(String, u16, Value)>>,
+    /// The server hears nothing of requests to these routes. The number: how often, then no more.
+    refused: Mutex<Vec<(String, u16, Value, usize)>>,
     gate: Mutex<Option<Gate>>,
+    /// Runs before each request goes on to the server.
+    before: Mutex<Option<Before>>,
     /// "METHOD /path?query body" of everything sent.
     pub sent: Mutex<Vec<String>>,
+}
+/// The server listens on IPv4 only. `localhost` could also mean another program's `::1` port of the same number.
+fn listens_at(url: &str) -> String {
+    url.replace("localhost", "127.0.0.1")
 }
 impl Proxy {
     async fn start(target: &str) -> (Arc<Self>, String) {
         let proxy = Arc::new(Self {
-            target: target.into(),
+            target: listens_at(target),
             http: reqwest::Client::builder().no_proxy().build().unwrap(),
             offline: AtomicBool::default(),
             lie: Mutex::default(),
@@ -64,7 +73,9 @@ impl Proxy {
             lose: Mutex::default(),
             failing: Mutex::default(),
             changed: Mutex::default(),
+            refused: Mutex::default(),
             gate: Mutex::default(),
+            before: Mutex::default(),
             sent: Mutex::default(),
         });
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -82,7 +93,9 @@ impl Proxy {
         *self.slow.lock().unwrap() = None;
         *self.canned.lock().unwrap() = None;
         *self.failing.lock().unwrap() = None;
+        *self.before.lock().unwrap() = None;
         self.changed.lock().unwrap().clear();
+        self.refused.lock().unwrap().clear();
     }
     pub fn answer(&self, status: u16, body: Value) {
         *self.canned.lock().unwrap() = Some((status, body));
@@ -93,6 +106,9 @@ impl Proxy {
     pub fn change_answer(&self, route: &str, status: u16, body: Value) {
         self.changed.lock().unwrap().push((route.into(), status, body));
     }
+    pub fn refuse(&self, route: &str, status: u16, body: Value, times: usize) {
+        self.refused.lock().unwrap().push((route.into(), status, body, times));
+    }
     pub fn lose_answer(&self, route: &str) {
         *self.lose.lock().unwrap() = Some(route.into());
     }
@@ -101,6 +117,10 @@ impl Proxy {
         let (reached, open) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
         *self.gate.lock().unwrap() = Some(Gate { route: route.into(), reached: reached.clone(), open: open.clone() });
         (reached, open)
+    }
+    /// Somebody acts between any two requests of this client.
+    pub fn before_each<F: Future<Output = ()> + Send + 'static>(&self, f: impl Fn(String) -> F + Send + Sync + 'static) {
+        *self.before.lock().unwrap() = Some(Arc::new(move |route| Box::pin(f(route))));
     }
     pub fn sent_to(&self, route: &str) -> Vec<String> {
         self.sent.lock().unwrap().iter().filter(|r| r.starts_with(route)).cloned().collect()
@@ -128,9 +148,17 @@ async fn forward(Shared(proxy): Shared<Arc<Proxy>>, request: Request) -> Respons
         }
         *left -= 1;
     }
+    if let Some((_, status, body, left)) = proxy.refused.lock().unwrap().iter_mut().find(|r| r.0 == route && r.3 > 0) {
+        *left -= 1;
+        return (StatusCode::from_u16(*status).unwrap(), body.to_string()).into_response();
+    }
     if let Some(gate) = take_if(&proxy.gate, |g| g.route == route) {
         gate.reached.notify_one();
         gate.open.notified().await;
+    }
+    let before = proxy.before.lock().unwrap().clone();
+    if let Some(before) = before {
+        before(route.clone()).await;
     }
     let mut headers = parts.headers;
     headers.remove("host");
@@ -177,6 +205,8 @@ pub struct Device {
     pub client: Arc<Client>,
     pub secure: Arc<MemorySecureStore>,
     pub proxy: Arc<Proxy>,
+    /// The one that let it in. The platform syncs it between the user's phones.
+    pub passkey: Option<Arc<Passkey>>,
     /// Removed with the device.
     _dir: tempfile::TempDir,
     config: Config,
@@ -188,13 +218,20 @@ impl std::ops::Deref for Device {
     }
 }
 impl Device {
-    pub async fn new(server: &TestServer, name: &str) -> Self {
+    pub async fn new(server: &TestServer) -> Self {
+        Self::make(server, None).await
+    }
+    /// Only agents have a name.
+    pub async fn agent(server: &TestServer, name: &str) -> Self {
+        Self::make(server, Some(name.into())).await
+    }
+    async fn make(server: &TestServer, name: Option<String>) -> Self {
         let (proxy, url) = Proxy::start(&server.url).await;
         let dir = tempfile::tempdir().unwrap();
-        let config = Config { data_dir: dir.path().join("data"), server_url: Some(url), name: Some(name.into()) };
+        let config = Config { data_dir: dir.path().join("data"), server_url: Some(url), name };
         let secure = Arc::new(MemorySecureStore::default());
         let client = Client::open(config.clone(), secure.clone()).unwrap();
-        Self { client, secure, proxy, _dir: dir, config }
+        Self { client, secure, proxy, passkey: None, _dir: dir, config }
     }
     /// As after a crash or restart: only the disk and the secure store remain.
     pub fn restart(&mut self) {
@@ -205,15 +242,16 @@ impl Device {
         let config = Config { server_url: None, name: None, ..self.config.clone() };
         self.client = Client::open(config, self.secure.clone()).unwrap();
     }
-    /// Uses the client that a move returned.
-    pub fn use_client(&mut self, client: Arc<Client>) {
-        self.client = client;
-    }
     pub fn offline(&self, yes: bool) {
         self.proxy.offline.store(yes, SeqCst);
     }
     pub fn id(&self) -> String {
-        self.principals().unwrap().into_iter().find(|p| p.is_this_device).unwrap().id
+        self.status().unwrap().me.unwrap().id
+    }
+    /// The second name is in use after a phone became another one.
+    pub fn newest_secret(&self, name: &str) -> Vec<u8> {
+        let second = self.secure.get(&format!("{name}2")).unwrap();
+        second.or_else(|| self.secure.get(name).unwrap()).unwrap()
     }
     pub fn database(&self) -> Vec<u8> {
         let mut all = Vec::new();
@@ -230,16 +268,35 @@ impl Device {
     }
 }
 
-/// A passkey with a PRF secret, as synced by the platform between the user's devices.
+/// When a passkey gives its PRF output.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Prf {
+    AtCreation,
+    AtSignIn,
+    Never,
+}
+/// As synced by the platform between the user's phones.
 pub struct Passkey {
     pub key: SoftPasskey,
-    pub prf: Option<[u8; 32]>,
+    pub output: [u8; 32],
+    pub prf: Prf,
 }
 impl Passkey {
-    pub fn answer(&self, mut credential: Value) -> String {
-        if let Some(prf) = self.prf {
-            credential["clientExtensionResults"]["prf"] = json!({ "enabled": true, "results": { "first": BASE64_URL_SAFE_NO_PAD.encode(prf) } });
-        }
+    /// Answers a request to make one.
+    pub fn create(server: &TestServer, request: &PasskeyRequest, prf: Prf) -> (Self, String) {
+        let (key, credential) = SoftPasskey::register(&start_of(request), &server.url);
+        let output = *AccountKey::generate().to_bytes().first_chunk().unwrap();
+        let passkey = Self { key, output, prf };
+        let answer = if prf == Prf::AtCreation { passkey.with_output(credential) } else { credential.to_string() };
+        (passkey, answer)
+    }
+    /// Answers a request to sign in.
+    pub fn sign(&self, request: &PasskeyRequest) -> String {
+        let credential = self.key.login(&start_of(request));
+        if self.prf == Prf::Never { credential.to_string() } else { self.with_output(credential) }
+    }
+    fn with_output(&self, mut credential: Value) -> String {
+        credential["clientExtensionResults"]["prf"] = json!({ "enabled": true, "results": { "first": BASE64_URL_SAFE_NO_PAD.encode(self.output) } });
         credential.to_string()
     }
 }
@@ -247,46 +304,61 @@ pub fn start_of(request: &PasskeyRequest) -> PasskeyStart {
     PasskeyStart { ceremony: request.ceremony.clone(), options: serde_json::from_str(&request.options_json).unwrap() }
 }
 
-pub async fn sign_up(server: &TestServer, name: &str, prf: Option<[u8; 32]>) -> (Device, Passkey, NewAccount) {
-    let device = Device::new(server, name).await;
-    let request = device.begin_sign_up().await.unwrap();
-    let (key, credential) = SoftPasskey::register(&start_of(&request), &server.url);
-    let passkey = Passkey { key, prf };
-    let account = device.finish_sign_up(&request.ceremony, &passkey.answer(credential)).await.unwrap();
+/// As the app does it: asks a second time when it is told to.
+pub async fn try_sign_up(server: &TestServer, device: &Device, prf: Prf) -> Result<Passkey> {
+    let request = device.begin_sign_up().await?;
+    let (passkey, answer) = Passkey::create(server, &request, prf);
+    if let PasskeyStep::Confirm(again) = device.finish_sign_up(&request.ceremony, &answer).await? {
+        assert_eq!(device.finish_sign_up(&again.ceremony, &passkey.sign(&again)).await?, PasskeyStep::Done);
+    }
+    Ok(passkey)
+}
+pub async fn sign_up(server: &TestServer) -> Device {
+    let mut device = Device::new(server).await;
+    device.passkey = Some(Arc::new(try_sign_up(server, &device, Prf::AtCreation).await.unwrap()));
     assert_eq!(device.state(), State::Ready);
-    (device, passkey, account)
+    device
 }
-/// Makes a passkey for a request to add one. Also returns the answer for `finish`.
-pub fn new_passkey(server: &TestServer, request: &PasskeyRequest, prf: Option<[u8; 32]>) -> (Passkey, String) {
-    let (key, credential) = SoftPasskey::register(&start_of(request), &server.url);
-    let passkey = Passkey { key, prf };
-    let answer = passkey.answer(credential);
-    (passkey, answer)
+pub async fn add_passkey(server: &TestServer, device: &Device, prf: Prf) -> Result<Passkey> {
+    let request = device.begin_add_passkey().await?;
+    let (passkey, answer) = Passkey::create(server, &request, prf);
+    if let PasskeyStep::Confirm(again) = device.finish_add_passkey(&request.ceremony, &answer).await? {
+        assert_eq!(device.finish_add_passkey(&again.ceremony, &passkey.sign(&again)).await?, PasskeyStep::Done);
+    }
+    Ok(passkey)
 }
-pub async fn sign_in(device: &Device, passkey: &Passkey) -> Result<State> {
+pub async fn sign_in_with(device: &Device, passkey: &Passkey) -> Result<State> {
     let request = device.begin_sign_in().await?;
-    let credential = passkey.key.login(&start_of(&request));
-    device.finish_sign_in(&request.ceremony, &passkey.answer(credential)).await
+    device.finish_sign_in(&request.ceremony, &passkey.sign(&request)).await
+}
+pub async fn sign_in(device: &Device) -> Result<State> {
+    sign_in_with(device, device.passkey.as_ref().unwrap()).await
+}
+/// A phone with the user's passkey that is not in the account yet.
+pub async fn phone_of(server: &TestServer, user: &Device) -> Device {
+    Device { passkey: user.passkey.clone(), ..Device::new(server).await }
+}
+/// Another phone of the user, signed in and synced.
+pub async fn join(server: &TestServer, user: &Device) -> Device {
+    let device = phone_of(server, user).await;
+    assert_eq!(sign_in(&device).await.unwrap(), State::Ready);
+    device.sync().await.unwrap();
+    device
+}
+/// Everything that "Sign out everywhere else" is for the user, when nothing gets lost.
+pub async fn sign_out_others(device: &Device) {
+    sign_in(device).await.unwrap();
+    assert_eq!(device.check_sign_out_everywhere_else().await.unwrap(), []);
+    device.sign_out_everywhere_else().await.unwrap();
 }
 
 pub async fn approve(by: &Device, code: &str, grants: &[AgentGrant]) {
     let preview = by.preview_pairing(code).await.unwrap();
     by.approve_pairing(&preview.pairing, grants, None).await.unwrap();
 }
-/// A second device, joined through the first.
-pub async fn join(server: &TestServer, by: &Device, name: &str) -> Device {
-    let device = Device::new(server, name).await;
-    let code = device.begin_join().await.unwrap();
-    approve(by, &code, &[]).await;
-    device.wait_for_approval().await.unwrap();
-    assert_eq!(device.state(), State::Unconfirmed);
-    assert_eq!(device.fingerprint(), by.fingerprint());
-    device.confirm_join().await.unwrap();
-    device
-}
 pub const GENERAL: [AgentGrant; 1] = [AgentGrant { collection: Collection::General, can_propose: true }];
 pub async fn connect(server: &TestServer, by: &Device, name: &str, grants: &[AgentGrant]) -> Device {
-    let agent = Device::new(server, name).await;
+    let agent = Device::agent(server, name).await;
     let code = agent.begin_connect().await.unwrap();
     approve(by, &code, grants).await;
     agent.wait_for_approval().await.unwrap();
@@ -367,7 +439,10 @@ pub struct Rogue {
 }
 impl Rogue {
     pub async fn new(server: &TestServer, of: &Device) -> Self {
-        let secret = of.secure.get("principal").unwrap().unwrap();
+        if of.secure.get("session").unwrap().is_none() {
+            of.sync().await.unwrap();
+        }
+        let secret = of.newest_secret("principal");
         let secret = PrincipalSecret::from_bytes(secret.try_into().unwrap());
         let session: anamnesis_protocol::Session = serde_json::from_slice(&of.secure.get("session").unwrap().unwrap()).unwrap();
         let http = reqwest::Client::builder().no_proxy().build().unwrap();
@@ -381,11 +456,12 @@ impl Rogue {
                 certs: vec![],
                 revocations: vec![],
                 wrapped_keys: vec![],
-                prf_wraps: vec![],
+                prf_wrap: None,
+                passkeys: 1,
                 manifest: SignedManifest { manifest: String::new(), signature: String::new() },
             },
             token: session.token,
-            url: server.url.clone(),
+            url: listens_at(&server.url),
             http,
             keys: HashMap::new(),
         };
@@ -451,7 +527,11 @@ impl Rogue {
     }
     /// The signed header may differ from the content.
     pub fn seal_as(&self, header: VersionHeader, record: &Record, seen: Seen) -> SealedVersion {
-        let plain = json!({ "seen_epoch": seen.0, "seen_manifest": seen.1, "seen_seq": seen.2, "seen_hash": seen.3, "record": record });
+        self.seal_made(header, record, seen, None)
+    }
+    /// `made`: as if an import had written it by itself.
+    pub fn seal_made(&self, header: VersionHeader, record: &Record, seen: Seen, made: Option<&str>) -> SealedVersion {
+        let plain = json!({ "seen_epoch": seen.0, "seen_manifest": seen.1, "seen_seq": seen.2, "seen_hash": seen.3, "record": record, "made": made });
         // Without a grant there is no key: then nobody can read it, and that must not matter.
         let key = self.keys.get(&format!("collection:{}:{}", header.collection, header.key_version)).cloned().unwrap_or_else(CollectionKey::generate);
         crypto::seal_version(header, &key, &self.secret, plain.to_string().as_bytes()).unwrap()
@@ -506,11 +586,14 @@ impl Impostor {
     }
     /// An approval that is consistent in itself, for the keys of a real request.
     pub fn approve(&self, request: &PairingRequest, principal: &str) -> PairingApproval {
+        self.approve_as(PrincipalKind::Agent, request, principal)
+    }
+    pub fn approve_as(&self, kind: PrincipalKind, request: &PairingRequest, principal: &str) -> PairingApproval {
         let account = id();
         let cert = PrincipalCert {
             account: account.clone(),
             principal: principal.into(),
-            kind: request.kind,
+            kind,
             name: request.name.clone(),
             sign_public: request.sign_public.clone(),
             kem_public: request.kem_public.clone(),
@@ -527,7 +610,7 @@ impl Impostor {
             epoch: 1,
             certs: crypto::cert_hashes(std::slice::from_ref(&cert)),
             revocations: vec![],
-            keys: self.ring.iter().map(|(c, k)| ((*c).to_owned(), vec![k.key_id()])).collect(),
+            keys: self.ring.iter().map(|(c, k)| ((*c).to_owned(), vec![Some(k.key_id())])).collect(),
             previous: None,
             log_seq: 0,
             log_hash: EMPTY.into(),
@@ -540,4 +623,39 @@ impl Impostor {
 #[track_caller]
 pub fn assert_tampering<T: std::fmt::Debug>(result: Result<T>, why: &str) {
     assert!(matches!(&result, Err(ClientError::Integrity(m)) if m.contains(why)), "expected an integrity error with \"{why}\", got {result:?}");
+}
+#[track_caller]
+pub fn assert_restored<T: std::fmt::Debug>(r: Result<T>) {
+    assert!(matches!(r, Err(ClientError::ServerRestored)), "{r:?}");
+}
+/// As if the thief kept this phone from repairing the account copies.
+pub fn no_repair(d: &Device) {
+    d.proxy.refuse("POST /account/key-copies", 403, json!({ "code": "not_allowed", "message": "" }), usize::MAX);
+}
+/// Remembers every answer to this route.
+pub fn watch(proxy: &Proxy, route: &'static str) -> Arc<Mutex<Vec<Value>>> {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let all = seen.clone();
+    proxy.lie(move |r, value| {
+        if r == route {
+            all.lock().unwrap().push(value.clone());
+        }
+    });
+    seen
+}
+pub fn attach(a: &Device, title: &str, data: &[u8]) -> Record {
+    a.attach_document(title, "letter", Collection::General, vec![FileData { name: "x".into(), media_type: "image/png".into(), data: data.to_vec() }]).unwrap()
+}
+pub fn blob_of(r: &Record) -> String {
+    let Body::Document { value } = &r.body else { panic!("not a document") };
+    value.files[0].blob_id.clone()
+}
+/// What `GET /blobs` lists.
+pub async fn on_server(server: &TestServer, by: &Device) -> Vec<String> {
+    let list = Rogue::new(server, by).await.call("GET", "/blobs", None).await;
+    list["blobs"].as_array().unwrap().iter().map(|b| b["id"].as_str().unwrap().to_owned()).collect()
+}
+/// What the user's next phone can read.
+pub async fn names_on_new_phone(server: &TestServer, user: &Device) -> Vec<String> {
+    names(&join(server, user).await.client)
 }

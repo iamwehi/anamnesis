@@ -272,7 +272,7 @@ extension ActiveStatus: Choice {
 }
 
 extension ConditionStatus: Choice {
-    public static let choices: [ConditionStatus] = [.suspected, .active, .inRemission, .resolved, .ruledOut]
+    public static let choices: [ConditionStatus] = [.suspected, .active, .inRemission, .resolved, .ruledOut, .unknown]
     public var label: LocalizedStringResource {
         switch self {
         case .suspected: "Suspected"
@@ -280,6 +280,7 @@ extension ConditionStatus: Choice {
         case .inRemission: "In remission"
         case .resolved: "Resolved"
         case .ruledOut: "Ruled out"
+        case .unknown: "Status unknown"
         }
     }
 }
@@ -419,6 +420,8 @@ extension RecordKind: Choice {
         case .deviceAlert: "Device alert"
         }
     }
+    /// For a title between two buttons.
+    var shortName: String { self == .allergy ? String(localized: "Allergy") : name }
     public var plural: LocalizedStringResource {
         switch self {
         case .product: "Products"

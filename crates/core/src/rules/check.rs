@@ -560,14 +560,14 @@ impl Check<'_> {
         self.text("method", &v.method);
         self.ensure(dates::date(&v.day).is_some(), INPUT, "day", "is not a real date");
         self.ensure(dates::zone(&v.time_zone).is_some(), INPUT, "time_zone", "is not a known IANA name");
-        self.ensure(v.coverage <= 100, INPUT, "coverage", "goes from 0 to 100");
+        self.ensure(v.coverage.is_none_or(|c| c <= 100), INPUT, "coverage", "goes from 0 to 100");
         let values = [("minimum", &v.minimum), ("maximum", &v.maximum), ("average", &v.average), ("total", &v.total)];
         for (field, q) in values {
             if let Some(q) = q {
                 self.quantity(INPUT, field, q);
             }
         }
-        self.ensure(v.coverage > 0 || values.iter().all(|(_, q)| q.is_none()), 16, "coverage", "a day without data has no values; missing data stays missing");
+        self.ensure(v.coverage != Some(0) || values.iter().all(|(_, q)| q.is_none()), 16, "coverage", "a day without data has no values; missing data stays missing");
         let ordered = |a: &Option<Quantity>, b: &Option<Quantity>| match (a, b) {
             (Some(a), Some(b)) if a.unit == b.unit && dates::is_decimal(&a.value) && dates::is_decimal(&b.value) => dates::compare(&a.value, &b.value) != Ordering::Greater,
             _ => true,
@@ -581,8 +581,10 @@ impl Check<'_> {
             _ => true,
         });
         self.ensure(same_metric, INPUT, "streams", "a stream measures something else");
-        let second = facts(self.view, RecordKind::DailySummary).iter().any(|r| {
-            r.envelope.id != *id && matches!(&r.body, Body::DailySummary { value } if value.metric == v.metric && value.day == v.day)
+        let second = self.view.summaries_on(&v.day).iter().any(|r| {
+            r.envelope.id != *id
+                && r.envelope.state == RecordState::Confirmed
+                && matches!(&r.body, Body::DailySummary { value } if value.metric == v.metric && value.day == v.day)
         });
         self.ensure(!second, 15, "day", "this day already has a summary; devices are never added together, so change that one");
     }

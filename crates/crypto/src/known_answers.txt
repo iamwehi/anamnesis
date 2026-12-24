@@ -7,7 +7,6 @@ manifest hash: WDvSG0LBKvJr9hrWCT79ULsQoDry5Qf-XxvRT-uc38I
 manifest text: {"account":"acc-1","epoch":4,"certs":["IPgcD9zIV0Hs4LKfi1zKYxKdXCOov0qH4e3E0g6DDbg","n7DWcyfUJa1fSQKATwX15tarSxN3Omi_m4Ri95ZMgAM"],"revocations":[],"keys":{"general":["pAGKtLA1oKgZtG02dOu60dnn1uujRlrJuNKo9eoKb3k","IVmS24Gao3iNcEDyW-P66B6Wue9EF89MJF87NErrCV0","wv-hmaqNpNLJQIlPqOymA1cxk9tpX-ecfFoMQ_G2za0"],"sensitive":["bkAOTXCkfrgknFd3TCLCzUHPRSaGc0iC6_whvSbTPgA"]},"previous":"AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM","log_seq":7,"log_hash":"BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc","issued_at":1}
 manifest: SkB3A62l2GwU0-mbwikH9JLE-iDHFRS77pIod5aPNIZXxyE0NJ9-D-tLt39QLsBmYajLXQBA1XE83FZIN9_PAw
 login: 11-DmFBk9ufI9XXmcbsh6hH2LKQbgmVzPvkIy9l2OAzCOmv5LV2o9g0pmrgiHrSUyWLaU1p9P-eXZhw-2BITDQ
-replace key: ToRdB37We4Xbppy_1REYRXf9sCpuZ13tr5GtuEPDrJYSbq53_zT12xV4O-WfUl-K7Rs_E12FzHv_fr07dr9PBw
 version text: ZNEcTOj7ptA1ROmj7vKeRwThMnqf-tAbJKGA53DcPxI
 version signature: t4lC3J9qUpm9krzRGbC7MgpE9yVhCKD6QYVYUYub8Uqe41zRdhii0857cDeIA9Zwv6NiuMAfawXuAPnpv3fJBA
 purged: {"type":"purged","purged":{"account":"acc-1","collection":"general","record":"rec-1","version":2,"version_id":"ver-2","previous":"ver-1","key_version":3,"author":"dev-1","ciphertext_sha256":"fh_6Is0jkkiBa16vNZdBklpF5wvgimNEnthVVtAYuIw","signature":"t4lC3J9qUpm9krzRGbC7MgpE9yVhCKD6QYVYUYub8Uqe41zRdhii0857cDeIA9Zwv6NiuMAfawXuAPnpv3fJBA"}}
@@ -15,7 +14,5 @@ version digest: _u4d-xcE_k8bFPTt0crN2vKKS3G7ZJkYLao0525tREs
 chain: ZPclLg2PD7rLIBsRwiRD_mxmNcXtpmPQjZOiT4H3cMg
 tombstone: xBskHIQLxVbJQ47lrccZGdY8Hdp6GVPKt7jLTyl5qMb4enZl97aaPZRb-M7Ji_RLpp6tGmWJcZinSORifihtAQ
 blob: Qkz8Tmwg53U3-y_iux0MX4DJkMqmJoO5RAESNvTWeus
-recovery sign: ckRO2pk9FS3Sn8EvMSWCIewZEaJK-Gm3mvwtbh6nyro
-recovery kem: Cpwmya7JB4flo8-EP3gEGlK6Vb7PvQb7Xjn-3twqb10
 pairing: NF7F-BXBM-GDCN-KK0S
 fingerprint: lava already piece inch layer drip

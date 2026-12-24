@@ -37,6 +37,7 @@ class Format(private val context: Context, private val zone: ZoneId = ZoneId.sys
     private fun s(id: Int, vararg args: Any) = context.getString(id, *args)
     private fun n(id: Int, count: Int, vararg args: Any) = context.resources.getQuantityString(id, count, *args)
 
+    fun day(at: Long): String = dayLong(Instant.ofEpochMilli(at).atZone(zone).toLocalDate())
     fun day(day: LocalDate): String = day.format(dayFormat)
     fun dayShort(day: LocalDate): String = day.format(shortDay)
     fun dayLong(day: LocalDate): String = day.format(weekdayFormat)
@@ -53,6 +54,9 @@ class Format(private val context: Context, private val zone: ZoneId = ZoneId.sys
         val elsewhere = date.timeZone?.takeIf { date.precision == Precision.MINUTE && it != zone.id }
         return if (elsewhere == null) text else s(R.string.date_in_zone, text, elsewhere)
     }
+
+    /** A date as the core writes it: "2026", "2026-03", "2026-03-21" or with "T21:00". */
+    fun isoDate(text: String): String = point(text, when (text.length) { 4 -> Precision.YEAR; 7 -> Precision.MONTH; 10 -> Precision.DAY; else -> Precision.MINUTE }) ?: text
 
     private fun point(text: String, precision: Precision): String? = try {
         when (precision) {

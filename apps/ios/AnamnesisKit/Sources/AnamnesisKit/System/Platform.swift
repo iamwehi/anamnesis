@@ -21,14 +21,6 @@ typealias PlatformImage = NSImage
         #endif
     }
 
-    static var deviceName: String {
-        #if os(iOS)
-        UIDevice.current.name // The model name, unless Apple granted the entitlement for the user's own name.
-        #else
-        "Mac"
-        #endif
-    }
-
     static func openSettings() {
         #if os(iOS)
         if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
@@ -91,11 +83,36 @@ extension View {
         #endif
     }
 
-    @ViewBuilder func insetGroups() -> some View {
+    @ViewBuilder func fullScreen<Item: Identifiable>(item: Binding<Item?>, @ViewBuilder content: @escaping (Item) -> some View) -> some View {
         #if os(iOS)
-        listStyle(.insetGrouped)
+        fullScreenCover(item: item, content: content)
+        #else
+        sheet(item: item, content: content)
+        #endif
+    }
+
+    /// For work that stops when the phone locks itself.
+    @ViewBuilder func keepsScreenOn() -> some View {
+        #if os(iOS)
+        onAppear { UIApplication.shared.isIdleTimerDisabled = true }.onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
         #else
         self
         #endif
+    }
+
+    @ViewBuilder func insetGroups() -> some View {
+        #if os(iOS)
+        listStyle(.insetGrouped).labelStyle(RowLabels())
+        #else
+        self
+        #endif
+    }
+}
+
+/// At the largest texts an icon would break words into pieces. The word is enough.
+struct RowLabels: LabelStyle {
+    @Environment(\.dynamicTypeSize) private var size
+    func makeBody(configuration: Configuration) -> some View {
+        if size.isAccessibilitySize { configuration.title } else { Label(configuration) }
     }
 }

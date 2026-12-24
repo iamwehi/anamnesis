@@ -3,40 +3,33 @@ import Charts
 import SwiftUI
 
 struct SymptomsScreen: View {
-    @State private var isAdding = false
-    @State private var logging: Record?
+    @Environment(AppModel.self) private var model
 
     private struct Content: Sendable {
         var symptoms: [Record]
-        var stats: [String: SymptomStats]
+        var glances: [String: SymptomGlance]
         var known: Known
     }
 
     var body: some View {
-        NavigationStack {
-            Loaded { core in
-                let symptoms = try await core.list(kind: .symptom)
-                var stats: [String: SymptomStats] = [:]
-                for symptom in symptoms {
-                    stats[symptom.id] = try await core.symptomStats(symptom: symptom.id, from: Day.string(Day.adding(-29, to: .now)), to: Day.string(.now))
-                }
-                return Content(symptoms: symptoms.newestFirst(), stats: stats, known: try await core.sectionKnown(section: .symptom))
-            } content: { data in
-                List {
-                    if data.symptoms.isEmpty { SectionAnswer(section: .symptom, known: data.known) }
-                    group("Now", data, isOver: false)
-                    group("Over", data, isOver: true)
-                }
-                .insetGroups()
+        Loaded { core in
+            let glances = Dictionary(uniqueKeysWithValues: try await SymptomGlance.load(core).map { ($0.id, $0) })
+            // As on Home: the one noted last comes first.
+            let symptoms = try await core.list(kind: .symptom).newestFirst().sorted { (glances[$0.id]?.last.date ?? .distantPast) > (glances[$1.id]?.last.date ?? .distantPast) }
+            return Content(
+                symptoms: symptoms, glances: glances,
+                known: try await core.sectionKnown(section: .symptom))
+        } content: { data in
+            List {
+                if data.symptoms.isEmpty { SectionAnswer(section: .symptom, known: data.known) }
+                group("Now", data, isOver: false)
+                group("Over", data, isOver: true)
             }
-            .navigationTitle("Symptoms")
-            .routes()
-            .toolbar {
-                ToolbarItem(placement: .primaryAction) { Button("Add a symptom", systemImage: "plus") { isAdding = true } }
-            }
-            .sheet(isPresented: $isAdding) { RecordEditor(adding: .symptom) }
-            .sheet(item: $logging) { SymptomEntrySheet(symptom: $0) }
+            .insetGroups()
         }
+        .navigationTitle("Symptoms")
+        .inlineTitle()
+        .toolbar { ToolbarItem(placement: .primaryAction) { Button("Add") { model.isFeeling = true } } }
     }
 
     @ViewBuilder private func group(_ title: LocalizedStringKey, _ data: Content, isOver: Bool) -> some View {
@@ -45,33 +38,22 @@ struct SymptomsScreen: View {
             Section(title) {
                 ForEach(shown, id: \.id) { record in
                     NavigationLink(value: Route.symptom(record.id)) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(record.title).font(.headline)
-                            if let stats = data.stats[record.id] { Text(line(stats)).font(.subheadline).foregroundStyle(.secondary) }
-                        }
+                        if let glance = data.glances[record.id] { SymptomGlanceRow(glance: glance) } else { Text(verbatim: record.title).font(.headline).padding(.vertical, 6) }
                     }
-                    .swipeActions(edge: .leading, allowsFullSwipe: true) { Button("Log", systemImage: "square.and.pencil") { logging = record }.tint(.accentColor) }
-                    .contextMenu { Button("Log an entry", systemImage: "square.and.pencil") { logging = record } }
                 }
             }
         }
-    }
-
-    private func line(_ stats: SymptomStats) -> String {
-        let logged = String(localized: "Logged \(Int(stats.daysLogged)) of the last \(Int(stats.daysInRange)) days")
-        return stats.current.map { String(localized: "Last: \(Int($0)) of 10") + " · " + logged } ?? logged
     }
 }
 
 struct SymptomScreen: View {
     enum Span: Int, CaseIterable, Identifiable {
-        case twoWeeks = 14, month = 30, quarter = 91, year = 365
+        case week = 7, month = 30, year = 365
         var id: Self { self }
         var label: LocalizedStringKey {
             switch self {
-            case .twoWeeks: "2 weeks"
-            case .month: "30 days"
-            case .quarter: "3 months"
+            case .week: "Week"
+            case .month: "Month"
             case .year: "Year"
             }
         }
@@ -79,7 +61,11 @@ struct SymptomScreen: View {
 
     let id: String
     @State private var span = Span.month
-    @State private var isLogging = false
+    @State private var isNoting = false
+    @State private var isAsking = false
+    @State private var isReminding = false
+    @Environment(AppModel.self) private var model
+    @Environment(\.isInChat) private var isInChat
 
     private struct Content: Sendable {
         var symptom: Record
@@ -104,6 +90,9 @@ struct SymptomScreen: View {
                 entries: entries.newestFirst(), from: from, to: to)
         } content: { data in
             List {
+                Section {
+                    Button { isNoting = true } label: { Label("How strong is it now?", systemImage: "heart").font(.headline).padding(.vertical, 6) }
+                }
                 chart(data)
                 if !data.series.changes.isEmpty {
                     Section("Medicine changes in this period") {
@@ -117,19 +106,30 @@ struct SymptomScreen: View {
                         }
                     }
                 }
-                Section("Entries") {
-                    if data.entries.isEmpty { Text("Nothing logged yet.").foregroundStyle(.secondary) }
-                    ForEach(data.entries.prefix(100), id: \.id) { entry in NavigationLink(value: Route.record(entry.id)) { RecordRow(record: entry) } }
+                Section {
+                    if !isInChat { Button("Ask about this", systemImage: "bubble.left.and.text.bubble.right") { isAsking = true } }
+                    NavigationLink(value: Route.summary) { Label("Show to a doctor", systemImage: "doc.richtext") }
+                    if model.medicines.asksFeeling {
+                        AsyncButton("Remove the reminder “How do you feel?”", role: .destructive) { try await model.removeFeelingReminder() }
+                    } else {
+                        Button("Remind me to note this", systemImage: "bell.badge") { isReminding = true }
+                    }
                 }
                 Section("About this symptom") { RecordFields(data.symptom.body, linked: data.linked) }
+                Section("Your notes") {
+                    if data.entries.isEmpty { Text("Nothing noted yet.").foregroundStyle(.secondary) }
+                    ForEach(data.entries.prefix(100), id: \.id) { entry in NavigationLink(value: Route.record(entry.id)) { NoteRow(record: entry) } }
+                }
             }
             .insetGroups()
             .navigationTitle(data.symptom.title)
             .toolbar {
-                ToolbarItem(placement: .primaryAction) { Button("Log an entry", systemImage: "square.and.pencil") { isLogging = true } }
                 ToolbarItem(placement: .primaryAction) { RecordMenu(record: data.symptom) }
             }
-            .sheet(isPresented: $isLogging) { SymptomEntrySheet(symptom: data.symptom) }
+            .sheet(isPresented: $isNoting) { FeelingSheet(symptom: data.symptom) }
+            .sheet(isPresented: $isReminding) { FeelingReminderSheet() }
+            // The name of a sensitive one is not filled in: what is typed is sent without another question.
+            .sheet(isPresented: $isAsking) { ChatSheet(draft: data.symptom.isSensitive ? "" : String(localized: "How has this changed: \(data.symptom.title)?")) }
         }
         .inlineTitle()
     }
@@ -141,9 +141,9 @@ struct SymptomScreen: View {
             StatsRow(stats: data.stats)
         } footer: {
             VStack(alignment: .leading, spacing: 6) {
-                Text("A gap means nothing was logged. It does not mean the symptom was absent.")
+                Text("A gap means nothing was noted. It does not mean that it was gone.")
                 if !data.series.changes.isEmpty { Text("Medicine changes are shown by date only. This does not mean a medicine was the cause.") }
-                if data.series.notDrawn > 0 { Text("Not drawn, because the severity or the exact day is missing: \(data.series.notDrawn)") }
+                if data.series.notDrawn > 0 { Text("Not drawn, because the strength or the exact day is missing: \(data.series.notDrawn)") }
             }
         }
     }
@@ -161,18 +161,18 @@ struct SymptomChart: View {
                     .foregroundStyle(.orange)
                     .lineStyle(StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
                     .annotation(position: .top, spacing: 2, overflowResolution: .init(x: .fit(to: .chart), y: .disabled)) {
-                        Text(verbatim: "\(index + 1)").font(.caption2.bold()).foregroundStyle(.orange)
+                        Text(verbatim: "\(index + 1)").font(.caption2.bold()).foregroundStyle(.primary)
                     }
                     .accessibilityLabel(change.date.formatted(date: .abbreviated, time: .omitted))
                     .accessibilityValue("\(change.medicine), \(change.text)")
             }
             // The line joins the highest entry of days that follow each other, and stops at a gap.
             ForEach(series.days) { day in
-                LineMark(x: .value("Date", noon(day.date)), y: .value("Severity", day.highest), series: .value("Run", day.run))
+                LineMark(x: .value("Date", noon(day.date)), y: .value("Strength", day.highest), series: .value("Run", day.run))
                     .foregroundStyle(.tint).accessibilityHidden(true)
             }
             ForEach(series.points) { point in
-                PointMark(x: .value("Date", noon(point.date)), y: .value("Severity", point.severity))
+                PointMark(x: .value("Date", noon(point.date)), y: .value("Strength", point.severity))
                     .foregroundStyle(.tint).symbolSize(36)
                     .accessibilityLabel(point.date.formatted(date: .abbreviated, time: .omitted))
                     .accessibilityValue("\(point.severity) of 10")
@@ -186,7 +186,7 @@ struct SymptomChart: View {
         .dynamicTypeSize(...DynamicTypeSize.xxLarge)
         .padding(.top, 20)
         .overlay {
-            if series.points.isEmpty { Text("Nothing logged in this period").foregroundStyle(.secondary) }
+            if series.points.isEmpty { Text("Nothing noted in this period").foregroundStyle(.secondary) }
         }
     }
 
@@ -202,13 +202,13 @@ private struct StatsRow: View {
         item("Last", stats.current.map { Int($0).formatted() })
         item("Average", stats.average.map { $0.formatted(.number.precision(.fractionLength(1))) })
         item("Worst", stats.worst.map { Int($0).formatted() })
-        item("Days logged", String(localized: "\(Int(stats.daysLogged)) of \(Int(stats.daysInRange))"))
+        item("Days noted", String(localized: "\(Int(stats.daysLogged)) of \(Int(stats.daysInRange))"))
     }
 
     private func item(_ label: LocalizedStringKey, _ value: String?) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(label).font(.caption).foregroundStyle(.secondary)
-            Text(value ?? String(localized: "Not logged")).font(.headline).monospacedDigit()
+            Text(value ?? String(localized: "Nothing")).font(.headline).monospacedDigit()
         }
         .fixedSize()
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -216,36 +216,22 @@ private struct StatsRow: View {
     }
 }
 
-struct SymptomEntrySheet: View {
-    let symptom: Record
-    @Environment(AppModel.self) private var model
-    @Environment(\.dismiss) private var dismiss
-    @State private var entry: SymptomEntry
-    @State private var checks = FormChecks()
-
-    init(symptom: Record) {
-        self.symptom = symptom
-        _entry = State(initialValue: SymptomEntry(symptom: symptom.envelope.id, happenedAt: .minute(.now), severity: nil, count: nil, triggers: [], related: []))
-    }
+/// The strength, the day, and what was written.
+private struct NoteRow: View {
+    let record: Record
 
     var body: some View {
-        NavigationStack {
-            Form { SymptomEntryFields(entry: $entry) }
-                .formStyle(.grouped)
-                .environment(checks)
-                .navigationTitle(symptom.title)
-                .inlineTitle()
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-                    ToolbarItem(placement: .confirmationAction) {
-                        AsyncButton("Save") {
-                            _ = try await model.core.create(draft: Draft(RecordBody.symptomEntry(value: entry).tidied, collection: symptom.envelope.collection))
-                            dismiss()
-                        }
-                        .disabled(!RecordBody.symptomEntry(value: entry).isNamed || !checks.isReady)
-                    }
+        if case .symptomEntry(let entry) = record.body {
+            VStack(alignment: .leading, spacing: 2) {
+                Beside(spacing: 8) {
+                    Text(verbatim: entry.severity.map { "\($0) · " + Strength.word(Int($0)) } ?? record.title).font(.headline)
+                    Spacer(minLength: 0)
+                    Text(verbatim: entry.happenedAt.text).font(.subheadline).foregroundStyle(.secondary)
                 }
+                if let note = record.envelope.note { Text(verbatim: note).font(.subheadline) }
+                if !entry.triggers.isEmpty { Text(verbatim: entry.triggers.map(\.text).joined(separator: ", ")).font(.subheadline).foregroundStyle(.secondary) }
+            }
+            .accessibilityElement(children: .combine)
         }
-        .presentationDetents([.medium, .large])
     }
 }

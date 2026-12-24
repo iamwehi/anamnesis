@@ -35,6 +35,16 @@ public enum Day {
         return calendar.dateComponents([.day], from: calendar.startOfDay(for: from), to: calendar.startOfDay(for: to)).day ?? 0
     }
 
+    // Whole days as text: no clock and no zone can shift them.
+    private static let utc = TimeZone(identifier: "UTC")!
+    static func adding(_ days: Int, to day: String) -> String { date(day, zone: utc).map { string(adding(days, to: $0, zone: utc), zone: utc) } ?? day }
+    static func count(from: String, to: String) -> Int { if let a = date(from, zone: utc), let b = date(to, zone: utc) { between(a, b, zone: utc) } else { 0 } }
+    static func weekday(_ day: String) -> Weekday? {
+        guard let date = date(day, zone: utc) else { return nil }
+        let days: [Weekday] = [.sunday, .monday, .tuesday, .wednesday, .thursday, .friday, .saturday]
+        return days[calendar(utc).component(.weekday, from: date) - 1]
+    }
+
     /// Date on `day` at local "HH:MM".
     static func date(_ day: Date, at time: String, zone: TimeZone = .current) -> Date? {
         parse(string(day, zone: zone) + "T" + time, zone: zone)

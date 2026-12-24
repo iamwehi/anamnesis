@@ -25,7 +25,7 @@ pub fn choice(task: Task) -> ModelChoice {
     match task {
         Task::Transcribe => ModelChoice { id: READER, reasoning_effort: "none", max_output_tokens: 8_000, image_tokens: Some(1_120) },
         Task::Extract => ModelChoice { id: READER, reasoning_effort: "low", max_output_tokens: 32_000, image_tokens: None },
-        Task::Answer => ModelChoice { id: WRITER, reasoning_effort: "medium", max_output_tokens: 8_000, image_tokens: None },
+        Task::Answer | Task::Chat => ModelChoice { id: WRITER, reasoning_effort: "medium", max_output_tokens: 8_000, image_tokens: None },
     }
 }
 
@@ -47,6 +47,23 @@ pub const MAX_DOCUMENT_BYTES: usize = 200_000;
 /// script, so prompt and answer fit in 131K.
 pub const MAX_RECORD_BYTES: usize = 75_000;
 pub const MAX_QUESTION_BYTES: usize = 4_000;
+
+/// Times that a chat model may look things up for one message, then it must answer.
+pub const MAX_ROUNDS: u32 = 5;
+/// Requests for one message, with those for replies that could not be used.
+pub const MAX_REQUESTS: u32 = 8;
+/// Lookups in one round. Several at once save requests.
+pub const MAX_LOOKUPS: usize = 4;
+/// Record text for one message. Every request of a message sends it again.
+pub const MAX_CHAT_BYTES: usize = 60_000;
+/// Record text from one lookup.
+pub const MAX_LOOKUP_BYTES: usize = 16_000;
+/// One text, such as a note, in a list of matches.
+pub const MAX_SHORT_BYTES: usize = 300;
+/// One page of a document's text.
+pub const PAGE_BYTES: usize = 8_000;
+/// Earlier messages, newest first.
+pub const MAX_PAST_BYTES: usize = 12_000;
 /// The SDK leaves this to the caller.
 pub const MAX_RESPONSE_BYTES: usize = 64 * 1024 * 1024;
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(180);

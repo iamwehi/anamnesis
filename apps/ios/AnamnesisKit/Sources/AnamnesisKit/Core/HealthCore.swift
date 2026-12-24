@@ -15,73 +15,46 @@ public protocol HealthCore: Sendable {
     func changes() -> AsyncStream<Void>
 
     func beginSignUp() async throws -> PasskeyRequest
-    func finishSignUp(ceremony: String, credentialJson: String) async throws -> NewAccount
+    /// `AppError.PasskeyUnsuitable`: no account was made. After `confirm`: the sign-in sheet with its request, then this again.
+    func finishSignUp(ceremony: String, credentialJson: String) async throws -> PasskeyStep
+    /// For a new phone, for one whose access has ended, and to confirm a protected action for 5 minutes.
     func beginSignIn() async throws -> PasskeyRequest
     func finishSignIn(ceremony: String, credentialJson: String) async throws -> SessionState
     func beginAddPasskey() async throws -> PasskeyRequest
-    /// True when the new passkey can also open the record on a new device.
-    func finishAddPasskey(ceremony: String, credentialJson: String) async throws -> Bool
-    func unlockWithRecovery(words: String) async throws
-    func fingerprint() async -> String?
-    /// The passkeys of this account, oldest first.
-    func passkeys() async throws -> [PasskeyInfo]
-    /// Signs out whoever used it. The last one can go too.
-    func removePasskey(id: String) async throws
-    func signOutAndErase() async throws
+    func finishAddPasskey(ceremony: String, credentialJson: String) async throws -> PasskeyStep
+    /// What nobody can read any more afterwards. Shown before `signOutEverywhereElse`, which is refused otherwise.
+    func checkSignOutEverywhereElse() async throws -> [UnreadableRecord]
+    func signOutEverywhereElse() async throws
+    /// After the check the other phones cannot send anything. This lets them go on when the user goes back.
+    func cancelSignOutEverywhereElse() async throws
+    /// What this phone cannot read. For one offer to delete it, after signing out everywhere else.
+    func unreadableRecords() async throws -> [UnreadableRecord]
+    /// What others wrote after their access had ended. Only after the server went back to an older copy. They count only when kept.
+    func lateEntries() async throws -> [LateEntry]
+    /// The pages of exactly this entry. `documentFile` gives those of the version that counts, which may be other ones.
+    func lateEntryFile(versionId: String, index: UInt32) async throws -> Data
+    func keepLateEntry(versionId: String) async throws -> Record
+    /// On all phones, for good.
+    func discardLateEntry(versionId: String) async throws
+    /// Files that only older versions of a document name. For one offer after signing out everywhere else.
+    func olderFiles() async throws -> [OlderFiles]
+    func deleteOlderFiles(document: String) async throws
+    /// Erases nothing when it fails. With `loseUnsent` it always erases: only after the user agreed.
+    func signOut(loseUnsent: Bool) async throws
     /// Closes the account for everyone and returns the date on which the server erases it. The records here stay.
-    /// While locked, only within 5 minutes after signing in with a passkey.
     func deleteAccount() async throws -> Int64
+    func keepAccount() async throws
     /// Set while the state is `closing`.
     func closingDate() async -> Int64?
-    func cancelDeletion(words: String) async throws
-    /// Erases the account at once, and the copy on this device.
-    func deleteAccountNow(words: String) async throws
 
-    // A lost or stolen device. The order of the screens is in crates/ffi/README.md.
-    /// Freezes the account and returns the new recovery words.
-    func beginKeyReplacement(oldWords: String) async throws -> String
-    func pendingKeyReplacement() async throws -> PendingReplacement?
-    func finishKeyReplacement() async throws -> Reconnect
-    /// Lifts the freeze. Only until the replacement was sent.
-    func cancelKeyReplacement() async throws
-    /// What still has to be connected again after a replacement or a move.
-    func toReconnect() async throws -> Reconnect?
-    func reconnectDone() async throws
-    func removedDevices() async throws -> [Principal]
-    func changesBy(principal: String, since: Int64) async throws -> [ReviewItem]
-    func restoreVersion(record: String, versionId: String, baseVersionId: String) async throws -> Record
-
-    // New recovery words by moving to a new account. This does not help after a theft.
-    func beginMove() async throws -> PasskeyRequest
-    func finishMoveSignUp(ceremony: String, credentialJson: String) async throws -> NewAccount
-    func pendingMove() async throws -> PendingMove?
-    /// Can be called again after any error. Load everything again after it returns.
-    func runMove(progress: @escaping @Sendable (_ done: Int, _ total: Int) -> Void) async throws -> MoveResult
-    func abandonMove() async throws
-    func hasOldAccount() async -> Bool
-    func deleteOldAccount() async throws -> Int64
-    func forgetOldAccount() async throws
-
-    func wordsCheckDue(now: Int64) async throws -> Bool
-    /// Needs all the words.
-    func checkWords(words: String) async throws -> Bool
-    func snoozeWordsCheck(now: Int64) async throws
-
-    func beginJoin() async throws -> String
-    /// After an approval, the six words to compare. Nil when there is nothing to compare.
-    func joinToConfirm() async -> String?
-    /// The code of a request that still waits, also after the app was closed.
-    func pendingJoin() async throws -> String?
-    /// Forgets the request, and also an approval that is not confirmed yet.
-    func cancelJoin() async throws
-    /// Returns once the other device approved. The user must still compare the fingerprint, then `confirmJoin`.
-    func waitForJoin() async throws
-    func confirmJoin() async throws
+    /// The six words that a new agent asks for.
+    func fingerprint() async -> String?
     func previewPairing(code: String) async throws -> PairingPreview
     func approvePairing(pairing: String, grants: [AgentGrant], expiresAt: Int64?) async throws
     func declinePairing(pairing: String) async throws
-    func principals() async throws -> [Principal]
-    func revoke(principal: String) async throws
+    /// Also those whose access has ended.
+    func agents() async throws -> [Agent]
+    func endAgentAccess(agent: String) async throws
 
     func sync() async throws -> SyncStatus
     func syncStatus() async -> SyncStatus
@@ -109,8 +82,6 @@ public protocol HealthCore: Sendable {
 
     func course(id: String, today: String) async throws -> CourseView?
     func courses(today: String) async throws -> [CourseView]
-    func dosesForDay(day: String, timeZone: String, now: Int64) async throws -> [PlannedDose]
-    func checkInsForDay(day: String, timeZone: String, now: Int64) async throws -> [CheckIn]
     func symptomStats(symptom: String, from: String, to: String) async throws -> SymptomStats
     func sectionKnown(section: RecordKind) async throws -> Known
     func clinicianSummary(today: String) async throws -> String
@@ -119,8 +90,8 @@ public protocol HealthCore: Sendable {
     func documentFile(document: String, index: UInt32) async throws -> Data
     func attachDocument(title: String, kind: String, collection: RecordCollection, files: [ScanFile]) async throws -> String
     func scan(files: [ScanFile], collection: RecordCollection) async throws -> ScanOutcome
-    func ask(question: String, includeSensitive: Bool) async throws -> Answer
     func visitSummary(appointment: String?, includeSensitive: Bool) async throws -> Answer
+    var chat: (any ChatCore)? { get }
 }
 
 /// The real core. Blocking calls run on their own queue, away from the main actor and the Swift thread pool.
@@ -133,10 +104,10 @@ public final class LiveCore: HealthCore {
         self.queue = queue
     }
 
-    public static func open(directory: URL, server: URL, deviceName: String, store: any SecureStore) async throws -> LiveCore {
+    public static func open(directory: URL, server: URL, store: any SecureStore) async throws -> LiveCore {
         let queue = DispatchQueue(label: "anamnesis.core", qos: .userInitiated, attributes: .concurrent)
         let core = try await run(on: queue) {
-            try AppCore(dataDir: directory.path(percentEncoded: false), serverUrl: server.absoluteString, deviceName: deviceName, secure: store)
+            try AppCore(dataDir: directory.path(percentEncoded: false), serverUrl: server.absoluteString, secure: store)
         }
         return LiveCore(core: core, queue: queue)
     }
@@ -180,7 +151,7 @@ public final class LiveCore: HealthCore {
     public func syncStatus() async -> SyncStatus { await reading { $0.syncStatus() } }
 
     public func beginSignUp() async throws -> PasskeyRequest { try await core.beginSignUp() }
-    public func finishSignUp(ceremony: String, credentialJson: String) async throws -> NewAccount {
+    public func finishSignUp(ceremony: String, credentialJson: String) async throws -> PasskeyStep {
         try await core.finishSignUp(ceremony: ceremony, credentialJson: credentialJson)
     }
     public func beginSignIn() async throws -> PasskeyRequest { try await core.beginSignIn() }
@@ -188,66 +159,31 @@ public final class LiveCore: HealthCore {
         try await core.finishSignIn(ceremony: ceremony, credentialJson: credentialJson)
     }
     public func beginAddPasskey() async throws -> PasskeyRequest { try await core.beginAddPasskey() }
-    public func finishAddPasskey(ceremony: String, credentialJson: String) async throws -> Bool {
+    public func finishAddPasskey(ceremony: String, credentialJson: String) async throws -> PasskeyStep {
         try await core.finishAddPasskey(ceremony: ceremony, credentialJson: credentialJson)
     }
-    public func unlockWithRecovery(words: String) async throws { try await core.unlockWithRecovery(words: words) }
-    public func passkeys() async throws -> [PasskeyInfo] { try await core.passkeys() }
-    public func removePasskey(id: String) async throws { try await core.removePasskey(id: id) }
-    public func signOutAndErase() async throws { try await core.signOutAndErase() }
+    public func checkSignOutEverywhereElse() async throws -> [UnreadableRecord] { try await core.checkSignOutEverywhereElse() }
+    public func cancelSignOutEverywhereElse() async throws { try await core.cancelSignOutEverywhereElse() }
+    public func unreadableRecords() async throws -> [UnreadableRecord] { try await core.unreadableRecords() }
+    public func lateEntries() async throws -> [LateEntry] { try await blocking { try $0.lateEntries() } }
+    public func lateEntryFile(versionId: String, index: UInt32) async throws -> Data { try await core.lateEntryFile(versionId: versionId, index: index) }
+    public func keepLateEntry(versionId: String) async throws -> Record { try await blocking { try $0.keepLateEntry(versionId: versionId) } }
+    public func discardLateEntry(versionId: String) async throws { try await core.discardLateEntry(versionId: versionId) }
+    public func olderFiles() async throws -> [OlderFiles] { try await core.olderFiles() }
+    public func deleteOlderFiles(document: String) async throws { try await core.deleteOlderFiles(document: document) }
+    public func signOutEverywhereElse() async throws { try await core.signOutEverywhereElse() }
+    public func signOut(loseUnsent: Bool) async throws { try await core.signOut(loseUnsent: loseUnsent) }
     public func deleteAccount() async throws -> Int64 { try await core.deleteAccount() }
+    public func keepAccount() async throws { try await core.keepAccount() }
     public func closingDate() async -> Int64? { await reading { $0.closingDate() } }
-    public func cancelDeletion(words: String) async throws { try await core.cancelDeletion(words: words) }
-    public func deleteAccountNow(words: String) async throws { try await core.deleteAccountNow(words: words) }
 
-    public func beginKeyReplacement(oldWords: String) async throws -> String { try await core.beginKeyReplacement(oldWords: oldWords) }
-    public func pendingKeyReplacement() async throws -> PendingReplacement? { try await blocking { try $0.pendingKeyReplacement() } }
-    public func finishKeyReplacement() async throws -> Reconnect { try await core.finishKeyReplacement() }
-    public func cancelKeyReplacement() async throws { try await core.cancelKeyReplacement() }
-    public func toReconnect() async throws -> Reconnect? { try await blocking { try $0.toReconnect() } }
-    public func reconnectDone() async throws { try await blocking { try $0.reconnectDone() } }
-    public func removedDevices() async throws -> [Principal] { try await blocking { try $0.removedDevices() } }
-    public func changesBy(principal: String, since: Int64) async throws -> [ReviewItem] { try await blocking { try $0.changesBy(principal: principal, since: since) } }
-    public func restoreVersion(record: String, versionId: String, baseVersionId: String) async throws -> Record {
-        try await blocking { try $0.restoreVersion(record: record, versionId: versionId, baseVersionId: baseVersionId) }
-    }
-
-    public func beginMove() async throws -> PasskeyRequest { try await core.beginMove() }
-    public func finishMoveSignUp(ceremony: String, credentialJson: String) async throws -> NewAccount {
-        try await core.finishMoveSignUp(ceremony: ceremony, credentialJson: credentialJson)
-    }
-    public func pendingMove() async throws -> PendingMove? { try await blocking { try $0.pendingMove() } }
-    public func runMove(progress: @escaping @Sendable (_ done: Int, _ total: Int) -> Void) async throws -> MoveResult {
-        try await core.runMove(listener: Progress(progress))
-    }
-    public func abandonMove() async throws { try await core.abandonMove() }
-    public func hasOldAccount() async -> Bool { await reading { $0.hasOldAccount() } }
-    public func deleteOldAccount() async throws -> Int64 { try await core.deleteOldAccount() }
-    public func forgetOldAccount() async throws { try await blocking { try $0.forgetOldAccount() } }
-
-    private final class Progress: MoveListener {
-        private let report: @Sendable (Int, Int) -> Void
-        init(_ report: @escaping @Sendable (Int, Int) -> Void) { self.report = report }
-        func onProgress(done: UInt32, total: UInt32) { report(Int(done), Int(total)) }
-    }
-
-    public func wordsCheckDue(now: Int64) async throws -> Bool { try await blocking { try $0.wordsCheckDue(now: now) } }
-    public func checkWords(words: String) async throws -> Bool { try await blocking { try $0.checkWords(words: words) } }
-    public func snoozeWordsCheck(now: Int64) async throws { try await blocking { try $0.snoozeWordsCheck(now: now) } }
-
-    public func beginJoin() async throws -> String { try await core.beginJoin() }
-    public func joinToConfirm() async -> String? { await reading { $0.joinToConfirm() } }
-    public func pendingJoin() async throws -> String? { try await blocking { try $0.pendingJoin() } }
-    public func cancelJoin() async throws { try await blocking { try $0.cancelJoin() } }
-    public func waitForJoin() async throws { try await core.waitForJoin() }
-    public func confirmJoin() async throws { try await core.confirmJoin() }
     public func previewPairing(code: String) async throws -> PairingPreview { try await core.previewPairing(code: code) }
     public func approvePairing(pairing: String, grants: [AgentGrant], expiresAt: Int64?) async throws {
         try await core.approvePairing(pairing: pairing, grants: grants, expiresAt: expiresAt)
     }
     public func declinePairing(pairing: String) async throws { try await core.declinePairing(pairing: pairing) }
-    public func principals() async throws -> [Principal] { try await core.principals() }
-    public func revoke(principal: String) async throws { try await core.revoke(principal: principal) }
+    public func agents() async throws -> [Agent] { try await core.agents() }
+    public func endAgentAccess(agent: String) async throws { try await core.endAgentAccess(agent: agent) }
 
     public func sync() async throws -> SyncStatus { try await core.sync() }
     public func list(kind: RecordKind) async throws -> [Record] { try await blocking { try $0.list(kind: kind) } }
@@ -274,12 +210,6 @@ public final class LiveCore: HealthCore {
 
     public func course(id: String, today: String) async throws -> CourseView? { try await blocking { try $0.course(id: id, today: today) } }
     public func courses(today: String) async throws -> [CourseView] { try await blocking { try $0.courses(today: today) } }
-    public func dosesForDay(day: String, timeZone: String, now: Int64) async throws -> [PlannedDose] {
-        try await blocking { try $0.dosesForDay(day: day, timeZone: timeZone, now: now) }
-    }
-    public func checkInsForDay(day: String, timeZone: String, now: Int64) async throws -> [CheckIn] {
-        try await blocking { try $0.checkInsForDay(day: day, timeZone: timeZone, now: now) }
-    }
     public func symptomStats(symptom: String, from: String, to: String) async throws -> SymptomStats {
         try await blocking { try $0.symptomStats(symptom: symptom, from: from, to: to) }
     }
@@ -298,10 +228,29 @@ public final class LiveCore: HealthCore {
     public func scan(files: [ScanFile], collection: RecordCollection) async throws -> ScanOutcome {
         try await core.scan(files: files, collection: collection)
     }
-    public func ask(question: String, includeSensitive: Bool) async throws -> Answer {
-        try await core.ask(question: question, includeSensitive: includeSensitive)
-    }
     public func visitSummary(appointment: String?, includeSensitive: Bool) async throws -> Answer {
         try await core.visitSummary(appointment: appointment, includeSensitive: includeSensitive)
     }
+}
+
+extension LiveCore: ChatCore {
+    public var chat: (any ChatCore)? { self }
+    public var notice: String? { nil }
+    public var suggestions: [String] {
+        [String(localized: "What am I taking now?"), String(localized: "When is my next appointment?"), String(localized: "What changed in the last three months?")]
+    }
+    public func chats() async throws -> [ChatInfo] { try await blocking { try $0.chats() } }
+    public func startChat() async throws -> String { try await blocking { try $0.startChat() } }
+    public func renameChat(chat: String, name: String) async throws { try await blocking { try $0.renameChat(chat: chat, name: name) } }
+    public func chatMessages(chat: String) async throws -> [ChatMessage] { try await blocking { try $0.chatMessages(chat: chat) } }
+    public func deleteChat(chat: String) async throws { try await blocking { try $0.deleteChat(chat: chat) } }
+    public func deleteAllChats() async throws { try await blocking { try $0.deleteAllChats() } }
+    public func sendMessage(chat: String, text: String, listener: any ChatListener) async throws -> ChatTurn { try await core.sendMessage(chat: chat, text: text, listener: listener) }
+    public func retryMessage(chat: String, listener: any ChatListener) async throws -> ChatTurn { try await core.retryMessage(chat: chat, listener: listener) }
+    public func answerApproval(request: String, allowed: [String], scope: ApprovalScope) async throws -> ChatTurn {
+        try await core.answerApproval(request: request, allowed: allowed, scope: scope)
+    }
+    public func pendingApproval(chat: String) async throws -> ApprovalRequest? { try await blocking { try $0.pendingApproval(chat: chat) } }
+    public func stopMessage(chat: String) async { await reading { $0.stopMessage(chat: chat) } }
+    public func closeChat(chat: String) async { await reading { $0.closeChat(chat: chat) } }
 }

@@ -217,7 +217,7 @@ public struct RecordText: Equatable, Sendable {
             add("Average", r.average?.text)
             add("Highest", r.maximum?.text)
             add("Total", r.total?.text)
-            add("Part of the day with data", String(localized: "\(Int(r.coverage))%"))
+            add("Part of the day with data", r.coverage.map { String(localized: "\(Int($0))%") })
         case .session(let r):
             add("Kind", r.kind.name)
             add("Began", Date(timestamp: r.began).formatted(date: .abbreviated, time: .shortened))

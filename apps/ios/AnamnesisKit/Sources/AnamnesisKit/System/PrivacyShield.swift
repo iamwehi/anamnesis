@@ -12,7 +12,7 @@ struct ShieldView: View {
                 if lock.isLocked {
                     Text("Anamnesis is locked").font(.title2.bold())
                     Button("Unlock") { Task { await lock.unlock() } }
-                        .buttonStyle(.borderedProminent).controlSize(.large).disabled(lock.isAsking)
+                        .buttonStyle(.main).controlSize(.large).disabled(lock.isAsking)
                 }
             }
             .padding()

@@ -2,10 +2,12 @@
 mod account;
 mod authorization;
 mod blobs;
+mod closing;
+mod deleted_blobs;
 mod log;
 mod pairing;
 mod passkey;
 mod relay;
 mod service;
-mod stolen;
+mod sign_out;
 mod support;

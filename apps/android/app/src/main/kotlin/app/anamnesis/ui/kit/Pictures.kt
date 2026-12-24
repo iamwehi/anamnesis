@@ -10,15 +10,11 @@ import android.graphics.Matrix
 import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.rememberTransformableState
 import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -28,17 +24,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
 import androidx.core.graphics.createBitmap
 import androidx.exifinterface.media.ExifInterface
-import app.anamnesis.R
-import com.google.zxing.BarcodeFormat
-import com.google.zxing.EncodeHintType
-import com.google.zxing.qrcode.QRCodeWriter
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -124,20 +113,5 @@ fun ZoomablePage(page: Bitmap, description: String, modifier: Modifier = Modifie
             Modifier.fillMaxWidth().aspectRatio(page.width / page.height.toFloat())
                 .graphicsLayer(scaleX = zoom, scaleY = zoom, translationX = move.x, translationY = move.y),
         )
-    }
-}
-
-fun qrBitmap(text: String): Bitmap {
-    val matrix = QRCodeWriter().encode(text, BarcodeFormat.QR_CODE, 0, 0, mapOf(EncodeHintType.MARGIN to 0))
-    val pixels = IntArray(matrix.width * matrix.height) { if (matrix[it % matrix.width, it / matrix.width]) Color.BLACK else Color.WHITE }
-    return createBitmap(matrix.width, matrix.height).apply { setPixels(pixels, 0, width, 0, 0, width, height) }
-}
-
-/** Always black on white with a border, also in the dark theme, because many scanners need it. */
-@Composable
-fun QrCode(text: String, modifier: Modifier = Modifier) {
-    val code = remember(text) { qrBitmap(text).asImageBitmap() }
-    Box(modifier.aspectRatio(1f).background(androidx.compose.ui.graphics.Color.White, RoundedCornerShape(20.dp)).padding(24.dp)) {
-        Image(code, stringResource(R.string.qr_code), Modifier.fillMaxSize(), filterQuality = FilterQuality.None)
     }
 }

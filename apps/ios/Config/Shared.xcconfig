@@ -5,7 +5,7 @@
 ANAMNESIS_DOMAIN = anamnesis.example
 
 APP_DISPLAY_NAME = Anamnesis
-// The widgets add ".widgets" and ".lockwidget" to it, and share files with the app in "group.<APP_ID>".
+// The widget adds ".widgets" to it, and shares files with the app in "group.<APP_ID>".
 APP_ID = app.anamnesis
 PRODUCT_BUNDLE_IDENTIFIER = $(APP_ID)
 MARKETING_VERSION = 0.1.0

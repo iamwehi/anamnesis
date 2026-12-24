@@ -5,7 +5,7 @@ use anamnesis_server::test_support::TestServer;
 use reqwest::{Method, StatusCode};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub fn id() -> String {
     uuid::Uuid::new_v4().to_string()
@@ -128,14 +128,17 @@ pub struct Account {
     pub http: Http,
     pub id: String,
     pub key: AccountKey,
-    /// From passkey sign-up.
+    /// From passkey sign-up. Lasts 5 minutes.
     pub passkey_token: String,
+    /// Its passkey.
+    pub credential_id: String,
     pub device: Principal,
-    pub recovery: Principal,
     pub certs: Vec<SignedCert>,
     pub revocations: Vec<SignedRevocation>,
     /// All versions of each key, oldest first.
     pub keys: BTreeMap<String, Vec<CollectionKey>>,
+    /// Names and versions of the keys that nobody can open.
+    pub lost: BTreeSet<(String, usize)>,
     /// The manifest that the server holds.
     pub current: Option<SignedManifest>,
 }
@@ -156,7 +159,10 @@ pub fn cert(
         account: account.into(),
         principal: principal.id.clone(),
         kind,
-        name: "Test".into(),
+        name: match kind {
+            PrincipalKind::Agent => "Test".into(),
+            PrincipalKind::Device => String::new(),
+        },
         sign_public: principal.secret.sign_public(),
         kem_public: principal.secret.kem_public(),
         grants,
@@ -170,58 +176,46 @@ impl Account {
         let (mut account, setup) = Self::prepare(server).await;
         account.set_up(&setup).await.ok::<AccountState>();
         account.current = Some(setup.manifest);
-        for principal in [&mut account.device, &mut account.recovery] {
-            let session: Session = account
-                .http
-                .login(&principal.id, &principal.secret)
-                .await
-                .ok();
-            assert_eq!(
-                (&session.account, session.principal.as_ref()),
-                (&account.id, Some(&principal.id))
-            );
-            principal.token = session.token;
-        }
+        let device = &mut account.device;
+        let session: Session = account.http.login(&device.id, &device.secret).await.ok();
+        assert_eq!(
+            (&session.account, session.principal.as_ref()),
+            (&account.id, Some(&device.id))
+        );
+        device.token = session.token;
         account
     }
 
     /// Everything up to the `PUT /account` request.
     pub async fn prepare(server: &TestServer) -> (Self, AccountSetup) {
-        Self::prepare_for(server, server.passkey_session().await)
+        Self::prepare_for(server, server.passkey_session().await).await
     }
-    pub fn prepare_for(server: &TestServer, session: Session) -> (Self, AccountSetup) {
+    pub async fn prepare_for(server: &TestServer, session: Session) -> (Self, AccountSetup) {
         let mut account = Self {
+            credential_id: server.credential_id(&session).await,
             http: Http::new(server),
             id: session.account,
             key: AccountKey::generate(),
             passkey_token: session.token,
             device: Principal::new(),
-            recovery: Principal::new(),
             certs: vec![],
             revocations: vec![],
             keys: ["general", "sensitive"]
                 .map(|c| (c.to_owned(), vec![CollectionKey::generate()]))
                 .into(),
+            lost: BTreeSet::new(),
             current: None,
         };
-        account.certs = vec![
-            account.key.sign_cert(&cert(
-                &account.id,
-                &account.device,
-                PrincipalKind::Device,
-                vec![],
-            )),
-            account.key.sign_cert(&cert(
-                &account.id,
-                &account.recovery,
-                PrincipalKind::Recovery,
-                vec![],
-            )),
-        ];
+        account.certs = vec![account.key.sign_cert(&cert(
+            &account.id,
+            &account.device,
+            PrincipalKind::Device,
+            vec![],
+        ))];
         let mut wrapped_keys = vec![account.copy("general"), account.copy("sensitive")];
         wrapped_keys.extend(account.wraps_for(&account.device, &["general", "sensitive"]));
         let key = account.key.to_bytes();
-        let (device, recovery) = (&account.device, &account.recovery);
+        let device = &account.device;
         wrapped_keys.push(
             account
                 .key
@@ -234,17 +228,11 @@ impl Account {
                 )
                 .unwrap(),
         );
-        wrapped_keys.push(
-            recovery
-                .secret
-                .self_wrap_key(&account.id, &recovery.id, "account", &key)
-                .unwrap(),
-        );
         let setup = AccountSetup {
             account_sign_public: account.key.sign_public(),
             certs: account.certs.clone(),
             wrapped_keys,
-            prf_wraps: vec![],
+            prf_wrap: prf(&account.id, &account.credential_id, 1, &account.key),
             manifest: account.key.sign_manifest_v1(&account.next_manifest()),
         };
         (account, setup)
@@ -294,7 +282,6 @@ impl Account {
             .map(|m| verify_signed_manifest(&self.key.sign_public(), m).unwrap());
         let (epoch, log_seq, log_hash) =
             current.map_or((0, 0, zero_hash()), |m| (m.epoch, m.log_seq, m.log_hash));
-        let ids = |keys: &Vec<CollectionKey>| keys.iter().map(CollectionKey::key_id).collect();
         Manifest {
             account: self.id.clone(),
             epoch: epoch + 1,
@@ -303,7 +290,7 @@ impl Account {
             keys: self
                 .keys
                 .iter()
-                .map(|(name, keys)| (name.clone(), ids(keys)))
+                .map(|(name, keys)| (name.clone(), key_ids(name, keys, &self.lost)))
                 .collect(),
             previous: self.current.as_ref().map(manifest_hash),
             log_seq,
@@ -330,7 +317,6 @@ impl Account {
             certs,
             revocations,
             wrapped_keys,
-            prf_wraps: vec![],
             manifest,
         }
     }
@@ -348,7 +334,7 @@ impl Account {
         state
     }
 
-    /// Adds a principal with the device's session and signs it in.
+    /// Adds an agent with the device's session, or a device with the passkey's, and signs it in.
     pub async fn add(&mut self, kind: PrincipalKind, grants: Vec<Grant>) -> Principal {
         let mut added = Principal::new();
         let names: Vec<&str> = grants.iter().map(|g| g.collection.as_str()).collect();
@@ -356,8 +342,11 @@ impl Account {
         let signed = self
             .key
             .sign_cert(&cert(&self.id, &added, kind, grants.clone()));
-        self.apply(self.next_update(vec![signed], vec![], keys))
-            .await;
+        let update = self.next_update(vec![signed], vec![], keys);
+        match kind {
+            PrincipalKind::Agent => drop(self.apply(update).await),
+            PrincipalKind::Device => self.enrol(update).await,
+        }
         added.token = self
             .http
             .login(&added.id, &added.secret)
@@ -365,6 +354,15 @@ impl Account {
             .ok::<Session>()
             .token;
         added
+    }
+    /// Sends an update with the passkey session, and follows it.
+    pub async fn enrol(&mut self, update: AccountUpdate) {
+        self.http
+            .post("/account/update", &self.passkey_token, &update)
+            .await
+            .ok::<AccountState>();
+        self.certs.extend(update.certs);
+        self.current = Some(update.manifest);
     }
     /// For a principal that has written nothing.
     pub fn revocation(&self, principal: &str) -> SignedRevocation {
@@ -447,6 +445,22 @@ impl Account {
     }
 }
 
+/// As a manifest lists them.
+pub fn key_ids(
+    name: &str,
+    keys: &[CollectionKey],
+    lost: &BTreeSet<(String, usize)>,
+) -> Vec<Option<B64>> {
+    let id = |(index, key): (usize, &CollectionKey)| {
+        (!lost.contains(&(name.to_owned(), index + 1))).then(|| key.key_id())
+    };
+    keys.iter().enumerate().map(id).collect()
+}
+
+pub fn prf(account: &str, credential_id: &str, epoch: u64, key: &AccountKey) -> PrfWrap {
+    prf_wrap(account, credential_id, &[9; 32], epoch, key).unwrap()
+}
+
 /// A key that is well formed on the outside, which is all the server can check.
 pub fn fake_key(principal: &str, purpose: &str) -> WrappedKey {
     WrappedKey {
@@ -479,7 +493,10 @@ pub fn refused(outcome: &PushOutcome, expected: &str) {
 }
 
 pub async fn put(http: &Http, token: &str, blob: &str, collection: &str, data: Vec<u8>) -> Reply {
-    let url = format!("{}/blobs/{blob}?collection={collection}", http.url);
+    let url = format!(
+        "{}/blobs/{blob}?collection={collection}&key_version=1",
+        http.url
+    );
     let response = http
         .client
         .put(url)

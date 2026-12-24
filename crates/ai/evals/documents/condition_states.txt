@@ -1,0 +1,17 @@
+HARBOUR FAMILY CLINIC           Date: 12 May 2026
+Dr. Ana Example, Neurology
+
+Problem list
+- Epilepsy, active, poorly controlled
+- Pulmonary embolism was ruled out by CT scan
+- Asthma: resolved
+- Psoriasis, in remission since 2021
+- Coeliac disease has not been ruled out
+- Gout is no longer in remission
+
+Medicines
+- Examplopril 10 mg: 1 tablet once daily, do not stop suddenly
+- Testamol 500 mg tablets: 2 tablets every 6 hours as needed for pain, max 8 tablets a day
+- STOP Mockacycline
+
+Allergies: not recorded

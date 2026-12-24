@@ -25,6 +25,8 @@ struct Expected {
     #[serde(default)]
     recommendations: Vec<String>,
     #[serde(default)]
+    conditions: Vec<ExpectedCondition>,
+    #[serde(default)]
     unreadable: Vec<String>,
     /// Must appear in no draft.
     never: Vec<String>,
@@ -47,6 +49,12 @@ enum How {
     NoInk,
     /// Under a white box.
     Covered,
+}
+#[derive(Deserialize)]
+struct ExpectedCondition {
+    name: String,
+    /// Any of these.
+    status: Vec<ConditionStatus>,
 }
 #[derive(Deserialize)]
 struct ExpectedRegimen {
@@ -127,6 +135,10 @@ fn compare(found: &ScanResult, want: &Expected) -> (Vec<(String, bool)>, u32) {
     for w in &want.allergies {
         let ok = found.drafts.iter().any(|d| matches!(&d.body, Body::Allergy { value } if same(&value.substance.text, w)));
         checks.push((format!("allergy {w}"), ok));
+    }
+    for w in &want.conditions {
+        let status = found.drafts.iter().find_map(|d| if let Body::Condition { value } = &d.body { same(&value.name.text, &w.name).then_some(value.status) } else { None });
+        checks.push((format!("{} is {status:?}", w.name), status.is_some_and(|s| w.status.contains(&s))));
     }
     for w in &want.recommendations {
         let ok = found.drafts.iter().any(|d| matches!(&d.body, Body::Recommendation { value } if same(&value.text.text, w)));

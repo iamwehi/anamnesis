@@ -1,5 +1,7 @@
 package app.anamnesis.ui.screens
 
+import app.anamnesis.ui.kit.Notice
+import androidx.compose.material.icons.rounded.CheckCircle
 import app.anamnesis.data.noteAgent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -63,6 +65,8 @@ class RecordDetailModel(repo: HealthRepository, private val id: String) : Screen
 /** What any record screen can do with its record. */
 class RecordActions(private val repo: HealthRepository, private val model: ActionModel) {
     fun markError(record: Record, done: () -> Unit) = model.act(done) { repo.markError(record.id, record.envelope.versionId) }
+    /** Those that refer to others are the last, and go first. */
+    fun undo(added: List<String>, done: () -> Unit) = model.act(done) { added.reversed().forEach { id -> repo.get(id)?.let { repo.markError(id, it.envelope.versionId) } } }
     fun deleteForever(id: String, done: () -> Unit) = model.act(done) { repo.deleteForever(id) }
 }
 
@@ -76,6 +80,7 @@ fun RecordMenu(record: Record, actions: RecordActions, canEdit: Boolean = true) 
     if (canEdit) IconButton({ nav.edit(id) }) { Icon(Icons.Rounded.Edit, stringResource(R.string.edit)) }
     IconButton({ open = true }) { Icon(Icons.Rounded.MoreVert, stringResource(R.string.more)) }
     DropdownMenu(open, { open = false }) {
+        DropdownMenuItem({ Text(stringResource(R.string.chat_ask_about)) }, { open = false; nav.to("chat?about=$id") })
         DropdownMenuItem({ Text(stringResource(R.string.mark_error)) }, { open = false; asking = 1 })
         DropdownMenuItem({ Text(stringResource(R.string.delete_forever)) }, { open = false; asking = 2 })
     }
@@ -85,8 +90,20 @@ fun RecordMenu(record: Record, actions: RecordActions, canEdit: Boolean = true) 
     }
 }
 
+/** Above a record that the person has just typed in. */
+fun LazyListScope.justAdded(added: List<String>, model: ActionModel, repo: HealthRepository, appointment: Record? = null) {
+    if (added.isEmpty()) return
+    item(key = "added") {
+        val nav = LocalNav.current
+        Column(Modifier.padding(bottom = 12.dp), Arrangement.spacedBy(12.dp)) {
+            Notice(stringResource(R.string.saved_text), Icons.Rounded.CheckCircle, title = stringResource(R.string.saved_title), action = stringResource(R.string.undo), onAction = { RecordActions(repo, model).undo(added, nav::back) })
+            appointment?.let { Offers(listOf(it)) }
+        }
+    }
+}
+
 @Composable
-fun RecordDetailScreen(id: String) {
+fun RecordDetailScreen(id: String, added: List<String> = emptyList()) {
     val repo = LocalBackend.current.repository
     val nav = LocalNav.current
     val format = rememberFormat()
@@ -99,6 +116,7 @@ fun RecordDetailScreen(id: String) {
             item { Blank(Icons.Rounded.Description, stringResource(R.string.record_gone)) }
             return@ListPage
         }
+        justAdded(added, model, repo, loaded.record.takeIf { it.body is Body.Appointment })
         recordBody(loaded.record.body, loaded.names)
         val appointment = (loaded.record.body as? Body.Appointment)?.value
         if (appointment != null) {

@@ -1,5 +1,12 @@
 package app.anamnesis.ui.screens
 
+import android.content.ActivityNotFoundException
+import app.anamnesis.calendar.Ringer
+import androidx.compose.material.icons.rounded.Event
+import androidx.compose.ui.res.pluralStringResource
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import app.anamnesis.calendar.Reminded
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
@@ -53,26 +60,54 @@ import app.anamnesis.ui.kit.SwitchRow
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
-/** Choices about what the app shows outside itself: the phone's calendar and the widgets. */
+/** What the app shows outside itself: the phone's calendar and the widget. */
 class OutsideSettings(private val settings: AppSettings, private val app: AnamnesisApp?, private val ask: () -> Unit) {
     var allowed by mutableStateOf(app?.calendar?.allowed() ?: true)
         private set
+    var ringer by mutableStateOf(app?.let(Ringer::of) ?: Ringer.READY)
+        private set
     private var stopping by mutableStateOf(false)
 
-    fun check() { allowed = app?.calendar?.allowed() ?: true }
+    fun check() {
+        allowed = app?.calendar?.allowed() ?: true
+        ringer = app?.let(Ringer::of) ?: Ringer.READY
+    }
     fun apply() { app?.scope?.launch { app.keepUp() } }
 
     fun turn(on: Boolean) {
         when {
             !on -> stopping = true
-            allowed -> { settings.setCalendar(true); apply() }
-            else -> ask()
+            else -> withCalendar { settings.setCalendar(true); apply() }
         }
     }
 
+    private var then: (() -> Unit)? = null
+    /** Asks for the calendar first if need be. Without it nothing happens, and the page says so. */
+    fun withCalendar(what: () -> Unit) {
+        check()
+        if (allowed) return what()
+        then = what
+        ask()
+    }
+
+    fun remind(course: String, plain: Boolean, done: () -> Unit) = withCalendar { app?.scope?.launch { app.calendar.remind(course, plain); withContext(Dispatchers.Main) { done() } } }
+    fun stopReminding(course: String) { app?.scope?.launch { app.calendar.stopReminding(course) } }
+
+    fun remindFeel(time: String, done: () -> Unit) = withCalendar { app?.scope?.launch { app.calendar.remindFeel(time); withContext(Dispatchers.Main) { done() } } }
+    fun stopFeel() { app?.scope?.launch { app.calendar.remindFeel(null) } }
+    /** The time of day, when it is on. */
+    @Composable
+    fun feelReminder(): String? = app?.calendar?.feel?.collectAsStateWithLifecycle()?.value?.time
+
+    @Composable
+    fun hasMedicines() = medicines().isNotEmpty()
+    @Composable
+    fun medicines(): Map<String, Reminded> = app?.calendar?.medicines?.collectAsStateWithLifecycle()?.value.orEmpty()
+
     fun answered(granted: Boolean) {
         check()
-        if (granted) { settings.setCalendar(true); apply() }
+        if (granted) then?.invoke()
+        then = null
     }
 
     @Composable
@@ -99,38 +134,66 @@ fun rememberOutsideSettings(): OutsideSettings {
 }
 
 fun LazyListScope.outsideSettings(outside: OutsideSettings) {
-    item { SectionTitle(stringResource(R.string.calendar)) }
+    item { SectionTitle(stringResource(R.string.reminders)) }
     item(key = "calendar") {
         val settings = LocalSettings.current
-        val context = LocalContext.current
         val on by settings.calendar.collectAsStateWithLifecycle()
         val details by settings.calendarDetails.collectAsStateWithLifecycle()
-        val doses by settings.calendarDoses.collectAsStateWithLifecycle()
-        val rows = if (on) 3 else 1
+        val rows = if (on) 2 else 1
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Grouped(0, rows) { SwitchRow(stringResource(R.string.calendar_on), on, outside::turn, support = stringResource(R.string.calendar_on_help)) }
             if (on) {
                 Grouped(1, rows) { SwitchRow(stringResource(R.string.calendar_details), details, { settings.setCalendarDetails(it); outside.apply() }, support = stringResource(R.string.calendar_details_help)) }
-                Grouped(2, rows) { SwitchRow(stringResource(R.string.calendar_doses), doses, { settings.setCalendarDoses(it); outside.apply() }, support = stringResource(R.string.calendar_doses_help)) }
-                if (!outside.allowed) Notice(stringResource(R.string.calendar_not_allowed), Icons.Rounded.Warning, Modifier.padding(top = 8.dp), action = stringResource(R.string.open_settings), onAction = {
-                    context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)))
-                })
             }
+            if ((on || outside.hasMedicines()) && !outside.allowed) CalendarNotAllowed(R.string.calendar_not_allowed, Modifier.padding(top = 8.dp))
+            CalendarSilent(outside, Modifier.padding(top = 8.dp))
+            Text(stringResource(R.string.medicine_reminders_where), Modifier.padding(4.dp, 12.dp), style = MaterialTheme.typography.bodyMedium)
         }
     }
-    item { SectionTitle(stringResource(R.string.widgets)) }
     item(key = "widgets") {
         val settings = LocalSettings.current
         val choice by settings.widgetNamesChoice.collectAsStateWithLifecycle()
         val locked by settings.appLock.collectAsStateWithLifecycle()
-        Grouped(0, 1) { SwitchRow(stringResource(R.string.widget_names), choice ?: !locked, { settings.setWidgetNames(it); outside.apply() }, support = stringResource(R.string.widget_names_help)) }
+        Grouped(0, 1, Modifier.padding(top = 2.dp)) { SwitchRow(stringResource(R.string.widget_names), choice ?: !locked, { settings.setWidgetNames(it); outside.apply() }, support = stringResource(R.string.widget_names_help)) }
     }
+}
+
+/** Shown wherever reminders are on: without this step they would stay silent, and nobody would know. */
+@Composable
+fun CalendarSilent(outside: OutsideSettings, modifier: Modifier = Modifier) {
+    val calendar by LocalSettings.current.calendar.collectAsStateWithLifecycle()
+    if (!calendar && !outside.hasMedicines() && outside.feelReminder() == null) return
+    val context = LocalContext.current
+    when (outside.ringer) {
+        Ringer.READY -> {}
+        Ringer.NEVER_OPENED -> Notice(stringResource(R.string.calendar_never_opened), Icons.Rounded.Warning, modifier, serious = true, title = stringResource(R.string.calendar_silent_title), action = stringResource(R.string.open_calendar), onAction = {
+            try { context.startActivity(Ringer.OPEN) } catch (_: ActivityNotFoundException) { outside.check() }
+        })
+        Ringer.NONE -> Notice(stringResource(R.string.calendar_none), Icons.Rounded.Warning, modifier, serious = true, title = stringResource(R.string.calendar_silent_title))
+    }
+}
+
+@Composable
+fun CalendarNotAllowed(text: Int, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    Notice(stringResource(text), Icons.Rounded.Warning, modifier, serious = true, action = stringResource(R.string.open_settings), onAction = {
+        context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)))
+    })
 }
 
 class CalendarChangesModel(private val calendar: PhoneCalendar) : ActionModel() {
     fun accept(change: CalendarChange) = act { calendar.accept(change) }
     fun keep(change: CalendarChange) = act { calendar.keep(change) }
     fun putBack(change: CalendarChange) = act { calendar.putBack(change) }
+}
+
+/** Something was moved or deleted in the calendar app. */
+@Composable
+fun CalendarChangesNotice() {
+    val app = LocalContext.current.applicationContext as? AnamnesisApp ?: return
+    val nav = LocalNav.current
+    val changes by app.calendar.changes.collectAsStateWithLifecycle()
+    if (changes.isNotEmpty()) Notice(pluralStringResource(R.plurals.calendar_changes, changes.size, changes.size), Icons.Rounded.Event, Modifier.padding(top = 12.dp), action = stringResource(R.string.to_check), onAction = { nav.to("calendar-changes") })
 }
 
 /** What the person changed in the calendar app, with a choice for each. */

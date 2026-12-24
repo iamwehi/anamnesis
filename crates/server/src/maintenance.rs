@@ -1,7 +1,7 @@
 //! Clean-up. Safe to run in several instances at once.
 use crate::{
     error::AppResult,
-    routes::{lock::erase_due, pairing::KEPT_AFTER_EXPIRY},
+    routes::{closing::erase_due, deleted_blobs, pairing::KEPT_AFTER_EXPIRY},
     state::AppState,
     util::{DAY, now_ms},
 };
@@ -20,6 +20,7 @@ pub async fn run(state: AppState) {
         // The error was logged where it was converted.
         let _ = remove_expired(&state).await;
         let _ = erase_due(&state).await;
+        let _ = deleted_blobs::erase_due(&state).await;
         while collect_garbage(&state).await {}
     }
 }
@@ -27,7 +28,7 @@ pub async fn run(state: AppState) {
 pub async fn remove_expired(state: &AppState) -> AppResult<()> {
     let now = now_ms();
     // Rows that someone else has locked are left for the next run. So this never waits, and cannot
-    // end in a deadlock with a freeze or a key replacement, which touch many rows of an account.
+    // end in a deadlock with a sign-out of everyone else, which touches many rows of an account.
     macro_rules! remove {
         ($table:literal, $condition:literal, $before:expr) => {
             sqlx::query(concat!(

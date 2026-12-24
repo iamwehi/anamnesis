@@ -32,6 +32,32 @@ extension Binding where Value: Sendable {
     }
 }
 
+extension EnvironmentValues {
+    /// Set by the forms for something new, not by corrections.
+    @Entry var isNewRecord = false
+}
+
+/// The one thing that a form needs. In a new record it is ready for typing, and it says that the rest can wait.
+struct NeededField<Field: View>: View {
+    let label: LocalizedStringKey
+    var hint: LocalizedStringKey?
+    let field: Field
+    init(_ label: LocalizedStringKey, hint: LocalizedStringKey? = "This is enough. The rest is optional.", @ViewBuilder field: () -> Field) { self.label = label; self.hint = hint; self.field = field() }
+    init(_ label: LocalizedStringKey, hint: LocalizedStringKey? = "This is enough. The rest is optional.", _ term: Binding<Term>) where Field == TextField<Text> {
+        self.init(label, hint: hint) { TextField(label, text: .text(term), axis: .vertical) }
+    }
+    @Environment(\.isNewRecord) private var isNew
+    @FocusState private var isTyping: Bool
+
+    var body: some View {
+        LabelledField(label) {
+            field.focused($isTyping)
+            if isNew, let hint { Text(hint).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
+        }
+        .onAppear { if isNew { isTyping = true } }
+    }
+}
+
 struct TermField: View {
     let label: LocalizedStringKey
     @Binding var term: Term
@@ -55,7 +81,7 @@ struct LabelledField<Content: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(label).font(.caption).foregroundStyle(.secondary).accessibilityHidden(true)
+            Text(label).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).accessibilityHidden(true)
             content
         }
     }
@@ -133,9 +159,9 @@ struct QuantityField: View {
                 }
             }
             if !isEmpty, value == nil {
-                Text("Write a plain number, such as 2 or 0\(DecimalText.display("."))5.").font(.caption).foregroundStyle(.red)
+                Text("Write a plain number, such as 2 or 0\(DecimalText.display("."))5.").font(.caption).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
             } else if !isEmpty, trimmedUnit.isEmpty {
-                Text(allowsNoUnit ? "Add the unit, or choose No unit." : "Add a unit, such as mg or tablet.").font(.caption).foregroundStyle(.red)
+                Text(allowsNoUnit ? "Add the unit, or choose No unit." : "Add a unit, such as mg or tablet.").font(.caption).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
             }
         }
         .onChange(of: number) { store() }

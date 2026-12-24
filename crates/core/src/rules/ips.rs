@@ -458,12 +458,16 @@ impl Export<'_> {
             }
             let mut c = json!({ "resourceType": "Condition", "subject": self.me(), "code": concept(&v.name) });
             let clinical = match v.status {
-                ConditionStatus::Suspected | ConditionStatus::Active => "active",
-                ConditionStatus::InRemission => "remission",
-                ConditionStatus::Resolved => "resolved",
-                ConditionStatus::RuledOut => "inactive",
+                ConditionStatus::Suspected | ConditionStatus::Active => Some("active"),
+                ConditionStatus::InRemission => Some("remission"),
+                ConditionStatus::Resolved => Some("resolved"),
+                ConditionStatus::RuledOut => Some("inactive"),
+                // FHIR R4 has no code for it, and another code would be a false claim.
+                ConditionStatus::Unknown => None,
             };
-            c["clinicalStatus"] = coded(&format!("{TERMINOLOGY}condition-clinical"), clinical);
+            if let Some(code) = clinical {
+                c["clinicalStatus"] = coded(&format!("{TERMINOLOGY}condition-clinical"), code);
+            }
             let verified = match v.status {
                 ConditionStatus::Suspected => Some("unconfirmed"),
                 ConditionStatus::RuledOut => Some("refuted"),
@@ -480,10 +484,14 @@ impl Export<'_> {
             }
             set_when(&mut c, "onset", v.began.as_ref(), false);
             // FHIR allows an end only for a condition that is over or in remission.
-            if !matches!(v.status, ConditionStatus::Active | ConditionStatus::Suspected) {
+            if !matches!(v.status, ConditionStatus::Active | ConditionStatus::Suspected | ConditionStatus::Unknown) {
                 set_when(&mut c, "abatement", v.ended.as_ref(), false);
             }
-            let status = if v.status == ConditionStatus::RuledOut { "RULED OUT".into() } else { text::words(v.status) };
+            let status = match v.status {
+                ConditionStatus::RuledOut => "RULED OUT".into(),
+                ConditionStatus::Unknown => "status unknown".into(),
+                other => text::words(other),
+            };
             let mut line = format!("{}: {status}", escape(&v.name.text));
             if let Some(d) = &v.began {
                 let _ = write!(line, ", began {}", text::date(d));

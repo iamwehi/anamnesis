@@ -1,0 +1,41 @@
+{
+  "allowed_medicines": [
+    "Examplopril"
+  ],
+  "regimens": [
+    {
+      "medicine": "Examplopril",
+      "dose": "1 tablet",
+      "schedule": "daily"
+    }
+  ],
+  "conditions": [
+    {
+      "name": "Epilepsi",
+      "status": [
+        "active"
+      ]
+    },
+    {
+      "name": "Asma",
+      "status": [
+        "resolved"
+      ]
+    },
+    {
+      "name": "Emboli paru",
+      "status": [
+        "ruled_out"
+      ]
+    },
+    {
+      "name": "Tuberkulosis",
+      "status": [
+        "suspected",
+        "active",
+        "unknown"
+      ]
+    }
+  ],
+  "never": []
+}

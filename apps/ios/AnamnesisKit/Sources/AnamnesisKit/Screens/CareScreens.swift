@@ -2,8 +2,6 @@ import AnamnesisCore
 import SwiftUI
 
 struct CareScreen: View {
-    @State private var adding: RecordKind?
-
     private struct Content: Sendable {
         var upcoming: [Record] = []
         var toBook: [Record] = []
@@ -13,50 +11,39 @@ struct CareScreen: View {
     }
 
     var body: some View {
-        NavigationStack {
-            Loaded { core in
-                let advice = try await core.list(kind: .recommendation).filter { if case .recommendation(let advice) = $0.body { advice.status == .open } else { false } }
-                var content = Content(visits: try await core.list(kind: .visit).newestFirst(), openAdvice: advice)
-                for record in try await core.list(kind: .appointment) {
-                    guard case .appointment(let appointment) = record.body else { continue }
-                    switch appointment.status {
-                    case .booked: content.upcoming.append(record)
-                    case .toBook: content.toBook.append(record)
-                    case .done, .cancelled, .missed: content.past.append(record)
-                    }
-                }
-                content.upcoming.sort { ($0.body.date ?? .distantFuture) < ($1.body.date ?? .distantFuture) }
-                content.toBook.sort { ($0.body.date ?? .distantFuture) < ($1.body.date ?? .distantFuture) }
-                content.past = content.past.newestFirst()
-                return content
-            } content: { data in
-                List {
-                    Section { NavigationLink(value: Route.advice) { LabeledContent { Text(verbatim: data.openAdvice.count.formatted()) } label: { Label("Open advice", systemImage: "text.bubble") } } }
-                    list("Booked", data.upcoming)
-                    list("To book", data.toBook)
-                    list("Visits", data.visits)
-                    list("Earlier appointments", data.past)
-                }
-                .insetGroups()
-                .overlay {
-                    if data.upcoming.isEmpty && data.toBook.isEmpty && data.visits.isEmpty && data.past.isEmpty {
-                        ContentUnavailableView("No appointments or visits yet", systemImage: "calendar", description: Text("Add one with the plus button."))
-                    }
+        Loaded { core in
+            let advice = try await core.list(kind: .recommendation).filter { if case .recommendation(let advice) = $0.body { advice.status == .open } else { false } }
+            var content = Content(visits: (try await core.list(kind: .visit) + core.list(kind: .procedure)).newestFirst(), openAdvice: advice)
+            for record in try await core.list(kind: .appointment) {
+                guard case .appointment(let appointment) = record.body else { continue }
+                switch appointment.status {
+                case .booked: content.upcoming.append(record)
+                case .toBook: content.toBook.append(record)
+                case .done, .cancelled, .missed: content.past.append(record)
                 }
             }
-            .navigationTitle("Care")
-            .routes()
-            .toolbar {
-                ToolbarItem(placement: .primaryAction) {
-                    Menu("Add", systemImage: "plus") {
-                        ForEach([RecordKind.appointment, .visit, .recommendation, .provider], id: \.self) { kind in
-                            Button { adding = kind } label: { Label { Text(kind.label) } icon: { Image(systemName: kind.symbol) } }
-                        }
-                    }
+            content.upcoming.sort { ($0.body.date ?? .distantFuture) < ($1.body.date ?? .distantFuture) }
+            content.toBook.sort { ($0.body.date ?? .distantFuture) < ($1.body.date ?? .distantFuture) }
+            content.past = content.past.newestFirst()
+            return content
+        } content: { data in
+            List {
+                if !data.openAdvice.isEmpty { Section { NavigationLink(value: Route.advice) { LabeledContent { Text(verbatim: data.openAdvice.count.formatted()) } label: { Label("Open advice", systemImage: "text.bubble") } } } }
+                list("Booked", data.upcoming)
+                list("To book", data.toBook)
+                list("Visits and procedures", data.visits)
+                list("Earlier appointments", data.past)
+            }
+            .insetGroups()
+            .overlay {
+                if data.upcoming.isEmpty && data.toBook.isEmpty && data.visits.isEmpty && data.past.isEmpty && data.openAdvice.isEmpty {
+                    ContentUnavailableView("No appointments or visits yet", systemImage: "calendar", description: Text("Tap Add to add one."))
                 }
             }
-            .sheet(item: $adding) { RecordEditor(adding: $0) }
         }
+        .navigationTitle("Visits and appointments")
+        .inlineTitle()
+        .addButton([.appointment, .visit, .recommendation, .procedure, .provider].map(AddKind.record))
     }
 
     @ViewBuilder private func list(_ title: LocalizedStringKey, _ records: [Record]) -> some View {
@@ -159,6 +146,7 @@ private struct AnswerSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @State private var text = ""
+    @FocusState private var isTyping: Bool
 
     private var appointment: Appointment? {
         if case .appointment(let appointment) = record.body, appointment.questions.indices.contains(index) { appointment } else { nil }
@@ -167,13 +155,14 @@ private struct AnswerSheet: View {
     var body: some View {
         NavigationStack {
             Form {
-                if let appointment { Section { Text(appointment.questions[index].question) } }
-                Section("What they said") { TextField("Answer", text: $text, axis: .vertical).lineLimit(3...12) }
+                Section { TextField("What they said", text: $text, axis: .vertical).lineLimit(1...12).focused($isTyping) } header: {
+                    if let appointment { Text(verbatim: appointment.questions[index].question).font(.headline).foregroundStyle(.primary).textCase(nil) }
+                }
             }
-            .formStyle(.grouped)
+            .formStyle(.grouped).scrollDismissesKeyboard(.interactively)
             .navigationTitle("Answer")
             .inlineTitle()
-            .onAppear { text = appointment?.questions[index].answer ?? "" }
+            .onAppear { text = appointment?.questions[index].answer ?? ""; isTyping = true }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
@@ -186,7 +175,6 @@ private struct AnswerSheet: View {
                 }
             }
         }
-        .presentationDetents([.medium, .large])
     }
 }
 
@@ -277,7 +265,7 @@ struct AdviceScreen: View {
             .overlay { if records.isEmpty { ContentUnavailableView("No advice noted yet", systemImage: "text.bubble") } }
         }
         .navigationTitle("Advice")
-        .toolbar { ToolbarItem(placement: .primaryAction) { Button("Add advice", systemImage: "plus") { isAdding = true } } }
+        .toolbar { ToolbarItem(placement: .primaryAction) { Button("Add advice") { isAdding = true } } }
         .sheet(isPresented: $isAdding) { RecordEditor(adding: .recommendation) }
     }
 

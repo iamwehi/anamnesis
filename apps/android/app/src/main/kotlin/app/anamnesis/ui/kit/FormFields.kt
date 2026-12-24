@@ -1,5 +1,15 @@
 package app.anamnesis.ui.kit
 
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -42,19 +52,39 @@ class LinkOptions(val byKind: Map<RecordKind, List<Record>>, val names: Map<Stri
 }
 
 @Composable
-fun FormFields(fields: List<Field>, values: Values, problems: Map<String, Int>, options: LinkOptions, onChange: (String, Any?) -> Unit) {
-    fields.forEach { field -> FieldInput(field, values[field.key], problems[field.key], options) { onChange(field.key, it) } }
+fun FormFields(fields: List<Field>, values: Values, problems: Map<String, Int>, options: LinkOptions, first: Modifier = Modifier, onChange: (String, Any?) -> Unit) {
+    fields.forEachIndexed { i, field -> FieldInput(field, values[field.key], problems[field.key], options, if (i == 0) first else Modifier) { onChange(field.key, it) } }
+}
+
+/** A new record: first what has to be known, with the keyboard open for it. The rest can stay as it is. */
+@Composable
+fun NewFields(fields: List<Field>, lead: Set<String>, values: Values, problems: Map<String, Int>, options: LinkOptions, onChange: (String, Any?) -> Unit) {
+    val (needed, rest) = fields.partition { it.key in lead }
+    val focus = remember { FocusRequester() }
+    var asked by rememberSaveable { mutableStateOf(false) }
+    val typed = needed.firstOrNull()?.input.let { it is Input.Line || it == Input.Lines }
+    // The list this page is opened from is a window of its own. While it closes, the keyboard would not come.
+    val ready = LocalWindowInfo.current.isWindowFocused
+    val keyboard = LocalSoftwareKeyboardController.current
+    LaunchedEffect(ready) {
+        if (!ready || asked) return@LaunchedEffect
+        asked = true
+        if (typed) { focus.requestFocus(); keyboard?.show() }
+    }
+    FormFields(needed, values, problems, options, if (typed) Modifier.focusRequester(focus) else Modifier, onChange)
+    if (needed.isNotEmpty() && rest.isNotEmpty()) SectionTitle(stringResource(R.string.form_optional))
+    FormFields(rest, values, problems, options, onChange = onChange)
 }
 
 @Suppress("UNCHECKED_CAST")
 @Composable
-fun FieldInput(field: Field, value: Any?, problem: Int?, options: LinkOptions, onChange: (Any?) -> Unit) {
+fun FieldInput(field: Field, value: Any?, problem: Int?, options: LinkOptions, modifier: Modifier = Modifier, onChange: (Any?) -> Unit) {
     val format = rememberFormat()
     val nav = LocalNav.current
     val label = stringResource(field.label)
     when (val input = field.input) {
-        is Input.Line -> TextInput(label, value as String? ?: "", onChange, help = field.help, problem = problem, multiline = input.multiline)
-        Input.Lines -> TextInput(label, (value as List<String>?).orEmpty().joinToString("\n"), { onChange(if (it.isEmpty()) emptyList() else it.split('\n')) }, help = field.help, problem = problem, multiline = true)
+        is Input.Line -> TextInput(label, value as String? ?: "", onChange, modifier, help = field.help, problem = problem, multiline = input.multiline)
+        Input.Lines -> TextInput(label, (value as List<String>?).orEmpty().joinToString("\n"), { onChange(if (it.isEmpty()) emptyList() else it.split('\n')) }, modifier, help = field.help, problem = problem, multiline = true)
         is Input.Choice -> {
             val all: List<Enum<*>?> = if (input.optional) listOf(null) + input.options else input.options
             Dropdown(label, value as Enum<*>?, all, { it?.let { e -> stringResource(input.label(e)) } ?: stringResource(R.string.not_set) }, onChange, help = field.help)
@@ -69,7 +99,7 @@ fun FieldInput(field: Field, value: Any?, problem: Int?, options: LinkOptions, o
         is Input.Links -> LinksInput(label, (value as List<String>?).orEmpty(), options.of(input.kinds, format), input.many, onChange, field.help, problem,
             onNew = input.kinds.singleOrNull()?.takeIf { it in canAddFromForm }?.let { kind -> { nav.new(kind) } },
         )
-        Input.Timing -> ScheduleInput(label, value as Schedule?, onChange, field.help, problem, forCheckIns = field.key == "checkIn")
+        Input.Timing -> ScheduleInput(label, value as Schedule?, onChange, field.help, problem)
         Input.DecidedBy -> {
             val providers = options.of(listOf(RecordKind.PROVIDER), format)
             val names = providers.toMap()

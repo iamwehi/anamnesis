@@ -2,60 +2,28 @@ import AnamnesisCore
 import SwiftUI
 
 struct MedicinesScreen: View {
-    @State private var isAdding = false
-    @State private var isAddingOneTime = false
-
     private struct Content: Sendable {
         var courses: [CourseView]
         var known: Known
-        var oneTime: [Record]
-        var products: [String: Record]
     }
 
     var body: some View {
-        NavigationStack {
-            Loaded { core in
-                let oneTime = try await core.list(kind: .intake).filter { if case .intake(let intake) = $0.body { intake.course == nil } else { false } }
-                return Content(
-                    courses: try await core.courses(today: Day.string(.now)), known: try await core.sectionKnown(section: .course),
-                    oneTime: Array(oneTime.newestFirst().prefix(20)),
-                    products: Dictionary(try await core.list(kind: .product).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }))
-            } content: { data in
-                List {
-                    if data.courses.isEmpty { SectionAnswer(section: .course, known: data.known) }
-                    group("Taking now", data.courses, .active)
-                    group("Not sure if still taken", data.courses, .unknown)
-                    group("Planned", data.courses, .planned)
-                    group("Paused", data.courses, .paused)
-                    group("Stopped or finished", data.courses, .stopped)
-                    if !data.oneTime.isEmpty {
-                        Section("Taken once") {
-                            ForEach(data.oneTime, id: \.id) { record in
-                                NavigationLink(value: Route.record(record.id)) {
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        if case .intake(let intake) = record.body { Text(data.products[intake.product]?.title ?? record.title) }
-                                        if let subtitle = record.subtitle { Text(subtitle).font(.subheadline).foregroundStyle(.secondary) }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                .insetGroups()
+        Loaded { core in
+            Content(courses: try await core.courses(today: Day.string(.now)), known: try await core.sectionKnown(section: .course))
+        } content: { data in
+            List {
+                if data.courses.isEmpty { SectionAnswer(section: .course, known: data.known) }
+                group("Taking now", data.courses, .active)
+                group("Not sure if still taken", data.courses, .unknown)
+                group("Planned", data.courses, .planned)
+                group("Paused", data.courses, .paused)
+                group("Stopped or finished", data.courses, .stopped)
             }
-            .navigationTitle("Medicines")
-            .routes()
-            .toolbar {
-                ToolbarItem(placement: .primaryAction) {
-                    Menu("Add", systemImage: "plus") {
-                        Button("A medicine you take", systemImage: "pills") { isAdding = true }
-                        Button("Something taken once", systemImage: "1.circle") { isAddingOneTime = true }
-                    }
-                }
-            }
-            .sheet(isPresented: $isAdding) { NewMedicineSheet() }
-            .sheet(isPresented: $isAddingOneTime) { OneTimeSheet() }
+            .insetGroups()
         }
+        .navigationTitle("Medicines")
+        .inlineTitle()
+        .addButton([.medicine])
     }
 
     @ViewBuilder private func group(_ title: LocalizedStringKey, _ courses: [CourseView], _ status: CourseStatus) -> some View {
@@ -78,13 +46,9 @@ extension CourseView {
 
 struct CourseRow: View {
     let view: CourseView
+    var showsBrand = true
 
-    private var instructions: String? {
-        guard let regimen = view.shownRegimen else { return nil }
-        if regimen.change == .pause || regimen.change == .stop { return regimen.effectiveFrom.text }
-        let dose: String? = if let dose = regimen.dose { dose.text } else if case .steps = regimen.schedule?.kind { nil } else { String(localized: "Dose not known") }
-        return [dose, regimen.schedule?.text].compactMap { $0 }.joined(separator: ", ")
-    }
+    private var instructions: String? { view.shownRegimen?.shortText }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -92,7 +56,7 @@ struct CourseRow: View {
                 Text(view.course.title).font(.headline)
                 if view.course.isSensitive { Image(systemName: "lock").font(.caption).foregroundStyle(.secondary).accessibilityLabel("Sensitive") }
             }
-            if case .product(let product) = view.product?.body, let brand = product.brand?.text, brand != view.course.title { Text(brand).font(.subheadline) }
+            if showsBrand, case .product(let product) = view.product?.body, let brand = product.brand?.text, brand != view.course.title { Text(brand).font(.subheadline) }
             if let instructions { Text(instructions).font(.subheadline).foregroundStyle(.secondary) }
         }
         .accessibilityElement(children: .combine)
@@ -107,7 +71,6 @@ struct CourseScreen: View {
     private struct Content: Sendable {
         var view: CourseView
         var linked: [String: Record]
-        var intakes: [Record]
     }
 
     var body: some View {
@@ -116,11 +79,11 @@ struct CourseScreen: View {
             guard let view = try await core.course(id: id, today: Day.string(.now)) else {
                 throw Problem(title: String(localized: "This record is not here"), message: String(localized: "It may have been marked as a mistake or deleted."))
             }
-            let intakes = try await core.list(kind: .intake).filter { if case .intake(let intake) = $0.body { intake.course == id } else { false } }
-            return Content(view: view, linked: try await core.linked([view.course.body] + view.history.map(\.body)), intakes: Array(intakes.newestFirst().prefix(30)))
+            return Content(view: view, linked: try await core.linked([view.course.body] + view.history.map(\.body)))
         } content: { data in
             List {
                 current(data.view)
+                RemindersSection(view: data.view)
                 changes(data.view)
                 Section("What changed, and why") {
                     ForEach(data.view.history.reversed(), id: \.id) { record in
@@ -130,9 +93,6 @@ struct CourseScreen: View {
                     }
                 }
                 Section("About this medicine") { RecordFields(data.view.course.body, linked: data.linked) }
-                if !data.intakes.isEmpty {
-                    Section("Logged doses") { ForEach(data.intakes, id: \.id) { RecordLink(record: $0) } }
-                }
             }
             .insetGroups()
             .navigationTitle(data.view.course.title)
@@ -200,6 +160,7 @@ extension RegimenChange: Identifiable {
     }
 }
 extension Record: Identifiable {}
+extension CourseView: Identifiable { public var id: String { course.envelope.id } }
 
 /// One step in the course: what changed, when, and the reason with its links.
 struct ChangeRow: View {
@@ -277,7 +238,7 @@ struct ChangeSheet: View {
                 }
                 RegimenFields(record: $regimen, fixesChange: true)
             }
-            .formStyle(.grouped)
+            .formStyle(.grouped).scrollDismissesKeyboard(.interactively)
             .environment(checks)
             .navigationTitle(change.action)
             .inlineTitle()
@@ -297,6 +258,7 @@ struct ChangeSheet: View {
 }
 
 struct NewMedicineSheet: View {
+    var onSaved: @MainActor ([Record]) -> Void = { _ in }
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @State private var product = Product(brand: nil, ingredients: [Ingredient(name: Term(""), strength: nil)], form: .tablet, country: nil, category: .unknown)
@@ -330,8 +292,9 @@ struct NewMedicineSheet: View {
                 }
                 SensitiveToggle(isOn: $isSensitive)
             }
-            .formStyle(.grouped)
+            .formStyle(.grouped).scrollDismissesKeyboard(.interactively)
             .environment(checks)
+            .environment(\.isNewRecord, true)
             .navigationTitle("Add a medicine")
             .inlineTitle()
             .toolbar {
@@ -341,7 +304,8 @@ struct NewMedicineSheet: View {
                         guard case .product(let tidied) = RecordBody.product(value: product).tidied else { return }
                         var course = course
                         if case .provider(let id) = regimen.decidedBy { course.startedBy = id }
-                        _ = try await model.core.createAll(drafts: Writing.newMedicine(product: tidied, course: course, regimen: regimen, collection: isSensitive ? .sensitive : .general))
+                        let saved = try await model.core.createAll(drafts: Writing.newMedicine(product: tidied, course: course, regimen: regimen, collection: isSensitive ? .sensitive : .general))
+                        onSaved(saved)
                         dismiss()
                     }
                     .disabled(!RecordBody.product(value: product).isNamed || !checks.isReady || Writing.problem(regimen) != nil)
@@ -349,55 +313,6 @@ struct NewMedicineSheet: View {
             }
         }
         .interactiveDismissDisabled()
-    }
-}
-
-struct OneTimeSheet: View {
-    @Environment(AppModel.self) private var model
-    @Environment(\.dismiss) private var dismiss
-    @State private var existing: String?
-    @State private var product = Product(brand: nil, ingredients: [], form: .tablet, country: nil, category: .unknown)
-    @State private var amount: Quantity?
-    @State private var date = FuzzyDate.minute(.now)
-    @State private var reason = ""
-    @State private var effect: IntakeEffect?
-    @State private var isSensitive = false
-    @State private var checks = FormChecks()
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    ReferenceField("Product", [.product], $existing)
-                } footer: {
-                    if existing == nil { Text("Choose one you used before, or describe it below.") }
-                }
-                if existing == nil { ProductFields(record: $product) }
-                Section {
-                    QuantityField("Amount", $amount, units: ["tablet", "capsule", "mg", "mL", "drop", "puff"])
-                    DateField("When", $date)
-                    LabelledField("Why") { TextField("For example: headache", text: $reason, axis: .vertical) }
-                    OptionalChoicePicker("Effect", $effect)
-                }
-                SensitiveToggle(isOn: $isSensitive)
-            }
-            .formStyle(.grouped)
-            .environment(checks)
-            .navigationTitle("Taken once")
-            .inlineTitle()
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) {
-                    AsyncButton("Save") {
-                        guard case .product(let tidied) = RecordBody.product(value: product).tidied else { return }
-                        _ = try await model.core.createAll(drafts: Writing.oneTime(
-                            product: tidied, existing: existing, amount: amount, at: date, reason: reason, effect: effect, collection: isSensitive ? .sensitive : .general))
-                        dismiss()
-                    }
-                    .disabled((existing == nil && !RecordBody.product(value: product).isNamed) || !checks.isReady)
-                }
-            }
-        }
     }
 }
 

@@ -8,36 +8,55 @@ import Foundation
 public actor DemoCore: HealthCore {
     public struct Failures: Sendable {
         public var isOffline = false
-        public init(isOffline: Bool = false) { self.isOffline = isOffline }
+        /// Signing out everywhere else finds records that no key opens.
+        public var losesRecords = false
+        public var othersMustSignOut = false
+        public var passkey = NewPasskey.opensAtOnce
+        /// To a time before the last "Sign out everywhere else".
+        public var serverRestored = false
+        public init(isOffline: Bool = false, losesRecords: Bool = false, othersMustSignOut: Bool = false, serverRestored: Bool = false, passkey: NewPasskey = .opensAtOnce) {
+            self.isOffline = isOffline
+            self.losesRecords = losesRecords
+            self.othersMustSignOut = othersMustSignOut
+            self.serverRestored = serverRestored
+            self.passkey = passkey
+        }
     }
+    /// When a password manager gives the key of a new passkey.
+    public enum NewPasskey: Sendable { case opensAtOnce, opensAtSignIn, never }
 
     private var session: SessionState
-    private var isComparing = false
-    private var joining: String?
-    private var sessionBeforeJoin = SessionState.noAccount
     private var closing: Int64?
-    private var currentWords = DemoCore.words
-    private var replacement: PendingReplacement?
-    private var move: PendingMove?
-    private var oldAccount = false
-    private var reconnect: Reconnect?
-    private var removed: [Principal] = []
-    private var isWordsCheckDue = false
-    private var passkeyList: [PasskeyInfo] = []
+    /// A new passkey was made, but did not show yet that it can protect the records.
+    private var isUnconfirmed = false
+    private var hasRoom: Bool
+    private var lastPasskey: Date?
+    private var sawUnreadable = false
+    /// The other phones wait.
+    public private(set) var holds = false
+    public private(set) var cancelled = 0
+    private var wasRestored = false
+    private var late: [LateEntry] = []
+    private var older: [OlderFiles] = []
+    private var erased: Set<String> = []
+    /// As if the server was restored from a backup now.
+    public func goBack() { wasRestored = true }
+    /// As if the passkey had been used too long ago.
+    public func forgetPasskey() { lastPasskey = nil }
+    public static let lost = [UnreadableRecord(record: "lost", collection: .sensitive, at: nil, versions: 2)]
+    private let content: DemoContent
     private var versions: [String: [Record]] = [:]
     private var order: [String] = []
     private var suggestions: [Proposal] = []
     private var clashes: [RecordConflict] = []
-    private var people: [Principal]
+    private var people: [Agent] = []
     private var files: [String: [Data]] = [:]
     private var waiting: UInt32 = 0
-    private let failures: Failures
+    private var failures: Failures
     private let now: @Sendable () -> Date
     private let changed: AsyncStream<Void>
     private let signal: AsyncStream<Void>.Continuation
 
-    public static let words = "amber river canoe lantern meadow violin copper basil orbit thunder velvet pillow"
-    public static let newWords = "harbor saffron willow pepper glacier tulip anvil comet marble fable cedar lantern"
     public static let fingerprintWords = "copper willow anchor violet marble otter"
 
     public init(session: SessionState = .ready, content: DemoContent = .sample(), failures: Failures = Failures(), now: @escaping @Sendable () -> Date = { .now }) {
@@ -45,213 +64,200 @@ public actor DemoCore: HealthCore {
         self.failures = failures
         self.now = now
         (changed, signal) = AsyncStream.makeStream(of: Void.self, bufferingPolicy: .bufferingNewest(1))
+        self.content = content
+        hasRoom = !failures.othersMustSignOut
+        // Then the sign-in always finds that the server went back.
+        wasRestored = failures.serverRestored || session == .logChanged
+        if failures.serverRestored { (late, older) = Self.lateContent(content, now()) }
+        if session == .closing { closing = Day.adding(5, to: now()).timestamp }
+        if session != .noAccount { (versions, order, suggestions, clashes, people, files) = Self.load(content) }
+    }
+
+    private static func load(_ content: DemoContent) -> ([String: [Record]], [String], [Proposal], [RecordConflict], [Agent], [String: [Data]]) {
+        var versions: [String: [Record]] = [:], order: [String] = []
         for record in content.records {
             versions[record.envelope.id, default: []].append(record)
             if !order.contains(record.envelope.id) { order.append(record.envelope.id) }
         }
-        suggestions = content.proposals
-        clashes = content.conflicts
-        people = content.principals
-        files = content.files
-        if session == .closing { closing = Day.adding(5, to: now()).timestamp }
-        passkeyList = [
-            PasskeyInfo(id: "demo1", name: "Example password manager", createdAt: Day.adding(-90, to: now()).timestamp, lastUsedAt: Day.adding(-2, to: now()).timestamp, unlocks: true),
-            PasskeyInfo(id: "demo2", name: "Example security key", createdAt: Day.adding(-10, to: now()).timestamp, lastUsedAt: nil, unlocks: false),
-        ]
+        return (versions, order, content.proposals, content.conflicts, content.agents, content.files)
     }
 
-    /// Sets up what a flow starts from.
-    public func prepare(isWordsCheckDue: Bool = false, replacement: PendingReplacement? = nil, move: PendingMove? = nil, reconnects: Bool = false, removed: Bool = false, oldAccount: Bool = false) {
-        self.isWordsCheckDue = isWordsCheckDue
-        self.replacement = replacement
-        self.move = move
-        self.oldAccount = oldAccount
-        if reconnects { reconnect = others() }
-        if removed { self.removed = others().devices }
-    }
+    public func set(isOffline: Bool) { failures.isOffline = isOffline }
+    /// As if this happened on another phone.
+    public func endAccess() { session = .accessEnded; signal.yield() }
 
     nonisolated public func changes() -> AsyncStream<Void> { changed }
 
     private func online() throws { if failures.isOffline { throw AppError.Offline } }
-    private func open() throws { guard ![.noAccount, .signedInLocked].contains(session), !isEmpty else { throw AppError.SignedOut } }
+    private func open() throws { guard session != .noAccount else { throw AppError.SignedOut } }
 
     // MARK: Session
 
     public func state() -> SessionState { session }
-    public func beginSignUp() throws -> PasskeyRequest { try online(); return PasskeyRequest(ceremony: "demo", optionsJson: "{}") }
-    public func finishSignUp(ceremony: String, credentialJson: String) -> NewAccount {
-        session = .ready
-        return NewAccount(recoveryWords: Self.words, fingerprint: Self.fingerprintWords)
+    private static let request = PasskeyRequest(ceremony: "demo", optionsJson: "{}")
+    private func fresh() throws {
+        guard let lastPasskey, now().timeIntervalSince(lastPasskey) < 300 else { throw AppError.PasskeyNeeded }
     }
-    public func beginSignIn() throws -> PasskeyRequest { try online(); return PasskeyRequest(ceremony: "demo", optionsJson: "{}") }
-    public func finishSignIn(ceremony: String, credentialJson: String) -> SessionState { session = .signedInLocked; return session }
-    public func beginAddPasskey() throws -> PasskeyRequest { try online(); return PasskeyRequest(ceremony: "demo", optionsJson: "{}") }
-    public func finishAddPasskey(ceremony: String, credentialJson: String) -> Bool { true }
-    public func unlockWithRecovery(words: String) throws {
-        try check(words)
-        session = .ready
-    }
-    public func fingerprint() -> String? { session == .ready || isComparing ? Self.fingerprintWords : nil }
-    public func passkeys() throws -> [PasskeyInfo] { try online(); return passkeyList }
-    public func removePasskey(id: String) throws { try online(); passkeyList.removeAll { $0.id == id }; signal.yield() }
-
-    private func check(_ words: String) throws {
-        guard words == currentWords else { throw AppError.Refused(message: "These words do not open this account.") }
-    }
-    private func others() -> Reconnect {
-        Reconnect(devices: people.filter { !$0.isAgent && !$0.isThisDevice }, agents: people.filter { $0.isAgent && !$0.ended })
-    }
-
-    // MARK: A stolen device, a deletion, new words
-
-    public func closingDate() -> Int64? { session == .closing ? closing : nil }
-    public func cancelDeletion(words: String) throws { try online(); try check(words); session = .ready; closing = nil; isEmpty = false; signal.yield() }
-    public func deleteAccountNow(words: String) throws { try online(); try check(words); erase(); signal.yield() }
-
-    public func beginKeyReplacement(oldWords: String) throws -> String {
-        try online()
-        try check(oldWords)
-        session = .frozen
-        replacement = PendingReplacement(newWords: Self.newWords, sent: false)
-        signal.yield()
-        return Self.newWords
-    }
-    public func pendingKeyReplacement() -> PendingReplacement? { replacement }
-    public func finishKeyReplacement() throws -> Reconnect {
-        guard let pending = replacement else { throw AppError.Refused(message: "Another device replaced the keys first.") }
-        replacement?.sent = true
-        try online()
-        let gone = others()
-        removed = gone.devices
-        people.removeAll { !$0.isThisDevice }
-        passkeyList = []
-        currentWords = pending.newWords
-        replacement = nil
-        reconnect = gone
-        session = .ready
-        signal.yield()
-        return gone
-    }
-    public func cancelKeyReplacement() throws {
-        guard replacement?.sent != true else { throw AppError.Refused(message: "The keys may be replaced already.") }
-        try online()
-        replacement = nil
-        session = .ready
-        signal.yield()
-    }
-    public func toReconnect() -> Reconnect? { reconnect }
-    public func reconnectDone() { reconnect = nil; signal.yield() }
-    public func removedDevices() -> [Principal] { removed }
-    public func changesBy(principal: String, since: Int64) throws -> [ReviewItem] {
-        try open()
-        guard removed.contains(where: { $0.id == principal }) else { return [] }
-        var items = order.compactMap { versions[$0] }.filter { $0.count > 1 }.map { all in
-            ReviewItem(record: all[0].id, at: all.last?.envelope.recordedAt, change: .wrote(version: all[all.count - 1], before: all[all.count - 2], current: true))
+    private func made() throws -> PasskeyStep {
+        switch failures.passkey {
+        case .opensAtOnce: return .done
+        case .opensAtSignIn:
+            isUnconfirmed.toggle()
+            return isUnconfirmed ? .confirm(request: Self.request) : .done
+        case .never: throw AppError.PasskeyUnsuitable
         }
-        if let first = order.compactMap(fact).first {
-            items.append(ReviewItem(record: first.id, at: first.envelope.recordedAt, change: .wrote(version: first, before: nil, current: true)))
+    }
+
+    public func beginSignUp() throws -> PasskeyRequest { try online(); return Self.request }
+    /// A new account is empty.
+    public func finishSignUp(ceremony: String, credentialJson: String) throws -> PasskeyStep {
+        let step = try made()
+        if case .done = step { lastPasskey = now(); session = .ready }
+        return step
+    }
+    public func beginSignIn() throws -> PasskeyRequest { try online(); return Self.request }
+    public func finishSignIn(ceremony: String, credentialJson: String) throws -> SessionState {
+        lastPasskey = now()
+        guard !wasRestored else { throw AppError.ServerRestored }
+        if session == .noAccount {
+            guard hasRoom else { throw AppError.OthersMustSignOut(message: "Too many phones use this account.") }
+            (versions, order, suggestions, clashes, people, files) = Self.load(content)
         }
-        items.append(ReviewItem(record: DemoContent.id(), at: now().timestamp, change: .deleted))
-        return items
-    }
-    public func restoreVersion(record: String, versionId: String, baseVersionId: String) throws -> Record {
-        try open()
-        guard let all = versions[record], let last = all.last, last.envelope.versionId == baseVersionId else { throw AppError.Conflict }
-        guard let old = all.first(where: { $0.envelope.versionId == versionId }) else { throw AppError.Refused(message: "This version is not known.") }
-        let restored = next(last, old.body, note: old.envelope.note)
-        append(restored)
+        if session != .closing { session = .ready }
         signal.yield()
-        return restored
+        return session
     }
-
-    public func beginMove() throws -> PasskeyRequest { try online(); return PasskeyRequest(ceremony: "demo", optionsJson: "{}") }
-    public func finishMoveSignUp(ceremony: String, credentialJson: String) -> NewAccount {
-        move = PendingMove(newWords: Self.newWords)
-        return NewAccount(recoveryWords: Self.newWords, fingerprint: Self.fingerprintWords)
+    public func beginAddPasskey() throws -> PasskeyRequest { try online(); try fresh(); return Self.request }
+    public func finishAddPasskey(ceremony: String, credentialJson: String) throws -> PasskeyStep {
+        guard !wasRestored else { throw AppError.ServerRestored }
+        return try made()
     }
-    public func pendingMove() -> PendingMove? { move }
-    public func runMove(progress: @escaping @Sendable (Int, Int) -> Void) async throws -> MoveResult {
-        guard move != nil else { throw AppError.Refused(message: "No move was started.") }
-        move = PendingMove(newWords: nil)
+    public func checkSignOutEverywhereElse() throws -> [UnreadableRecord] {
         try online()
-        for done in 0...20 { progress(done, 20); try await Task.sleep(for: .milliseconds(100)) }
-        let gone = others()
-        people.removeAll { !$0.isThisDevice }
-        currentWords = Self.newWords
-        move = nil
-        oldAccount = true
-        reconnect = gone
+        try fresh()
+        sawUnreadable = true
+        holds = true
+        return failures.losesRecords ? Self.lost : []
+    }
+    public func cancelSignOutEverywhereElse() throws { holds = false; cancelled += 1 }
+    public func unreadableRecords() -> [UnreadableRecord] { failures.losesRecords ? Self.lost.filter { !erased.contains($0.record) } : [] }
+    /// Something new from an agent, and a record that was marked as a mistake.
+    private static func lateContent(_ content: DemoContent, _ now: Date) -> ([LateEntry], [OlderFiles]) {
+        let new = DemoContent.record(.allergy(value: Allergy(substance: Term("Substance Y"), kind: .allergy, reaction: nil, severity: .moderate, certainty: .confirmed, firstSeen: nil, status: .active)), at: now)
+        var late = [LateEntry(entry: new, current: nil, agentName: "Old assistant", at: now.timestamp)]
+        if let current = content.records.first(where: { $0.kind == .condition }) {
+            var entry = current
+            entry.envelope.versionId = DemoContent.id()
+            entry.envelope.version += 1
+            entry.envelope.state = .enteredInError
+            late.append(LateEntry(entry: entry, current: current, agentName: nil, at: now.timestamp))
+        }
+        // Another text and another page under a document that the user has.
+        if let current = content.records.first(where: { $0.kind == .document && content.files[$0.id] != nil }), case .document(var document) = current.body {
+            var entry = current
+            document.title = "Changed letter"
+            document.files = [FileRef(blobId: DemoContent.id(), sha256: "", mediaType: "image/png", size: 4)]
+            entry.body = .document(value: document)
+            entry.envelope.versionId = DemoContent.id()
+            entry.envelope.version += 1
+            late.append(LateEntry(entry: entry, current: current, agentName: nil, at: now.timestamp))
+        }
+        return (late, [OlderFiles(document: "scan", title: "Scan", files: 20, bytes: 3_000_000)])
+    }
+    /// Known only after the old access has ended.
+    public func lateEntries() -> [LateEntry] { wasRestored ? [] : late }
+    private func lateIndex(_ versionId: String) throws -> Int {
+        guard let index = lateEntries().firstIndex(where: { $0.entry.envelope.versionId == versionId }) else { throw AppError.Conflict }
+        return index
+    }
+    public func add(late entry: LateEntry) { late.append(entry) }
+    private var behind: [String: LateEntry] = [:]
+    /// An older entry of the same record that comes up when this one is gone.
+    public func whenDecided(_ versionId: String, show older: LateEntry) { behind[versionId] = older }
+    public static let latePage = Data("late".utf8)
+    public func lateEntryFile(versionId: String, index: UInt32) throws -> Data {
+        _ = try lateIndex(versionId)
+        return Self.latePage
+    }
+    public func keepLateEntry(versionId: String) throws -> Record {
+        let index = try lateIndex(versionId), others = Set(late.filter { $0.current == nil }.map(\.entry.id))
+        guard !RecordText(late[index].entry.body).links.contains(where: { others.contains($0.target) }) else { throw AppError.Refused(message: "Another record comes first.") }
+        let entry = late.remove(at: index).entry
+        let record = next(entry, entry.body, note: entry.envelope.note, state: entry.envelope.state)
+        append(record)
         signal.yield()
-        return MoveResult(reconnect: gone, missingFiles: [])
+        return record
     }
-    public func abandonMove() { move = nil; signal.yield() }
-    public func hasOldAccount() -> Bool { oldAccount }
-    public func deleteOldAccount() throws -> Int64 { try online(); oldAccount = false; signal.yield(); return Day.adding(7, to: now()).timestamp }
-    public func forgetOldAccount() { oldAccount = false; signal.yield() }
-
-    public func wordsCheckDue(now: Int64) -> Bool { isWordsCheckDue }
-    public func checkWords(words: String) -> Bool {
-        guard words == currentWords else { return false }
-        isWordsCheckDue = false
-        return true
-    }
-    public func snoozeWordsCheck(now: Int64) { isWordsCheckDue = false }
-    public func signOutAndErase() { erase() }
-    public func deleteAccount() throws -> Int64 {
+    public func discardLateEntry(versionId: String) throws {
         try online()
-        // A locked device never had the records.
-        isEmpty = session == .signedInLocked
-        session = .closing
-        closing = Day.adding(7, to: now()).timestamp
+        late.remove(at: try lateIndex(versionId))
+        if let older = behind.removeValue(forKey: versionId) { late.append(older) }
         signal.yield()
-        return closing!
     }
-    private var isEmpty = false
-    private func erase() {
-        isEmpty = false
+    public func olderFiles() throws -> [OlderFiles] { try online(); return older }
+    public func deleteOlderFiles(document: String) throws { try online(); older.removeAll { $0.document == document } }
+    public func signOutEverywhereElse() throws {
+        try online()
+        try fresh()
+        holds = false
+        wasRestored = false
+        guard !failures.losesRecords || sawUnreadable else { throw AppError.Refused(message: "Some records would become unreadable. Look at them first.") }
+        for index in people.indices { people[index].ended = true }
+        if session == .noAccount { (versions, order, suggestions, clashes, people, files) = Self.load(content) }
+        hasRoom = true
+        session = .ready
+        signal.yield()
+    }
+    public func signOut(loseUnsent: Bool) throws {
+        if !loseUnsent { try online() }
         session = .noAccount
-        isComparing = false
+        lastPasskey = nil
         versions = [:]
         order = []
         suggestions = []
         clashes = []
+        people = []
+        waiting = 0
     }
+    public func deleteAccount() throws -> Int64 {
+        try online()
+        try fresh()
+        session = .closing
+        let date = Day.adding(7, to: now()).timestamp
+        closing = date
+        signal.yield()
+        return date
+    }
+    public func keepAccount() throws {
+        try online()
+        try fresh()
+        session = .ready
+        closing = nil
+        signal.yield()
+    }
+    public func closingDate() -> Int64? { session == .closing ? closing : nil }
 
-    public func beginJoin() throws -> String { try online(); sessionBeforeJoin = session; joining = "DEMO-0000-DEMO-0000"; return joining! }
-    public func joinToConfirm() -> String? { isComparing ? Self.fingerprintWords : nil }
-    public func pendingJoin() -> String? { joining }
-    public func cancelJoin() {
-        joining = nil
-        if isComparing { isComparing = false; session = sessionBeforeJoin; signal.yield() }
-    }
-    public func waitForJoin() async throws {
-        try await Task.sleep(for: .seconds(3))
-        guard joining != nil else { throw AppError.Refused(message: "The request was cancelled.") }
-        joining = nil
-        if session == .noAccount { session = .signedInLocked }
-        isComparing = true
-    }
-    public func confirmJoin() { isComparing = false; session = .ready }
+    public func fingerprint() -> String? { session == .noAccount ? nil : Self.fingerprintWords }
     public func previewPairing(code: String) throws -> PairingPreview {
         try online()
         guard code.count >= 4 else { throw AppError.Refused(message: "This code is not known.") }
-        return PairingPreview(pairing: "demo", isAgent: !code.uppercased().hasPrefix("D"), name: code.uppercased().hasPrefix("D") ? "Example tablet" : "Example assistant", code: code)
+        return PairingPreview(pairing: "demo", name: "Example assistant", code: code)
     }
     public func approvePairing(pairing: String, grants: [AgentGrant], expiresAt: Int64?) {
-        people.append(Principal(id: DemoContent.id(), name: grants.isEmpty ? "Example tablet" : "Example assistant", isAgent: !grants.isEmpty, isThisDevice: false, grants: grants, issuedAt: now().timestamp, expiresAt: expiresAt, ended: false))
+        people.append(Agent(id: DemoContent.id(), name: "Example assistant", grants: grants, issuedAt: now().timestamp, expiresAt: expiresAt, ended: false))
         signal.yield()
     }
     public func declinePairing(pairing: String) {}
-    public func principals() -> [Principal] { people }
-    public func revoke(principal: String) throws {
+    public func agents() -> [Agent] { people }
+    public func endAgentAccess(agent: String) throws {
         try online()
-        guard let index = people.firstIndex(where: { $0.id == principal }) else { return }
-        // Agents stay listed, devices go.
-        if people[index].isAgent { people[index].ended = true } else { people.remove(at: index) }
+        guard let index = people.firstIndex(where: { $0.id == agent }) else { return }
+        people[index].ended = true
         signal.yield()
     }
 
-    public func sync() throws -> SyncStatus { try online(); waiting = 0; return syncStatus() }
+    public private(set) var syncs = 0
+    public func sync() throws -> SyncStatus { try online(); syncs += 1; waiting = 0; return syncStatus() }
     public func syncStatus() -> SyncStatus {
         SyncStatus(lastSynced: failures.isOffline ? nil : now().timestamp, waiting: waiting, conflicts: UInt32(clashes.count), problem: nil)
     }
@@ -292,6 +298,7 @@ public actor DemoCore: HealthCore {
         switch body {
         case .regimen(var r): r.course = real(r.course); r.product = r.product.map(real); return .regimen(value: r)
         case .intake(var r): r.product = real(r.product); r.course = r.course.map(real); return .intake(value: r)
+        case .symptomEntry(var r): r.symptom = real(r.symptom); return .symptomEntry(value: r)
         default: return body
         }
     }
@@ -331,6 +338,7 @@ public actor DemoCore: HealthCore {
     }
     public func deleteForever(id: String) throws {
         try online()
+        erased.insert(id)
         versions[id] = nil
         order.removeAll { $0 == id }
         signal.yield()
@@ -402,42 +410,6 @@ public actor DemoCore: HealthCore {
 
     public func courses(today: String) throws -> [CourseView] { try list(kind: .course).compactMap { try course(id: $0.id, today: today) } }
 
-    public func dosesForDay(day: String, timeZone: String, now: Int64) throws -> [PlannedDose] {
-        let zone = TimeZone(identifier: timeZone) ?? .current
-        guard let start = Day.date(day, zone: zone) else { return [] }
-        let intakes = try list(kind: .intake)
-        var doses: [PlannedDose] = []
-        for view in try courses(today: day) where view.status == .active {
-            guard let current = view.current, case .regimen(let regimen) = current.body, case .daily(let times, let meals)? = regimen.schedule?.kind else { continue }
-            let hours = times + meals.map { [.breakfast: "08:00", .lunch: "12:00", .dinner: "18:00", .bedtime: "22:00"][$0]! }
-            for time in hours {
-                guard let hour = Double(time.prefix(2)), let minute = Double(time.suffix(2)) else { continue }
-                let planned = start.addingTimeInterval(hour * 3600 + minute * 60).timestamp
-                let found = intakes.first { if case .intake(let r) = $0.body { r.plannedFor == planned && r.regimen == current.id } else { false } }
-                var state = planned > now ? DoseState.upcoming : .notLogged
-                if case .intake(let intake)? = found?.body {
-                    state = switch intake.status { case .taken: .taken; case .partlyTaken: .partlyTaken; case .skipped: .skipped }
-                }
-                doses.append(PlannedDose(course: view.course.id, regimen: current.id, product: regimen.product, name: view.course.title, plannedFor: planned, approximate: times.isEmpty, dose: regimen.dose, state: state, intake: found?.id))
-            }
-        }
-        return doses.sorted { ($0.plannedFor, $0.name) < ($1.plannedFor, $1.name) }
-    }
-
-    /// Daily check-ins at set times only. The real core knows every schedule.
-    public func checkInsForDay(day: String, timeZone: String, now: Int64) throws -> [CheckIn] {
-        guard let start = Day.date(day, zone: TimeZone(identifier: timeZone) ?? .current) else { return [] }
-        let entries = try list(kind: .symptomEntry)
-        return try list(kind: .symptom).flatMap { record -> [CheckIn] in
-            guard case .symptom(let symptom) = record.body, symptom.ended == nil, case .daily(let times, _)? = symptom.checkIn?.kind else { return [] }
-            let logged = entries.contains { if case .symptomEntry(let e) = $0.body { e.symptom == record.id && e.happenedAt.start?.prefix(10) == day[...] } else { false } }
-            return times.compactMap { time in
-                guard let hour = Double(time.prefix(2)), let minute = Double(time.suffix(2)) else { return nil }
-                return CheckIn(symptom: record.id, name: symptom.name.text, plannedFor: start.addingTimeInterval(hour * 3600 + minute * 60).timestamp, approximate: false, logged: logged)
-            }
-        }
-    }
-
     public func symptomStats(symptom: String, from: String, to: String) throws -> SymptomStats {
         let entries = try list(kind: .symptomEntry).compactMap { record -> (String, UInt8)? in
             guard case .symptomEntry(let entry) = record.body, entry.symptom == symptom, let severity = entry.severity, let start = entry.happenedAt.start,
@@ -462,7 +434,7 @@ public actor DemoCore: HealthCore {
             if records.isEmpty { return try sectionKnown(section: kind) == .noneKnown ? "None known" : "Unknown: never asked" }
             return records.map { "- **\($0.title)**" + ($0.subtitle.map { ", " + $0 } ?? "") }.joined(separator: "\n")
         }
-        return try "# Health summary\n\nInvented data, \(today)\n\n## Allergies\n\n\(lines(.allergy))\n\n## Medicines\n\n\(lines(.course))\n\n## Conditions\n\n\(lines(.condition))\n\n## Vaccinations\n\n\(lines(.vaccination))"
+        return try "# Health summary\n\nInvented data, \(today)\n\n## Allergies\n\n\(lines(.allergy))\n\n## Medicines\n\n\(lines(.course))\n\n## Conditions\n\n\(lines(.condition))\n\n## Symptoms\n\n\(lines(.symptom))\n\n## Vaccinations\n\n\(lines(.vaccination))"
     }
     public func exportIpsFor(now: Int64, patient: IpsPatient) -> String { "{\"resourceType\":\"Bundle\",\"type\":\"document\"}" }
 
@@ -481,21 +453,21 @@ public actor DemoCore: HealthCore {
     public func scan(files: [ScanFile], collection: RecordCollection) async throws -> ScanOutcome {
         try online()
         try await Task.sleep(for: .seconds(1))
-        let document = try attachDocument(title: "Example scan", kind: "prescription", collection: collection, files: files)
+        let document = try attachDocument(title: "Prescription from Example Clinic", kind: "Prescription", collection: collection, files: files)
         let found = DemoContent.scanned(document: document, at: now())
         suggestions += found
         signal.yield()
-        return ScanOutcome(document: document, proposals: found.map(\.proposed.id), unreadable: ["The dose of the second medicine is smudged."])
+        return ScanOutcome(document: document, proposals: found.map(\.proposed.id), unreadable: [])
     }
-    public func ask(question: String, includeSensitive: Bool) async throws -> Answer {
-        try online()
-        try await Task.sleep(for: .seconds(1))
-        guard question.localizedCaseInsensitiveContains("dose") else {
-            return Answer(text: "The records do not say.", cites: [], complete: true, supported: false)
-        }
-        let cites = try list(kind: .regimen).suffix(1) + list(kind: .symptom).prefix(1)
-        return Answer(text: "Your dose of **Medicine A** was lowered from 20 mg to 10 mg after you reported dizziness.\n\nThe change was decided by Dr Example on the phone.", cites: cites.map(\.id), complete: true, supported: true)
+    /// Lives as long as this core, like the encrypted chats of the real one.
+    public nonisolated var chat: (any ChatCore)? { chatStore.value(self) }
+    private nonisolated let chatStore = ChatStore()
+    private final class ChatStore: @unchecked Sendable {
+        private let lock = NSLock()
+        private var made: DemoChat?
+        func value(_ core: DemoCore) -> DemoChat { lock.withLock { let chat = made ?? DemoChat(core, delay: .milliseconds(700)); made = chat; return chat } }
     }
+    var isOffline: Bool { failures.isOffline }
     public func visitSummary(appointment: String?, includeSensitive: Bool) async throws -> Answer {
         try online()
         return Answer(text: "## Since the last visit\n\n- Medicine A was lowered to 10 mg\n- Dizziness was logged on most days", cites: try list(kind: .course).map(\.id), complete: true, supported: true)

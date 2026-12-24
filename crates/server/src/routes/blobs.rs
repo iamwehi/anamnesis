@@ -1,9 +1,11 @@
-//! Encrypted files. A blob never changes: a new content needs a new ID.
+//! Encrypted files. A blob never changes: a new content needs a new ID. Only one under a lost key,
+//! which nobody can open any more, is replaced when a device uploads it again.
 use crate::{
     auth::Caller,
     error::{AppError, AppResult},
     gate::Lane,
     maintenance,
+    routes::deleted_blobs,
     state::AppState,
     util::{ApiQuery, MINUTE, check_collection, check_id, now_ms, random_id},
 };
@@ -17,16 +19,29 @@ use futures_util::StreamExt;
 use object_store::{ObjectStoreExt, buffered::BufWriter, path::Path as ObjectPath};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
+use sqlx::{FromRow, PgConnection};
 use tokio::io::AsyncWriteExt;
 
 pub const MAX_BLOB: i64 = 64 * 1024 * 1024;
 /// Longer than the route's time limit. After this an upload is over, however it ended.
 const UPLOAD_ENDS: i64 = 30 * MINUTE;
+/// Whoever signs everyone else out lists the files that stay, so the list must have an end.
+const MAX_LIVE: i64 = 50_000;
 const PART: usize = 8 * 1024 * 1024;
 
 #[derive(Deserialize)]
 pub struct BlobQuery {
+    pub collection: String,
+}
+#[derive(Deserialize)]
+pub struct PutQuery {
     collection: String,
+    /// The document. When it is deleted for good, its files go too. The first upload settles it, so
+    /// a thief cannot tie a file to another record later.
+    record: Option<String>,
+    /// Of the collection key that the file is sealed with. So a new device sees which files are under
+    /// a key that nobody has any more. The server cannot check it.
+    key_version: u32,
 }
 
 fn store_failed(error: impl std::fmt::Display) -> AppError {
@@ -39,12 +54,16 @@ pub async fn put(
     State(state): State<AppState>,
     caller: Caller,
     Path(id): Path<String>,
-    ApiQuery(query): ApiQuery<BlobQuery>,
+    ApiQuery(query): ApiQuery<PutQuery>,
     body: Body,
 ) -> AppResult<StatusCode> {
     caller.device()?;
     check_id(&id)?;
     check_collection(&query.collection)?;
+    if let Some(record) = &query.record {
+        check_id(record)?;
+    }
+    check_key_version(&state, &caller, &query).await?;
     // From Content-Length; hyper then holds the client to it.
     let size = body.size_hint().exact().ok_or_else(|| {
         AppError::new(
@@ -66,7 +85,7 @@ pub async fn put(
     reserve(&state, &caller, &id, &key, size).await?;
     let stored = upload(&state, &key, size, body).await;
     let result = match stored {
-        Ok(sha256) => commit(&state, &caller, &id, &query.collection, &key, size, &sha256).await,
+        Ok(sha256) => commit(&state, &caller, &id, &query, &key, size, &sha256).await,
         Err(error) => Err(error),
     };
     if !matches!(result, Ok(true)) {
@@ -80,6 +99,30 @@ pub async fn put(
         maintenance::collect_garbage(&state).await;
     }
     result.map(|_| StatusCode::NO_CONTENT)
+}
+
+async fn check_key_version(state: &AppState, caller: &Caller, query: &PutQuery) -> AppResult<()> {
+    let (_slot, mut tx) = caller.read(state).await?;
+    check_known_version(&mut tx, caller, query).await
+}
+/// A lost version has no account copy.
+async fn check_known_version(
+    db: &mut PgConnection,
+    caller: &Caller,
+    query: &PutQuery,
+) -> AppResult<()> {
+    sqlx::query(
+        "SELECT 1 FROM account_keys WHERE account = $1 AND collection = $2 AND key_version = $3",
+    )
+    .bind(&caller.account)
+    .bind(&query.collection)
+    .bind(i64::from(query.key_version))
+    .fetch_optional(db)
+    .await?
+    .map(|_| ())
+    .ok_or_else(|| {
+        AppError::bad_request("bad_key_version", "the collection has no such key version")
+    })
 }
 
 fn storage_full() -> AppError {
@@ -105,21 +148,27 @@ async fn reserve(
 ) -> AppResult<()> {
     let (_slot, mut tx, account) = caller.write(state).await?;
     let now = now_ms();
-    let (existing, reserved): (Option<i64>, i64) = sqlx::query_as(
-        "SELECT (SELECT size FROM blobs WHERE account = $1 AND id = $2),
-                (SELECT coalesce(sum(size), 0)::bigint FROM blob_garbage WHERE account = $1 AND delete_after > $3)",
+    // A deleted one that is still kept needs room again. Its ID is taken all the same.
+    let old = stored(&mut tx, &caller.account, id).await?;
+    let (reserved, count): (i64, i64) = sqlx::query_as(
+        "SELECT (SELECT coalesce(sum(size), 0)::bigint FROM blob_garbage WHERE account = $1 AND delete_after > $2),
+                (SELECT count(*) FROM blobs WHERE account = $1 AND erase_at IS NULL)",
     )
     .bind(&caller.account)
-    .bind(id)
     .bind(now)
     .fetch_one(&mut *tx)
     .await?;
-    if existing.is_some_and(|existing| existing != size) {
-        return Err(blob_exists());
-    }
-    // A repeated upload needs no room of its own, but still counts towards those under way.
-    let added = if existing.is_some() { 0 } else { size };
-    if account.stored_bytes + reserved + added > state.config.account_storage_bytes {
+    let live = old.as_ref().is_some_and(|old| old.live);
+    let added = match &old {
+        Some(old) if old.lost => size - if live { old.size } else { 0 },
+        Some(old) if old.size != size => return Err(blob_exists()),
+        // A repeated upload needs no room of its own, but still counts towards those under way.
+        _ if live => 0,
+        _ => size,
+    };
+    if account.stored_bytes + reserved + added > state.config.account_storage_bytes
+        || (!live && count >= MAX_LIVE)
+    {
         return Err(storage_full());
     }
     sqlx::query("INSERT INTO blob_garbage (object_key, delete_after, account, size) VALUES ($1, $2, $3, $4)")
@@ -163,35 +212,91 @@ async fn upload(state: &AppState, key: &str, size: i64, body: Body) -> AppResult
     Err(failure)
 }
 
+#[derive(FromRow)]
+struct Stored {
+    collection: String,
+    size: i64,
+    sha256: Vec<u8>,
+    live: bool,
+    /// Under a key version that nobody can open, as its uploader said.
+    lost: bool,
+}
+async fn stored(db: &mut PgConnection, account: &str, id: &str) -> AppResult<Option<Stored>> {
+    let blob = sqlx::query_as(
+        "SELECT collection, size, sha256, erase_at IS NULL AS live,
+                NOT EXISTS (SELECT 1 FROM account_keys k WHERE k.account = b.account
+                            AND k.collection = b.collection AND k.key_version = b.key_version) AS lost
+         FROM blobs b WHERE account = $1 AND id = $2",
+    )
+    .bind(account)
+    .bind(id)
+    .fetch_optional(db)
+    .await?;
+    Ok(blob)
+}
+
 /// True if the new object is now in use.
 async fn commit(
     state: &AppState,
     caller: &Caller,
     id: &str,
-    collection: &str,
+    query: &PutQuery,
     key: &str,
     size: i64,
     sha256: &[u8],
 ) -> AppResult<bool> {
-    let (_slot, mut tx, account) = caller.write(state).await?;
-    let known: Option<(bool,)> = sqlx::query_as(
-        "SELECT collection = $3 AND sha256 = $4 FROM blobs WHERE account = $1 AND id = $2",
-    )
-    .bind(&caller.account)
-    .bind(id)
-    .bind(collection)
-    .bind(sha256)
-    .fetch_optional(&mut *tx)
-    .await?;
-    match known {
-        Some((true,)) => return Ok(false),
-        Some((false,)) => {
+    let (_slot, mut tx, mut account) = caller.write(state).await?;
+    let purged =
+        sqlx::query("SELECT 1 FROM records WHERE account = $1 AND record = $2 AND deleted")
+            .bind(&caller.account)
+            .bind(&query.record)
+            .fetch_optional(&mut *tx)
+            .await?;
+    if purged.is_some() {
+        return Err(AppError::conflict(
+            "record_deleted",
+            "the file's document was deleted for good",
+        ));
+    }
+    // The key can have been given up since the upload began.
+    check_known_version(&mut tx, caller, query).await?;
+    let mut old = stored(&mut tx, &caller.account, id).await?;
+    if let Some(lost) = old.take_if(|old| old.lost) {
+        sqlx::query(
+            "WITH gone AS (DELETE FROM blobs WHERE account = $1 AND id = $2 RETURNING object_key)
+             INSERT INTO blob_garbage (object_key, delete_after) SELECT object_key, 0 FROM gone",
+        )
+        .bind(&caller.account)
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+        if lost.live {
+            add_stored_bytes(&mut tx, &caller.account, -lost.size).await?;
+            account.stored_bytes -= lost.size;
+        }
+    }
+    if let Some(old) = &old {
+        if old.collection != query.collection || old.sha256 != sha256 {
             return Err(blob_exists());
         }
-        None => {}
+        if old.live {
+            return Ok(false);
+        }
     }
-    if account.stored_bytes + size > state.config.account_storage_bytes {
+    // Again, because parallel uploads each found room for themselves.
+    let (count,): (i64,) =
+        sqlx::query_as("SELECT count(*) FROM blobs WHERE account = $1 AND erase_at IS NULL")
+            .bind(&caller.account)
+            .fetch_one(&mut *tx)
+            .await?;
+    if account.stored_bytes + size > state.config.account_storage_bytes || count >= MAX_LIVE {
         return Err(storage_full());
+    }
+    if old.is_some() {
+        // The same file, deleted but still kept. The new object is not needed.
+        deleted_blobs::make_live(&mut tx, &caller.account, id).await?;
+        tx.commit().await?;
+        return Ok(false);
     }
     let listed = sqlx::query("DELETE FROM blob_garbage WHERE object_key = $1")
         .bind(key)
@@ -206,16 +311,17 @@ async fn commit(
         ));
     }
     sqlx::query(
-        "INSERT INTO blobs (account, id, collection, size, sha256, object_key, created_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7)",
+        "INSERT INTO blobs (account, id, collection, size, sha256, object_key, record, key_version)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
     )
     .bind(&caller.account)
     .bind(id)
-    .bind(collection)
+    .bind(&query.collection)
     .bind(size)
     .bind(sha256)
     .bind(key)
-    .bind(now_ms())
+    .bind(&query.record)
+    .bind(i64::from(query.key_version))
     .execute(&mut *tx)
     .await?;
     add_stored_bytes(&mut tx, &caller.account, size).await?;
@@ -223,7 +329,7 @@ async fn commit(
     Ok(true)
 }
 
-async fn add_stored_bytes(db: &mut sqlx::PgConnection, account: &str, bytes: i64) -> AppResult<()> {
+pub async fn add_stored_bytes(db: &mut PgConnection, account: &str, bytes: i64) -> AppResult<()> {
     sqlx::query("UPDATE accounts SET stored_bytes = stored_bytes + $2 WHERE id = $1")
         .bind(account)
         .bind(bytes)
@@ -238,7 +344,8 @@ pub async fn get(
     Path(id): Path<String>,
     ApiQuery(query): ApiQuery<BlobQuery>,
 ) -> AppResult<Response> {
-    if !caller.device_or_agent()?.may_read(&query.collection) {
+    // A passkey session can read everything else too.
+    if caller.passkey().is_err() && !caller.device_or_agent()?.may_read(&query.collection) {
         return Err(AppError::forbidden(
             "not_granted",
             "this collection was not granted",
@@ -246,7 +353,7 @@ pub async fn get(
     }
     let (slot, mut tx) = caller.read(&state).await?;
     let (key, size): (String, i64) = sqlx::query_as(
-        "SELECT object_key, size FROM blobs WHERE account = $1 AND id = $2 AND collection = $3",
+        "SELECT object_key, size FROM blobs WHERE account = $1 AND id = $2 AND collection = $3 AND erase_at IS NULL",
     )
     .bind(&caller.account)
     .bind(&id)
@@ -270,33 +377,4 @@ pub async fn get(
         (header::CONTENT_LENGTH, size.to_string()),
     ];
     Ok((headers, Body::from_stream(stream)).into_response())
-}
-
-pub async fn delete(
-    State(state): State<AppState>,
-    caller: Caller,
-    Path(id): Path<String>,
-    ApiQuery(query): ApiQuery<BlobQuery>,
-) -> AppResult<StatusCode> {
-    caller.device()?;
-    let (slot, mut tx, _) = caller.write(&state).await?;
-    let gone: Option<(String, i64)> = sqlx::query_as(
-        "DELETE FROM blobs WHERE account = $1 AND id = $2 AND collection = $3 RETURNING object_key, size",
-    )
-    .bind(&caller.account)
-    .bind(&id)
-    .bind(&query.collection)
-    .fetch_optional(&mut *tx)
-    .await?;
-    if let Some((key, size)) = gone {
-        sqlx::query("INSERT INTO blob_garbage (object_key, delete_after) VALUES ($1, 0)")
-            .bind(key)
-            .execute(&mut *tx)
-            .await?;
-        add_stored_bytes(&mut tx, &caller.account, -size).await?;
-    }
-    tx.commit().await?;
-    drop(slot);
-    maintenance::collect_garbage(&state).await;
-    Ok(StatusCode::NO_CONTENT)
 }

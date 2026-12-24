@@ -1,12 +1,24 @@
 //! Rules 15 and 16, for whoever turns readings into daily summaries.
+use super::dates;
 use crate::model::*;
 
 /// Below this share of the day, a summary is marked as having little data.
 pub const LOW_COVERAGE_PERCENT: u8 = 50;
 
-/// Rule 16: show this day as marked, and never fill it in.
+/// Rule 16: show this day as marked, and never fill it in. Unknown coverage is not low coverage.
 pub fn has_low_coverage(summary: &DailySummary) -> bool {
-    summary.coverage < LOW_COVERAGE_PERCENT
+    summary.coverage.is_some_and(|c| c < LOW_COVERAGE_PERCENT)
+}
+
+/// Whether the local day is over, or has passed `ends_at` ("HH:MM") when given. None when the day, the
+/// zone or the time is not real.
+pub fn day_is_over(day: &LocalDate, time_zone: &str, ends_at: Option<&str>, now: Timestamp) -> Option<bool> {
+    let (day, zone) = (dates::date(day)?, dates::zone(time_zone)?);
+    let end = match ends_at {
+        Some(t) => day.to_datetime(dates::time(t)?),
+        None => dates::add_days(day, 1)?.to_datetime(jiff::civil::Time::midnight()),
+    };
+    Some(dates::to_instant(end, &zone)? <= dates::from_ms(now)?)
 }
 
 /// A period for which one stream has readings. The end is not included.

@@ -24,7 +24,7 @@ pub fn objects(server: &TestServer) -> usize {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn blobs_are_stored_once_and_deleted_for_good() {
+async fn blobs_are_stored_once_and_hidden_when_deleted() {
     let server = TestServer::start().await;
     let account = Account::create(&server).await;
     let (http, token) = (&account.http, &account.device.token);
@@ -62,7 +62,7 @@ async fn blobs_are_stored_once_and_deleted_for_good() {
         204
     );
     assert_eq!(get(http, token, "scan", "general").await.0, 404);
-    assert_eq!(objects(&server), 0);
+    assert_eq!(objects(&server), 1);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -109,7 +109,10 @@ async fn agents_only_read_granted_blobs_and_accounts_are_apart() {
 async fn an_oversized_blob_leaves_nothing_behind() {
     let server = TestServer::start().await;
     let account = Account::create(&server).await;
-    let url = format!("{}/blobs/big?collection=general", account.http.url);
+    let url = format!(
+        "{}/blobs/big?collection=general&key_version=1",
+        account.http.url
+    );
     let data = vec![0; (64 << 20) + 1];
     // The server may answer and close before everything is sent.
     if let Ok(response) = account
@@ -145,7 +148,7 @@ async fn stalled_upload(account: &Account, blob: &str, size: usize) -> tokio::ne
         .unwrap();
     let mut socket = tokio::net::TcpStream::connect(host).await.unwrap();
     let head = format!(
-        "PUT /v1/blobs/{blob}?collection=general HTTP/1.1\r\nhost: {host}\r\nauthorization: Bearer {}\r\ncontent-length: {size}\r\n\r\nx",
+        "PUT /v1/blobs/{blob}?collection=general&key_version=1 HTTP/1.1\r\nhost: {host}\r\nauthorization: Bearer {}\r\ncontent-length: {size}\r\n\r\nx",
         account.device.token
     );
     socket.write_all(head.as_bytes()).await.unwrap();
@@ -206,7 +209,10 @@ async fn the_quota_is_checked_before_the_upload_and_counts_those_under_way() {
     let chunks = futures_util::stream::iter([Ok::<_, std::io::Error>("data")]);
     let request = http
         .client
-        .put(format!("{}/blobs/six?collection=general", http.url))
+        .put(format!(
+            "{}/blobs/six?collection=general&key_version=1",
+            http.url
+        ))
         .bearer_auth(token);
     let response = request
         .body(reqwest::Body::wrap_stream(chunks))

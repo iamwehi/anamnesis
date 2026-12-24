@@ -28,7 +28,6 @@
 //! | `anamnesis/v1/sig/version` | the version fields below, SHA-256 of the ciphertext bytes |
 //! | `anamnesis/v1/sig/tombstone` | account, collection, record, author |
 //! | `anamnesis/v1/sig/login` | challenge bytes |
-//! | `anamnesis/v1/sig/replace-key` | account, old account public key, new account public key, SHA-256 of the new manifest text |
 //! | `anamnesis/v1/sig/wrapped-key` | account, principal, purpose, the 80 bytes `enc \|\| ct` |
 //!
 //! The *version fields* are: format byte, account, collection, record, version, version ID, previous,
@@ -46,25 +45,22 @@
 //! | --- | --- | --- |
 //! | Version | `01`, nonce (24), XChaCha20-Poly1305 of the padded text | `enc("anamnesis/v1/record", version fields)` |
 //! | Blob | `01`, nonce (24), same | `enc("anamnesis/v1/blob", format byte, account, blob)` |
-//! | `PrfWrap` | `01`, nonce (24), ciphertext (48) | `enc("anamnesis/v1/prf-wrap", account, credential ID text)` |
+//! | `PrfWrap` | `01`, nonce (24), ciphertext (56) of the key generation (8, big-endian) and the account key | `enc("anamnesis/v1/prf-wrap", account, credential ID text)` |
 //! | `WrappedKey`, signed | `02`, HPKE encapsulated key (32), ciphertext (48), account-key signature (64) | HPKE `info` = `enc("anamnesis/v1/hpke-wrap", account, principal, purpose)` |
-//! | `WrappedKey`, self-wrapped | `03`, nonce (24), ciphertext (48) | `enc("anamnesis/v1/self-wrap", account, principal, purpose)` |
 //! | `WrappedKey`, account copy of a collection key | `04`, nonce (24), ciphertext (48) | `enc("anamnesis/v1/account-wrap", account, "account", purpose)` |
 //!
 //! HPKE is base mode with DHKEM(X25519, HKDF-SHA256), HKDF-SHA256 and ChaCha20-Poly1305.
 //!
 //! HPKE alone does not show who sealed a key, and the server knows every public key. So there is no
-//! unsigned form: use [`AccountKey::wrap_key`] with [`PrincipalSecret::unwrap_signed_key`], and
-//! [`PrincipalSecret::self_wrap_key`] for the account key sealed to the recovery key.
-//! [`AccountKey::wrap_collection_key`] makes the copy that a holder of the account key opens. The last
-//! two are symmetric, so only a holder of the secret can make them. Format `01` was
-//! the unsigned form; it was never released and is refused.
+//! unsigned form: use [`AccountKey::wrap_key`] with [`PrincipalSecret::unwrap_signed_key`].
+//! [`AccountKey::wrap_collection_key`] makes the copy that a holder of the account key opens, and
+//! [`prf_wrap`] the account key for a passkey. These two are symmetric, so only a holder of the secret
+//! can make them. Formats `01` (unsigned) and `03` were never released and are refused.
 //!
 //! # Derived keys
 //!
 //! HKDF-SHA256 with no salt. `info` is one of: `anamnesis/v1/key/account-sign`,
-//! `anamnesis/v1/key/record`, `anamnesis/v1/key/blob`, `anamnesis/v1/key/recovery-sign`,
-//! `anamnesis/v1/key/recovery-kem`, `anamnesis/v1/key/self-wrap`, `anamnesis/v1/key/account-wrap`,
+//! `anamnesis/v1/key/record`, `anamnesis/v1/key/blob`, `anamnesis/v1/key/account-wrap`,
 //! `anamnesis/v1/key/id` (the public ID of a collection key), or
 //! `enc("anamnesis/v1/key/prf-wrap", account, credential ID text)`.
 //!
@@ -98,8 +94,6 @@ pub enum CryptoError {
     Signature,
     #[error("invalid key or encoding")]
     Invalid,
-    #[error("wrong recovery key")]
-    Recovery,
     #[error("the account state does not follow the last one seen")]
     History,
 }
@@ -114,7 +108,6 @@ type KemEncapped = <Kem as hpke::Kem>::EncappedKey;
 
 const FORMAT: u8 = 1;
 const FORMAT_SIGNED: u8 = 2;
-const FORMAT_SELF: u8 = 3;
 const FORMAT_ACCOUNT: u8 = 4;
 const NONCE: usize = 24;
 const TAG: usize = 16;
@@ -129,6 +122,9 @@ pub const MAX_PLAINTEXT: usize = MAX_SEALED - OVERHEAD;
 /// `WrappedKey::principal` of a collection key encrypted under the account key. No real principal may
 /// have this ID.
 pub const ACCOUNT_PRINCIPAL: &str = "account";
+/// The largest epoch, log position and key generation, 2^53. No real account comes near it. Someone who has the
+/// account key could sign a larger one, and counting on from there must never overflow.
+pub const MAX_COUNTER: u64 = 1 << 53;
 /// Length of the server lookup prefix of a pairing code, counted without hyphens.
 pub const PAIRING_PREFIX_LEN: usize = 6;
 
@@ -139,7 +135,7 @@ const CROCKFORD: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 pub struct AccountKey(pub(crate) [u8; 32]);
 #[derive(Clone, Zeroize, ZeroizeOnDrop)]
 pub struct CollectionKey(pub(crate) [u8; 32]);
-/// Ed25519 and X25519 secrets of one device, agent or recovery key.
+/// Ed25519 and X25519 secrets of one device or agent.
 #[derive(Clone, Zeroize, ZeroizeOnDrop)]
 pub struct PrincipalSecret {
     pub(crate) sign: [u8; 32],
@@ -295,10 +291,6 @@ fn wrapped_signing_bytes(account: &str, principal: &str, purpose: &str, body: &[
     encode("anamnesis/v1/sig/wrapped-key", &[account.as_bytes(), principal.as_bytes(), purpose.as_bytes(), body])
 }
 
-fn self_wrap_aad(account: &str, principal: &str, purpose: &str) -> Vec<u8> {
-    encode("anamnesis/v1/self-wrap", &[account.as_bytes(), principal.as_bytes(), purpose.as_bytes()])
-}
-
 fn account_wrap_aad(account: &str, purpose: &str) -> R<Vec<u8>> {
     if !purpose.starts_with("collection:") {
         return Err(CryptoError::Invalid);
@@ -352,8 +344,8 @@ impl AccountKey {
     fn collection_wrap_secret(&self) -> Zeroizing<[u8; 32]> {
         derive(&self.0, b"anamnesis/v1/key/account-wrap")
     }
-    /// Encrypts a collection key under the account key, for whoever unlocks the account by passkey or
-    /// recovery. `purpose` must be `collection:<name>:<key_version>`.
+    /// Encrypts a collection key under the account key, for whoever unlocks the account by passkey.
+    /// `purpose` must be `collection:<name>:<key_version>`.
     pub fn wrap_collection_key(&self, account: &str, purpose: &str, key: &[u8; 32]) -> R<WrappedKey> {
         let aad = account_wrap_aad(account, purpose)?;
         let sealed = b64(&aead_seal(FORMAT_ACCOUNT, &self.collection_wrap_secret(), &aad, key)?);
@@ -425,12 +417,6 @@ impl PrincipalSecret {
             .map_err(|_| CryptoError::Decrypt)
             .and_then(|plain| key_from(Zeroizing::new(plain)))
     }
-    /// Authorises replacing the account key, with the current recovery key. `manifest` is the first one
-    /// signed by the new account key; its text covers the epoch, the old manifest, certs, revocations,
-    /// key IDs and log head. Refuses equal keys.
-    pub fn sign_key_replacement(&self, account: &str, old_sign_public: &str, new_sign_public: &str, manifest: &SignedManifest) -> R<B64> {
-        Ok(sign(&self.sign, &replacement_bytes(account, old_sign_public, new_sign_public, manifest)?))
-    }
     /// Opens a key from [`AccountKey::wrap_key`] after checking its signature. Refuses every other format.
     pub fn unwrap_signed_key(&self, account: &str, account_sign_public: &str, w: &WrappedKey) -> R<[u8; 32]> {
         let sealed = unb64(&w.sealed)?;
@@ -439,44 +425,6 @@ impl PrincipalSecret {
         verify(account_sign_public, &wrapped_signing_bytes(account, &w.principal, &w.purpose, body), &b64(signature))?;
         self.hpke_open(account, w, body)
     }
-    /// Seals a key so that only this principal can make or open it. Meant for the account key and the
-    /// recovery key: after a recovery there is no other way to know that the account key is genuine.
-    pub fn self_wrap_key(&self, account: &str, principal: &str, purpose: &str, key: &[u8; 32]) -> R<WrappedKey> {
-        let sealed = aead_seal(FORMAT_SELF, &self.self_wrap_secret(), &self_wrap_aad(account, principal, purpose), key)?;
-        Ok(WrappedKey { principal: principal.into(), purpose: purpose.into(), sealed: b64(&sealed) })
-    }
-    /// Opens a key from [`PrincipalSecret::self_wrap_key`]. Refuses every other format.
-    pub fn self_unwrap_key(&self, account: &str, w: &WrappedKey) -> R<[u8; 32]> {
-        let aad = self_wrap_aad(account, &w.principal, &w.purpose);
-        key_from(aead_open(FORMAT_SELF, &self.self_wrap_secret(), &aad, &unb64(&w.sealed)?)?)
-    }
-    fn self_wrap_secret(&self) -> Zeroizing<[u8; 32]> {
-        derive(&*Zeroizing::new(self.to_bytes()), b"anamnesis/v1/key/self-wrap")
-    }
-}
-
-fn recovery_principal(entropy: &[u8]) -> PrincipalSecret {
-    PrincipalSecret {
-        sign: *derive(entropy, b"anamnesis/v1/key/recovery-sign"),
-        kem: *derive(entropy, b"anamnesis/v1/key/recovery-kem"),
-    }
-}
-
-/// 24 BIP-39 words, and the recovery principal they derive.
-pub fn new_recovery_key() -> (String, PrincipalSecret) {
-    let entropy = Zeroizing::new(random::<32>());
-    let words = bip39::Mnemonic::from_entropy(&*entropy).expect("32 bytes make 24 words");
-    (words.to_string(), recovery_principal(&*entropy))
-}
-
-/// Ignores case and extra white space. The word list and checksum are enforced.
-pub fn recovery_from_words(words: &str) -> R<PrincipalSecret> {
-    let words = Zeroizing::new(words.to_lowercase());
-    if words.split_whitespace().count() != 24 {
-        return Err(CryptoError::Recovery);
-    }
-    let words = bip39::Mnemonic::parse_in_normalized(bip39::Language::English, &words).map_err(|_| CryptoError::Recovery)?;
-    Ok(recovery_principal(&Zeroizing::new(words.to_entropy())))
 }
 
 fn prf_secret(account: &str, credential_id: &str, prf_output: &[u8]) -> R<Zeroizing<[u8; 32]>> {
@@ -490,16 +438,32 @@ fn prf_aad(account: &str, credential_id: &str) -> Vec<u8> {
     encode("anamnesis/v1/prf-wrap", &[account.as_bytes(), credential_id.as_bytes()])
 }
 
-/// `prf_output` must be at least 32 bytes, which is what WebAuthn returns.
-pub fn prf_wrap(account: &str, credential_id: &str, prf_output: &[u8], key: &AccountKey) -> R<PrfWrap> {
+/// `prf_output` must be at least 32 bytes, which is what WebAuthn returns. `generation` starts at 1 and goes
+/// up by one only when everyone else is signed out, which makes a new account key. A wrap for another passkey
+/// takes it from the wrap that was just opened, never from what a server says. Only a passkey can make a wrap,
+/// so a phone that opened a higher generation can refuse an old wrap that leads to another key.
+pub fn prf_wrap(account: &str, credential_id: &str, prf_output: &[u8], generation: u64, key: &AccountKey) -> R<PrfWrap> {
+    check_generation(generation)?;
     let secret = prf_secret(account, credential_id, prf_output)?;
-    let sealed = aead_seal(FORMAT, &secret, &prf_aad(account, credential_id), &key.0)?;
+    let mut plain = Zeroizing::new([0; 40]);
+    plain[..8].copy_from_slice(&generation.to_be_bytes());
+    plain[8..].copy_from_slice(&key.0);
+    let sealed = aead_seal(FORMAT, &secret, &prf_aad(account, credential_id), &*plain)?;
     Ok(PrfWrap { credential_id: credential_id.into(), sealed: b64(&sealed) })
 }
 
-pub fn prf_unwrap(account: &str, prf_output: &[u8], w: &PrfWrap) -> R<AccountKey> {
+/// Returns the generation of the account key, and the key.
+pub fn prf_unwrap(account: &str, prf_output: &[u8], w: &PrfWrap) -> R<(u64, AccountKey)> {
     let secret = prf_secret(account, &w.credential_id, prf_output)?;
-    key_from(aead_open(FORMAT, &secret, &prf_aad(account, &w.credential_id), &unb64(&w.sealed)?)?).map(AccountKey)
+    let plain = aead_open(FORMAT, &secret, &prf_aad(account, &w.credential_id), &unb64(&w.sealed)?)?;
+    let (generation, key) = plain.split_first_chunk::<8>().ok_or(CryptoError::Invalid)?;
+    let generation = u64::from_be_bytes(*generation);
+    check_generation(generation)?;
+    Ok((generation, key_from(Zeroizing::new(key.to_vec())).map(AccountKey)?))
+}
+
+fn check_generation(generation: u64) -> R<()> {
+    if (1..=MAX_COUNTER).contains(&generation) { Ok(()) } else { Err(CryptoError::Invalid) }
 }
 
 // ---- statements ----
@@ -523,8 +487,10 @@ pub fn verify_revocation(account_sign_public: &str, r: &SignedRevocation) -> R<R
 /// Checks the signature, then parses, then checks the form:
 ///
 /// - the epoch starts at 1, and `previous` is absent exactly there
+/// - neither the epoch nor the log position is above [`MAX_COUNTER`]
 /// - all hashes and key IDs are 32 bytes; certs and revocations are in strict order
-/// - every collection has a key, and no key ID appears twice, in one collection or in two
+/// - every collection has a current key. Older ones can be lost, but none at epoch 1
+/// - no key ID appears twice, in one collection or in two
 /// - the log hash is all zeros exactly at sequence 0
 ///
 /// The caller must still check the account and match the certs, revocations, keys and log. Use
@@ -532,18 +498,20 @@ pub fn verify_revocation(account_sign_public: &str, r: &SignedRevocation) -> R<R
 pub fn verify_signed_manifest(account_sign_public: &str, m: &SignedManifest) -> R<Manifest> {
     verify(account_sign_public, &encode("anamnesis/v1/sig/manifest", &[m.manifest.as_bytes()]), &m.signature)?;
     let manifest: Manifest = serde_json::from_str(&m.manifest).map_err(|_| CryptoError::Invalid)?;
-    let key_ids = || manifest.keys.values().flatten();
+    let key_ids = || manifest.keys.values().flatten().flatten();
     for hash in manifest.certs.iter().chain(&manifest.revocations).chain(&manifest.previous).chain(key_ids()) {
         unb64_array::<32>(hash)?;
     }
     let ordered = |hashes: &[B64]| hashes.is_sorted_by(|a, b| a < b);
     let unique_keys = key_ids().collect::<BTreeSet<_>>().len() == key_ids().count();
     let empty_log = unb64_array::<32>(&manifest.log_hash)? == [0; 32];
-    let well_formed = manifest.epoch > 0
+    let well_formed = (1..=MAX_COUNTER).contains(&manifest.epoch)
+        && manifest.log_seq <= MAX_COUNTER
         && manifest.previous.is_none() == (manifest.epoch == 1)
         && ordered(&manifest.certs)
         && ordered(&manifest.revocations)
-        && manifest.keys.values().all(|ids| !ids.is_empty())
+        && manifest.keys.values().all(|ids| matches!(ids.last(), Some(Some(_))))
+        && (manifest.epoch > 1 || manifest.keys.values().flatten().all(Option::is_some))
         && unique_keys
         && empty_log == (manifest.log_seq == 0);
     if well_formed { Ok(manifest) } else { Err(CryptoError::Invalid) }
@@ -553,8 +521,11 @@ pub fn verify_signed_manifest(account_sign_public: &str, m: &SignedManifest) -> 
 ///
 /// - same account
 /// - the same epoch only with the same text; never a lower one
-/// - one epoch later: `previous` is the hash of `known`. After a larger step this cannot be checked
+/// - one epoch later: `previous` is the hash of `known`. After a larger step, which is normal for a phone
+///   that was offline, this cannot be checked. Whoever has the account key could sign the steps between
+///   too, so epochs never decide between two account keys: the generation in [`prf_unwrap`] does
 /// - certs, revocations, collections and key IDs are only ever added, and key IDs only at the end
+/// - no key version is newly lost. Whoever has the account key could otherwise give keys up
 /// - the log position does not go back, and has the same hash if it is the same position
 ///
 /// Returns the new manifest. The server must also require exactly the next epoch. A failure with a
@@ -574,6 +545,7 @@ pub fn verify_next_manifest(account_sign_public: &str, known: &SignedManifest, n
         && kept(&old.certs, &next.certs)
         && kept(&old.revocations, &next.revocations)
         && old.keys.iter().all(|(name, ids)| next.keys.get(name).is_some_and(|n| n.starts_with(ids)))
+        && next.keys.iter().all(|(name, ids)| ids.iter().skip(old.keys.get(name).map_or(0, Vec::len)).all(Option::is_some))
         && old.log_seq <= next.log_seq
         && (old.log_seq != next.log_seq || old.log_hash == next.log_hash);
     if follows { Ok(next) } else { Err(CryptoError::History) }
@@ -602,28 +574,6 @@ pub fn cert_hashes(certs: &[SignedCert]) -> Vec<B64> {
 /// The whole `Manifest::revocations` list: sorted, without duplicates.
 pub fn revocation_hashes(revocations: &[SignedRevocation]) -> Vec<B64> {
     revocations.iter().map(revocation_hash).collect::<BTreeSet<_>>().into_iter().collect()
-}
-
-fn replacement_bytes(account: &str, old_sign_public: &str, new_sign_public: &str, manifest: &SignedManifest) -> R<Vec<u8>> {
-    let (old, new) = (unb64_array::<32>(old_sign_public)?, unb64_array::<32>(new_sign_public)?);
-    if old == new {
-        return Err(CryptoError::Invalid);
-    }
-    Ok(encode("anamnesis/v1/sig/replace-key", &[account.as_bytes(), &old, &new, &Sha256::digest(manifest.manifest.as_bytes())]))
-}
-
-/// Checks a signature from [`PrincipalSecret::sign_key_replacement`]. `recovery_sign_public` and
-/// `old_sign_public` must be the stored ones, not values from the request. This does not check the
-/// manifest's own signature or content: see `docs/round-3.md`.
-pub fn verify_key_replacement(
-    recovery_sign_public: &str,
-    account: &str,
-    old_sign_public: &str,
-    new_sign_public: &str,
-    manifest: &SignedManifest,
-    signature: &str,
-) -> R<()> {
-    verify(recovery_sign_public, &replacement_bytes(account, old_sign_public, new_sign_public, manifest)?, signature)
 }
 
 fn challenge_bytes(challenge: &str) -> R<Vec<u8>> {
@@ -822,17 +772,12 @@ pub fn open_blob(account: &str, blob: &str, key: &CollectionKey, data: &[u8]) ->
 
 // ---- codes compared by people ----
 
-/// 16 Crockford base32 characters of SHA-256 over kind and both public keys, as XXXX-XXXX-XXXX-XXXX.
+/// 16 Crockford base32 characters of SHA-256 over both public keys of an agent, as XXXX-XXXX-XXXX-XXXX.
 /// The first 6 are the server lookup prefix; the approver recomputes and compares all 16.
 ///
-/// The hash input is `enc("anamnesis/v1/pairing-code", kind, sign_public text, kem_public text)`.
-pub fn pairing_code(kind: PrincipalKind, sign_public: &str, kem_public: &str) -> String {
-    let kind = match kind {
-        PrincipalKind::Device => "device",
-        PrincipalKind::Agent => "agent",
-        PrincipalKind::Recovery => "recovery",
-    };
-    let hash = Sha256::digest(encode("anamnesis/v1/pairing-code", &[kind.as_bytes(), sign_public.as_bytes(), kem_public.as_bytes()]));
+/// The hash input is `enc("anamnesis/v1/pairing-code", "agent", sign_public text, kem_public text)`.
+pub fn pairing_code(sign_public: &str, kem_public: &str) -> String {
+    let hash = Sha256::digest(encode("anamnesis/v1/pairing-code", &[b"agent", sign_public.as_bytes(), kem_public.as_bytes()]));
     let mut code = String::with_capacity(19);
     for (i, index) in take_bits::<5>(&hash).take(16).enumerate() {
         if i > 0 && i % 4 == 0 {
@@ -867,12 +812,12 @@ pub fn pairing_prefix(code: &str) -> Option<String> {
 }
 
 /// Whether the code the user typed belongs to exactly these keys. The approver must call this.
-pub fn pairing_code_matches(typed: &str, kind: PrincipalKind, sign_public: &str, kem_public: &str) -> bool {
-    let expected = normalize_pairing_code(&pairing_code(kind, sign_public, kem_public));
+pub fn pairing_code_matches(typed: &str, sign_public: &str, kem_public: &str) -> bool {
+    let expected = normalize_pairing_code(&pairing_code(sign_public, kem_public));
     expected.is_some() && normalize_pairing_code(typed) == expected
 }
 
-/// Six words from the account signing key, compared by eye after pairing.
+/// Six words from the account signing key, compared by eye after pairing an agent.
 ///
 /// The first 66 bits of `SHA-256(enc("anamnesis/v1/account-fingerprint", key text))`, as BIP-39 words.
 pub fn account_fingerprint(account_sign_public: &str) -> String {

@@ -1,9 +1,9 @@
-//! Pairing a new device or agent with an account by a short code.
+//! Pairing an agent with an account by a short code.
 use crate::{
     auth::Caller,
     error::{AppError, AppResult},
     rate::count_use,
-    routes::account::{apply_update, check_cert, not_set_up, recovery_fixed},
+    routes::account::{apply_update, check_cert, not_set_up},
     state::AppState,
     util::{
         ApiJson, ApiQuery, DAY, HOUR, MINUTE, check_b64, check_name, now_ms, random_id,
@@ -22,23 +22,17 @@ use sqlx_core::types::Json as DbJson;
 use subtle::ConstantTimeEq;
 
 const LIFETIME: i64 = 10 * MINUTE;
-/// How long the new principal can still fetch an approval.
+/// How long the agent can still fetch an approval.
 pub const KEPT_AFTER_EXPIRY: i64 = HOUR;
 
 pub async fn create(
     State(state): State<AppState>,
     ApiJson(request): ApiJson<PairingRequest>,
 ) -> AppResult<Json<PairingCreated>> {
-    if request.kind == PrincipalKind::Recovery {
-        return Err(AppError::bad_request(
-            "bad_kind",
-            "only a device or an agent can pair",
-        ));
-    }
     check_name(&request.name)?;
     check_b64(&request.sign_public, 32..=32)?;
     check_b64(&request.kem_public, 32..=32)?;
-    let code = pairing_code(request.kind, &request.sign_public, &request.kem_public);
+    let code = pairing_code(&request.sign_public, &request.kem_public);
     if pairing_prefix(&code).as_ref() != Some(&request.code_prefix) {
         return Err(AppError::bad_request(
             "bad_code",
@@ -159,7 +153,7 @@ pub async fn approve(
     Path(id): Path<String>,
     request: Request,
 ) -> AppResult<StatusCode> {
-    caller.device()?;
+    let device = caller.device()?;
     let (_slots, approval): (_, PairingApproval) = caller.change(&state, request).await?;
     let (_slot, mut tx, account) = caller.write(&state).await?;
     let sign_public = account.sign_public.ok_or_else(not_set_up)?;
@@ -196,10 +190,7 @@ pub async fn approve(
         ));
     }
     let cert = check_cert(&caller.account, &sign_public, &approval.cert)?;
-    if cert.kind == PrincipalKind::Recovery {
-        return Err(recovery_fixed());
-    }
-    if cert.kind != request.kind
+    if cert.kind != PrincipalKind::Agent
         || cert.sign_public != request.sign_public
         || cert.kem_public != request.kem_public
     {
@@ -222,12 +213,12 @@ pub async fn approve(
         certs: vec![approval.cert.clone()],
         revocations: vec![],
         wrapped_keys: approval.wrapped_keys.clone(),
-        prf_wraps: vec![],
         manifest: approval.manifest.clone(),
     };
     apply_update(
         &mut tx,
         &caller.account,
+        Some(&device.id),
         &sign_public,
         account.manifest.as_ref(),
         &update,

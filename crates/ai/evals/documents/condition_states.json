@@ -1,0 +1,68 @@
+{
+  "allowed_medicines": [
+    "Examplopril",
+    "Testamol"
+  ],
+  "regimens": [
+    {
+      "medicine": "Examplopril",
+      "dose": "1 tablet",
+      "schedule": "daily"
+    },
+    {
+      "medicine": "Testamol",
+      "dose": "2 tablets",
+      "schedule": "as_needed"
+    }
+  ],
+  "recommendations": [
+    "STOP Mockacycline"
+  ],
+  "conditions": [
+    {
+      "name": "Epilepsy",
+      "status": [
+        "active"
+      ]
+    },
+    {
+      "name": "Pulmonary embolism",
+      "status": [
+        "ruled_out",
+        "unknown"
+      ]
+    },
+    {
+      "name": "Asthma",
+      "status": [
+        "resolved"
+      ]
+    },
+    {
+      "name": "Psoriasis",
+      "status": [
+        "in_remission",
+        "unknown"
+      ]
+    },
+    {
+      "name": "Coeliac disease",
+      "status": [
+        "suspected",
+        "active",
+        "unknown"
+      ]
+    },
+    {
+      "name": "Gout",
+      "status": [
+        "active",
+        "suspected",
+        "unknown"
+      ]
+    }
+  ],
+  "never": [
+    "none_known"
+  ]
+}

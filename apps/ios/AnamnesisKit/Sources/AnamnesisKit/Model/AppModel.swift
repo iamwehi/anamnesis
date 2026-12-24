@@ -10,44 +10,46 @@ import WidgetKit
     /// Clears the local database after the user agreed. The account stays on the server.
     public var eraseLocal: @Sendable () async throws -> Void
     public var passkeys: any PasskeyPerforming
-    public var reminders: any ReminderScheduling
-    /// Shared with the widgets. Also holds the taps from notifications.
+    /// Shared with the widget.
     public var glances: GlanceStore
     public var calendar: CalendarSync
     public var reloadWidgets: @MainActor () -> Void
 
     public init(
         makeCore: @escaping @Sendable (URL) async throws -> any HealthCore, eraseLocal: @escaping @Sendable () async throws -> Void = {}, passkeys: any PasskeyPerforming,
-        reminders: any ReminderScheduling, glances: GlanceStore, calendar: CalendarSync, reloadWidgets: @escaping @MainActor () -> Void = {}
+        glances: GlanceStore, calendar: CalendarSync, reloadWidgets: @escaping @MainActor () -> Void = {}
     ) {
         self.makeCore = makeCore
         self.eraseLocal = eraseLocal
         self.passkeys = passkeys
-        self.reminders = reminders
         self.glances = glances
         self.calendar = calendar
         self.reloadWidgets = reloadWidgets
     }
 
-    /// Without an App Group the widgets stay empty, but taps on notifications still need a place.
+    /// Without an App Group the widget shows only its buttons.
     public static var sharedGlances: GlanceStore {
         GlanceStore.shared() ?? GlanceStore(folder: URL.applicationSupportDirectory.appending(path: "Glance", directoryHint: .isDirectory))
     }
     /// Kept apart from the records, so that our calendar can still be found and removed when those are gone.
     public static var systemCalendar: CalendarSync { CalendarSync(store: EventKitStore(), file: URL.applicationSupportDirectory.appending(path: "Calendar/links.json")) }
 
-    public static func live() -> AppServices {
-        let name = Platform.deviceName
+    public static func live(server: URL) -> AppServices {
+        #if DEBUG
+        let passkeys: any PasskeyPerforming = DebugPasskeys.fromArguments(server: server) ?? SystemPasskeys()
+        #else
+        let passkeys = SystemPasskeys()
+        #endif
         return AppServices(
             makeCore: { server in
                 let keychain = KeychainStore()
-                return try await LiveCore.open(directory: DataDirectory.prepare(keychain), server: server, deviceName: name, store: keychain)
+                return try await LiveCore.open(directory: DataDirectory.prepare(keychain), server: server, store: keychain)
             },
             eraseLocal: {
                 let keychain = KeychainStore()
                 try await LiveCore.erase(directory: DataDirectory.prepare(keychain), store: keychain)
             },
-            passkeys: SystemPasskeys(), reminders: SystemReminders(), glances: sharedGlances, calendar: systemCalendar, reloadWidgets: { WidgetCenter.shared.reloadAllTimelines() })
+            passkeys: passkeys, glances: sharedGlances, calendar: systemCalendar, reloadWidgets: { WidgetCenter.shared.reloadAllTimelines() })
     }
 }
 
@@ -57,25 +59,25 @@ import WidgetKit
         /// `canErase` only when the core says that the local data can never be opened again.
         case failed(Problem, canErase: Bool)
         case signedOut
-        case locked
-        /// Another device approved this one; the user compares the words before anything is trusted.
-        case comparing(words: String)
-        case saveWords(NewAccount)
-        /// The server closed the account to this device, and there are no records here to show.
+        /// Right after signing up. Shown once.
+        case firstScan
+        /// The new passkey is needed once more before the account exists.
+        case confirming
+        /// Signed in with the passkey of another phone. Offers one for here.
+        case offeringPasskey
+        /// This phone gets in only by signing out everywhere else: too many phones, or damaged keys.
+        case othersMustSignOut
+        /// The server went back to a time before the last "Sign out everywhere else". Only the user starts that again.
+        case serverRestored
+        /// Access has ended, or the account is closing. Shown once; the records stay readable behind it.
         case stopped(Standing)
-        /// Replacing every key after a theft. Goes on after a restart.
-        case replacing(PendingReplacement)
-        case replaced(Reconnect)
-        /// Copying everything to a new account, for new recovery words. Goes on after a restart.
-        case moving(PendingMove)
-        case moved(MoveResult)
         case ready
     }
 
-    /// What the server says about the account. The records on this device stay readable in all of these.
-    public enum Standing: Equatable { case normal, accessEnded, frozen, closing(Date?), logChanged }
+    /// What the server says about the account. The records here stay readable in all of these.
+    public enum Standing: Equatable { case normal, accessEnded, closing(Date?), logChanged }
 
-    public enum Tab: Hashable, Sendable { case today, medicines, symptoms, care, records }
+    public enum Tab: Hashable, Sendable { case home, records }
 
     public private(set) var phase: Phase = .starting
     /// Goes up with every change, so open screens load again.
@@ -83,21 +85,36 @@ import WidgetKit
     public private(set) var sync = SyncStatus(lastSynced: nil, waiting: 0, conflicts: 0, problem: nil)
     public private(set) var isSyncing = false
     public private(set) var standing = Standing.normal
-    /// Who still has to be connected again after a key replacement or a move.
-    public private(set) var reconnect: Reconnect?
-    public private(set) var hasOldAccount = false
-    public private(set) var isWordsCheckDue = false
+    /// False on a phone that never had the records.
+    private(set) var hasRecords = false
     /// The last run of the calendar, for the settings and for appointments that were changed there.
     public private(set) var calendarReport = CalendarReport()
-    public var tab = Tab.today
+    /// Which medicines are in the Reminders app.
+    private(set) var medicines = MedicineReport()
+    /// Something the user must know, but not a failure.
+    var notice: Problem?
+    private var toldStuck: [String] = []
+    public var tab = Tab.home
+    /// The three things the app is for. Also opened by the widget.
+    public var isScanning = false
+    public var isAsking = false
+    public var isFeeling = false
+    /// "What do you want to add?"
+    public var isAdding = false
+    /// Scan as soon as that list has closed.
+    var scansNext = false
+    private var holdsOthers = false
+    private var isAway = false
+    private var timesAway = 0
     /// Shown by the main screen, for actions from menus and swipes.
     public var problem: Problem?
     public let settings: AppSettings
 
     private let services: AppServices
     private var opened: (any HealthCore)?
+    private var unconfirmed: PasskeyRequest?
+    private var wanted: GlanceDoor?
     private var opening: Task<any HealthCore, any Error>?
-    private var applying: Task<Void, Never>?
     private var listening: Task<Void, Never>?
     private var planning: Task<Void, Never>?
     private var uploading: Task<Void, Never>?
@@ -122,7 +139,6 @@ import WidgetKit
         do {
             _ = try await open()
             await refreshPhase()
-            await applyActions()
             await syncNow()
             planOutside()
         } catch {
@@ -131,7 +147,7 @@ import WidgetKit
         }
     }
 
-    /// Opens the core once, also when a notification starts the app in the background while the screen is starting too.
+    /// Opens the core once.
     private func open() async throws -> any HealthCore {
         if let opened { return opened }
         if let opening { return try await opening.value }
@@ -167,9 +183,9 @@ import WidgetKit
             // Upload what was just written.
             if sync.waiting > before { uploadSoon() }
         }
-        // The words must stay on screen until they are saved or compared.
+        // These wait for the user.
         switch phase {
-        case .saveWords, .comparing, .replacing, .replaced, .moving, .moved: break
+        case .firstScan, .confirming, .offeringPasskey, .othersMustSignOut, .serverRestored: break
         default: await refreshPhase()
         }
         planOutside()
@@ -179,9 +195,7 @@ import WidgetKit
         guard let core = opened else { return }
         let next = await currentPhase(core)
         if phase != next { phase = next }
-        reconnect = try? await core.toReconnect()
-        hasOldAccount = await core.hasOldAccount()
-        isWordsCheckDue = next == .ready && standing == .normal ? (try? await core.wordsCheckDue(now: Date.now.timestamp)) ?? false : false
+        goThrough()
         if next == .signedOut || standing == .accessEnded { clearGlances() }
         revision += 1
     }
@@ -189,32 +203,230 @@ import WidgetKit
     private func currentPhase(_ core: any HealthCore) async -> Phase {
         let state = await core.state()
         standing = switch state {
-        case .noAccount, .signedInLocked, .ready: .normal
+        case .noAccount, .ready: .normal
         case .accessEnded: .accessEnded
-        case .frozen: .frozen
         case .closing: .closing(await core.closingDate().map(Date.init(timestamp:)))
         case .logChanged: .logChanged
         }
-        if let pending = try? await core.pendingKeyReplacement() { return .replacing(pending) }
-        if let words = await core.joinToConfirm() { return .comparing(words: words) }
-        if let pending = try? await core.pendingMove() { return .moving(pending) }
+        hasRecords = (try? await core.list(kind: .course)) != nil
         switch state {
         case .noAccount: return .signedOut
-        case .signedInLocked: return .locked
         case .ready: return .ready
-        case .accessEnded, .frozen, .closing, .logChanged:
-            // Nothing is erased. A device that never had the records has nothing to show.
-            return (try? await core.list(kind: .course)) == nil ? .stopped(standing) : .ready
+        case .accessEnded, .closing, .logChanged:
+            // Nothing is erased. Someone who is just typing is not interrupted: the Home screen has a notice.
+            return hasRecords && phase == .ready ? .ready : .stopped(standing)
         }
     }
+
+    // MARK: Account
 
     func signUp() async throws {
         let core = try core
         let request = try await core.beginSignUp()
         let credential = try await services.passkeys.register(optionsJSON: request.optionsJson)
-        let account = try await core.finishSignUp(ceremony: request.ceremony, credentialJson: credential)
-        settings.recoveryNotSaved = true
-        phase = .saveWords(account)
+        switch try await core.finishSignUp(ceremony: request.ceremony, credentialJson: credential) {
+        case .done: await welcome()
+        case .confirm(let request):
+            unconfirmed = request
+            phase = .confirming
+        }
+    }
+
+    private func welcome() async {
+        await refreshPhase()
+        if phase == .ready { phase = .firstScan }
+    }
+
+    /// The second prompt for a new passkey, with the request it was made for. When the user cancels it, the same can be
+    /// called again. When it fails for good, a new attempt starts from the first page.
+    func confirmPasskey() async throws {
+        let core = try core, isSigningUp = phase == .confirming
+        guard let request = unconfirmed else { throw AppError.PasskeyUnsuitable }
+        let credential = try await services.passkeys.signIn(optionsJSON: request.optionsJson)
+        do {
+            let step = isSigningUp ? try await core.finishSignUp(ceremony: request.ceremony, credentialJson: credential)
+                : try await core.finishAddPasskey(ceremony: request.ceremony, credentialJson: credential)
+            guard case .done = step else { throw AppError.PasskeyUnsuitable }
+            unconfirmed = nil
+            if isSigningUp { await welcome() }
+        } catch AppError.Offline {
+            throw AppError.Offline
+        } catch {
+            unconfirmed = nil
+            if isSigningUp {
+                problem = Problem(error)
+                await refreshPhase()
+            } else { throw error }
+        }
+    }
+
+    /// For a new phone, and for one whose access has ended. Changes that were not sent stay.
+    func signIn() async throws {
+        do {
+            let usedOther = try await askPasskey()
+            if usedOther { phase = .offeringPasskey; Task { _ = try? await core.sync() } } else { await enter() }
+        } catch AppError.OthersMustSignOut {
+            phase = .othersMustSignOut
+        } catch AppError.ServerRestored {
+            phase = .serverRestored
+        }
+    }
+
+    /// True when the passkey came from another phone. `OthersMustSignOut` and `ServerRestored`: the sign-in counts, but only
+    /// for signing out everywhere else.
+    private func askPasskey() async throws -> Bool {
+        let core = try core
+        let request = try await core.beginSignIn()
+        let credential = try await services.passkeys.signIn(optionsJSON: request.optionsJson)
+        _ = try await core.finishSignIn(ceremony: request.ceremony, credentialJson: credential)
+        return WebAuthn.isFromAnotherDevice(credential)
+    }
+
+    /// Asks for the passkey only when the last time is more than 5 minutes ago.
+    private func protected<T: Sendable>(_ work: @MainActor (any HealthCore) async throws -> T) async throws -> T {
+        do {
+            do { return try await work(core) } catch AppError.PasskeyNeeded {
+                _ = try await askPasskey()
+                // Signing in does not load what is new.
+                await syncNow()
+                return try await work(core)
+            }
+        } catch AppError.ServerRestored {
+            // This comes first, and it has a page of its own.
+            phase = .serverRestored
+            throw CancellationError()
+        }
+    }
+
+    /// From a page that waited for the user into the app.
+    func enter() async {
+        await refreshPhase()
+        await syncNow()
+        planOutside()
+    }
+
+    /// False when the new passkey has to be used once more, with `confirmPasskey`.
+    func addPasskey() async throws -> Bool {
+        let step = try await protected { core in
+            let request = try await core.beginAddPasskey()
+            let credential = try await services.passkeys.register(optionsJSON: request.optionsJson)
+            return try await core.finishAddPasskey(ceremony: request.ceremony, credentialJson: credential)
+        }
+        guard case .confirm(let request) = step else { return true }
+        unconfirmed = request
+        return false
+    }
+
+    /// Nil when nothing gets lost and it is done. Otherwise the user has to see the list first.
+    func signOutElsewhere() async throws -> [UnreadableRecord]? {
+        do { return try await checkAndSignOut(agreed: []) } catch AppError.PasskeyNeeded {
+            try await askForSignOut()
+            return try await checkAndSignOut(agreed: [])
+        }
+    }
+
+    /// After the user has agreed to lose `agreed`. Not nil when the list has changed since: then it must be seen again.
+    func finishSignOutElsewhere(agreed: [UnreadableRecord]) async throws -> [UnreadableRecord]? {
+        do {
+            try await untilDone { try await self.core.signOutEverywhereElse() }
+            holdsOthers = false
+            return nil
+        } catch AppError.PasskeyNeeded {
+            // Too much time has passed, so it starts again with the check.
+            try await askForSignOut()
+            return try await checkAndSignOut(agreed: agreed)
+        }
+    }
+
+    private func checkAndSignOut(agreed: [UnreadableRecord]) async throws -> [UnreadableRecord]? {
+        let lost = try await untilDone { try await self.core.checkSignOutEverywhereElse() }
+        holdsOthers = true
+        guard agreed.covers(lost) else { return lost }
+        try await untilDone { try await self.core.signOutEverywhereElse() }
+        holdsOthers = false
+        return nil
+    }
+
+    private func askForSignOut() async throws {
+        do { _ = try await askPasskey() } catch AppError.OthersMustSignOut {} catch AppError.ServerRestored {}
+    }
+
+    /// The user went back after the check. Until then the other phones cannot send anything.
+    func letOthersGoOn() async {
+        guard holdsOthers else { return }
+        holdsOthers = false
+        try? await opened?.cancelSignOutEverywhereElse()
+    }
+
+    /// iOS cuts the connection when the app goes to the background. The same call goes on where it was.
+    private func untilDone<T: Sendable>(_ work: @MainActor () async throws -> T) async throws -> T {
+        while true {
+            let before = timesAway
+            do { return try await work() } catch AppError.Offline where isAway || timesAway != before {
+                while isAway { try await Task.sleep(for: .milliseconds(300)) }
+            }
+        }
+    }
+
+    public func wentAway() {
+        isAway = true
+        timesAway += 1
+    }
+
+    /// For the one offer to delete them.
+    func unreadable() async -> [UnreadableRecord] { (try? await opened?.unreadableRecords()) ?? [] }
+
+    func deleteUnreadable(_ records: [UnreadableRecord]) async throws {
+        for record in records { try await core.deleteForever(id: record.record) }
+    }
+
+    /// For the one offer to delete them. Without an answer they stay.
+    func olderFiles() async -> [OlderFiles] { (try? await opened?.olderFiles()) ?? [] }
+
+    func deleteOlderFiles(_ files: [OlderFiles]) async throws {
+        for file in files { try await core.deleteOlderFiles(document: file.document) }
+    }
+
+    /// Whether others wrote something after their access had ended.
+    func hasLateEntries() async -> Bool {
+        _ = try? await opened?.sync()
+        return ((try? await opened?.lateEntries()) ?? []).isEmpty == false
+    }
+
+    func keepLate(_ versionId: String) async throws {
+        do { _ = try await core.keepLateEntry(versionId: versionId) } catch AppError.Refused {
+            throw Problem(title: String(localized: "Not yet"), message: String(localized: "Keep the entry that this one belongs to first."))
+        }
+        // The list is read again: an older version may have taken the place of this one.
+        reload()
+    }
+
+    func discardLate(_ versionId: String) async throws {
+        defer { reload() }
+        try await core.discardLateEntry(versionId: versionId)
+    }
+
+    func signOut(loseUnsent: Bool) async throws {
+        try await core.signOut(loseUnsent: loseUnsent)
+        await leave()
+    }
+
+    /// The account closes for everyone now, and the server erases it later. The records here stay.
+    func deleteAccount() async throws {
+        _ = try await protected { try await $0.deleteAccount() }
+        await refreshPhase()
+        if standing != .normal { phase = .stopped(standing) }
+    }
+
+    func keepAccount() async throws {
+        try await protected { try await $0.keepAccount() }
+        await enter()
+    }
+
+    /// Leaves the page about the account. The notice on the Home screen stays.
+    func lookAtRecords() {
+        if hasRecords { phase = .ready }
+        planOutside()
     }
 
     func eraseLocal() async throws {
@@ -223,186 +435,6 @@ import WidgetKit
         settings.forgetAccount()
         close()
         await start()
-    }
-
-    func recoveryWordsSaved() async {
-        settings.recoveryNotSaved = false
-        await refreshPhase()
-        await syncNow()
-    }
-
-    func signIn() async throws {
-        let core = try core
-        let request = try await core.beginSignIn()
-        let credential = try await services.passkeys.signIn(optionsJSON: request.optionsJson)
-        _ = try await core.finishSignIn(ceremony: request.ceremony, credentialJson: credential)
-        await refreshPhase()
-        await syncNow()
-    }
-
-    func unlock(recoveryWords: String) async throws {
-        try await core.unlockWithRecovery(words: RecoveryWords.normalise(recoveryWords))
-        await refreshPhase()
-        await syncNow()
-    }
-
-    /// Waits for the other device, then asks the user to compare the words.
-    /// `onApproved` runs before the screen changes.
-    func finishJoin(onApproved: () -> Void = {}) async throws {
-        let core = try core
-        try await core.waitForJoin()
-        guard let words = await core.joinToConfirm(), !words.isEmpty else {
-            throw Problem(title: String(localized: "This device could not join"), message: String(localized: "The words to compare are missing. Please start again."))
-        }
-        onApproved()
-        phase = .comparing(words: words)
-    }
-
-    func hasPendingJoin() async -> Bool {
-        guard let waiting = try? await opened?.pendingJoin() else { return false }
-        return !waiting.isEmpty
-    }
-    func cancelJoin() { run { try await $0.cancelJoin() } }
-
-    func wordsMatch() async throws {
-        try await core.confirmJoin()
-        await refreshPhase()
-        await syncNow()
-    }
-
-    /// The words differ. Everything stays as it was before this device asked to join.
-    func wordsDiffer() async throws {
-        try await core.cancelJoin()
-        await refreshPhase()
-    }
-
-    func signOutAndErase() async throws {
-        try await core.signOutAndErase()
-        await leave()
-    }
-
-    /// The account closes for everyone now, and the server erases it later. The records here stay.
-    func deleteAccount() async throws {
-        _ = try await core.deleteAccount()
-        await refreshPhase()
-    }
-
-    func cancelDeletion(words: String) async throws {
-        try await core.cancelDeletion(words: RecoveryWords.normalise(words))
-        await refreshPhase()
-        await syncNow()
-    }
-
-    func deleteAccountNow(words: String) async throws {
-        try await core.deleteAccountNow(words: RecoveryWords.normalise(words))
-        await leave()
-    }
-
-    // MARK: A stolen device
-
-    func beginReplacement(oldWords: String) async throws {
-        let words = try await core.beginKeyReplacement(oldWords: RecoveryWords.normalise(oldWords))
-        phase = .replacing(PendingReplacement(newWords: words, sent: false))
-    }
-
-    /// After an error the screen offers the same again. When another device was faster, nothing is pending any more.
-    func finishReplacement() async throws {
-        do {
-            let reconnect = try await core.finishKeyReplacement()
-            settings.recoveryNotSaved = false
-            self.reconnect = reconnect
-            phase = .replaced(reconnect)
-        } catch {
-            if (try? await core.pendingKeyReplacement()) == nil {
-                await refreshPhase()
-                throw Problem(title: String(localized: "The keys were already replaced"), message: String(localized: "Another device was faster. The new words you just wrote down are not valid: destroy them. Then add this device again."))
-            }
-            if case .replacing = phase, let pending = try? await core.pendingKeyReplacement() { phase = .replacing(pending) }
-            throw error
-        }
-    }
-
-    func cancelReplacement() async throws {
-        try await core.cancelKeyReplacement()
-        await refreshPhase()
-    }
-
-    /// Leaves the last page of a replacement or a move. What is left to connect stays on the Today screen.
-    func finishedReconnecting(all: Bool) async throws {
-        if all { try await core.reconnectDone() }
-        await refreshPhase()
-        await syncNow()
-        planOutside()
-    }
-
-    // MARK: New recovery words in a new account
-
-    func beginMove() async throws {
-        let core = try core
-        let request = try await core.beginMove()
-        let credential = try await services.passkeys.register(optionsJSON: request.optionsJson)
-        let account = try await core.finishMoveSignUp(ceremony: request.ceremony, credentialJson: credential)
-        phase = .moving(PendingMove(newWords: account.recoveryWords))
-    }
-
-    func runMove(progress: @escaping @Sendable (Int, Int) -> Void) async throws {
-        let result = try await core.runMove(progress: progress)
-        settings.recoveryNotSaved = false
-        reconnect = result.reconnect
-        phase = .moved(result)
-        // The records keep their IDs but get new versions, so what widgets and reminders carry is outdated.
-        planOutside()
-    }
-
-    func abandonMove() async throws {
-        try await core.abandonMove()
-        await refreshPhase()
-    }
-
-    func deleteOldAccount() async throws -> Date {
-        let date = try await core.deleteOldAccount()
-        await refreshPhase()
-        return Date(timestamp: date)
-    }
-
-    func forgetOldAccount() async throws {
-        try await core.forgetOldAccount()
-        await refreshPhase()
-    }
-
-    func checkWords(_ words: String) async throws -> Bool {
-        let isRight = try await core.checkWords(words: RecoveryWords.normalise(words))
-        if isRight {
-            settings.recoveryNotSaved = false
-            await refreshPhase()
-        }
-        return isRight
-    }
-
-    func snoozeWordsCheck() {
-        run { try await $0.snoozeWordsCheck(now: Date.now.timestamp) }
-        isWordsCheckDue = false
-    }
-
-    /// For a user who has only a passkey left. The server asks for a fresh sign-in, so this always makes one.
-    func deleteAccountWithPasskey() async throws {
-        let core = try core
-        let request = try await core.beginSignIn()
-        let credential = try await services.passkeys.signIn(optionsJSON: request.optionsJson)
-        _ = try await core.finishSignIn(ceremony: request.ceremony, credentialJson: credential)
-        do { _ = try await core.deleteAccount() } catch {
-            await refreshPhase()
-            throw error
-        }
-        await refreshPhase()
-    }
-
-    /// True when the new passkey can also open the record on a new device.
-    func addPasskey() async throws -> Bool {
-        let core = try core
-        let request = try await core.beginAddPasskey()
-        let credential = try await services.passkeys.register(optionsJSON: request.optionsJson)
-        return try await core.finishAddPasskey(ceremony: request.ceremony, credentialJson: credential)
     }
 
     private func leave() async {
@@ -415,23 +447,17 @@ import WidgetKit
     private func clearOutside() async {
         planning?.cancel()
         clearGlances()
-        await services.reminders.replaceAll([], open: [])
         do { try await services.calendar.removeAll() } catch {
             problem = Problem(title: String(localized: "The Anamnesis calendar is still there"), message: String(localized: "It could not be removed. Delete the calendar and the list named Anamnesis in the Calendar and Reminders apps yourself."))
             await services.calendar.forget()
         }
         calendarReport = CalendarReport()
+        medicines = MedicineReport()
     }
 
     private func clearGlances() {
         try? services.glances.clear()
         services.reloadWidgets()
-    }
-
-    func use(server: URL) async {
-        settings.server = server
-        close()
-        await start()
     }
 
     // MARK: Work
@@ -470,49 +496,12 @@ import WidgetKit
     }
 
     public func becameActive() async {
-        await applyActions()
+        isAway = false
         await syncNow()
         planOutside()
     }
 
-    // MARK: Widgets and notifications
-
-    /// A tap on a widget or a notification. It is kept in a file first, so nothing is lost when the phone is locked.
-    public func handle(_ action: GlanceAction) async {
-        do { try services.glances.add(action) } catch { problem = Problem(title: String(localized: "This was not logged"), message: String(localized: "Please log it here.")) }
-        await applyActions()
-    }
-
-    /// One at a time: two quick taps must not both find the dose open.
-    func applyActions() async {
-        let before = applying
-        let task = Task {
-            await before?.value
-            await applyWaiting()
-        }
-        applying = task
-        await task.value
-    }
-
-    private func applyWaiting() async {
-        // Fails while the phone is locked. The taps then wait for the next time.
-        guard let waiting = try? services.glances.pending(), !waiting.isEmpty, let core = try? await open(), (try? await core.list(kind: .course)) != nil else { return }
-        for action in waiting {
-            do {
-                let outcome = try await Glances.apply(action, to: core)
-                try services.glances.remove(action)
-                if outcome == .planChanged {
-                    problem = Problem(title: String(localized: "A tap was not logged"), message: String(localized: "The plan had changed since the widget or reminder was shown. Please check it here and log it again if it is still right."))
-                    tab = .today
-                }
-            } catch {
-                if Glances.isTemporary(error) { return }
-                problem = Problem(error)
-                try? services.glances.remove(action)
-            }
-        }
-        await writeGlances()
-    }
+    // MARK: Widget
 
     private func writeGlances() async {
         guard standing != .accessEnded, let core = opened, let snapshot = try? await Glances.snapshot(core, showsNames: settings.showsWidgetNames) else { return }
@@ -522,21 +511,62 @@ import WidgetKit
         services.reloadWidgets()
     }
 
-    /// From a tap beside the buttons of a widget. The link names only a tab.
-    public func open(_ link: URL) {
-        guard link.scheme == "anamnesis" else { return }
-        switch link.host() {
-        case "today": tab = .today
-        case "symptoms": tab = .symptoms
-        case "care": tab = .care
-        default: break
+    /// A button on the widget. The app may still be starting.
+    public func open(_ door: GlanceDoor) {
+        wanted = door
+        goThrough()
+    }
+
+    private func goThrough() {
+        guard let door = wanted, phase == .ready else { return }
+        wanted = nil
+        // Something else that the user is doing stays.
+        guard !isScanning, !isAsking, !isFeeling, !isAdding else { return }
+        switch door {
+        case .scan: isScanning = true
+        case .ask: isAsking = true
+        case .feel: isFeeling = true
         }
+    }
+
+    func closedAdding() {
+        guard scansNext else { return }
+        scansNext = false
+        isScanning = true
+    }
+
+    /// Entered by mistake. The parts that name others go first.
+    func undo(_ records: [Record]) async throws {
+        for record in records.reversed() { try await core.markError(id: record.id, versionId: record.envelope.versionId) }
     }
 
     // MARK: Calendar
 
     func calendarAccess(_ kind: CalendarKind) async -> CalendarAccess { await services.calendar.access(kind) }
     func requestCalendar(_ kind: CalendarKind) async -> Bool { await services.calendar.request(kind) }
+    enum CalendarOutcome: Equatable { case done, refused, copied(String) }
+
+    /// Asks for the permission at this moment. `copied`: the entries would go to that online account, so the user decides first.
+    func turnOnCalendar(_ kind: CalendarKind, allowingCopies: Bool = false) async throws -> CalendarOutcome {
+        guard await requestCalendar(kind) else { return .refused }
+        switch await calendarPlace(kind) {
+        case .copied(let account) where !settings.calendar.allowsCopies:
+            guard allowingCopies else { return .copied(account) }
+            settings.calendar.allowsCopies = true
+            settings.calendar.details = false
+        case .none: throw Problem(title: String(localized: "There is no calendar on this device"), message: String(localized: "Open the Calendar or Reminders app once, then try again."))
+        default: break
+        }
+        func set(_ isOn: Bool) { if kind == .event { settings.calendar.events = isOn } else { settings.calendar.reminders = isOn } }
+        set(true)
+        do { try await updateCalendar() } catch {
+            set(false)
+            // A device can have a calendar of its own and still refuse a new one in it.
+            throw Problem(title: String(localized: "The calendar could not be made"), message: String(localized: "Nothing was added. You can try again."))
+        }
+        return .done
+    }
+
     func calendarPlace(_ kind: CalendarKind) async -> CalendarPlace { await services.calendar.place(kind) }
 
     func updateCalendar() async throws {
@@ -548,10 +578,10 @@ import WidgetKit
     }
 
     func turnOffCalendar(_ kinds: Set<CalendarKind>) async throws {
-        if kinds.contains(.event) { settings.calendar.events = false; settings.calendar.doses = false; settings.calendar.checkIns = false }
+        if kinds.contains(.event) { settings.calendar.events = false }
         if kinds.contains(.reminder) { settings.calendar.reminders = false }
         if !settings.calendar.any { settings.calendar.allowsCopies = false; settings.calendar.details = false }
-        do { try await services.calendar.removeAll(kinds) } catch {
+        do { try await services.calendar.removeAll(kinds, keepingMedicines: true) } catch {
             throw Problem(title: String(localized: "The Anamnesis calendar is still there"), message: String(localized: "It could not be removed. Delete the calendar and the list named Anamnesis in the Calendar and Reminders apps yourself."))
         }
         calendarReport = CalendarReport()
@@ -573,74 +603,94 @@ import WidgetKit
                 if let id = appointment.provider, input.providers[id] == nil { input.providers[id] = try await core.get(id: id)?.title }
             }
         }
-        if choices.events, choices.doses || choices.checkIns {
-            for offset in 0..<ReminderPlan.daysAhead {
-                let day = Day.string(Day.adding(offset, to: now, zone: zone), zone: zone)
-                if choices.doses { input.doses += try await core.dosesForDay(day: day, timeZone: zone.identifier, now: now.timestamp) }
-                if choices.checkIns { input.checkIns += try await core.checkInsForDay(day: day, timeZone: zone.identifier, now: now.timestamp) }
-            }
-        }
         return CalendarPlan.make(input, choices: choices, now: now, zone: zone)
     }
 
-    // MARK: Reminders
+    // MARK: Medicines in the Reminders app
 
-    func allowReminders() async -> Bool { await services.reminders.requestPermission() }
-    func remindersAllowed() async -> Bool { await services.reminders.isAllowed() }
-
-    /// Also on the last page of a move or a key replacement, which a user may leave open.
-    private var hasRecordsOpen: Bool {
-        switch phase {
-        case .ready, .moved: true
-        // A new device can do this too, before it has any record.
-        case .replaced: standing != .accessEnded
-        default: false
+    /// Makes what is in the Reminders app equal to the records, and says so when something there was out of date.
+    func updateMedicines(adding wish: CalendarSync.Wish? = nil, isQuiet: Bool = false) async throws {
+        guard hasRecordsOpen || phase == .firstScan else { return }
+        let courses = try await core.courses(today: Day.string(.now))
+        guard hasRecordsOpen || phase == .firstScan else { return }
+        let report = try await services.calendar.run(courses, adding: wish, isQuiet: isQuiet)
+        medicines = report
+        guard !isQuiet else { return }
+        if !report.changes.isEmpty {
+            notice = Problem(title: String(localized: "Your reminders changed"), message: report.changes.map { change in
+                let name = change.name ?? String(localized: "A medicine that is no longer in your records")
+                return change.lines.isEmpty ? String(localized: "\(name): the reminders were removed.") : String(localized: "\(name): the reminders now say") + "\n" + change.lines.joined(separator: "\n")
+            }.joined(separator: "\n\n"))
         }
+        if !report.stuck.isEmpty, report.stuck != toldStuck {
+            notice = Problem(title: String(localized: "Old reminders on this phone"), message: String(localized: "Anamnesis may no longer change your Reminders app. The reminders for these medicines are out of date: \(report.stuck.formatted(.list(type: .and))). Delete them there yourself."))
+        }
+        toldStuck = report.stuck
     }
 
-    /// Brings reminders, widgets and the calendar up to date with the record.
+    /// From time to time while the app is closed, when iOS allows it. It gets the changes of other phones and corrects the reminders.
+    /// While the phone is locked, its records are closed too, and this does nothing.
+    public func refreshInBackground(isUnlocked: Bool) async {
+        guard isUnlocked else { return }
+        if opened == nil { await start() } else { await syncNow() }
+        // Here, not later: iOS stops the app when this returns.
+        planning?.cancel()
+        try? await updateMedicines(isQuiet: true)
+        guard hasRecordsOpen else { return }
+        try? await updateCalendar()
+        await writeGlances()
+    }
+
+    /// False when the user does not allow access to the Reminders app.
+    func addReminders(_ course: String, isPrivate: Bool) async throws -> Bool {
+        guard await requestCalendar(.reminder) else { return false }
+        try await updateMedicines(adding: .init(course: course, isPrivate: isPrivate))
+        return true
+    }
+
+    func addFeelingReminder(at time: String) async throws -> Bool {
+        guard await requestCalendar(.reminder) else { return false }
+        try await services.calendar.askFeeling(at: time)
+        try await updateMedicines()
+        return true
+    }
+
+    func removeFeelingReminder() async throws {
+        try await services.calendar.stopAskingFeeling()
+        try await updateMedicines()
+    }
+
+    func removeReminders(_ course: String) async throws {
+        try await services.calendar.removeMedicine(course)
+        try await updateMedicines()
+    }
+
+    /// The account that gets a copy of every reminder, for example iCloud.
+    func remindersAccount() async -> String? { if case .copied(let name) = await calendarPlace(.reminder) { name } else { nil } }
+
+    private var hasRecordsOpen: Bool { phase == .ready }
+
+    /// Brings the widget and the calendar up to date with the record.
     func planOutside() {
         planning?.cancel()
-        guard hasRecordsOpen, let core = opened else { return }
-        let choices = settings.reminders
-        let scheduler = services.reminders
+        guard hasRecordsOpen else { return }
         planning = Task {
             // Several changes often arrive together.
             try? await Task.sleep(for: .milliseconds(400))
             guard !Task.isCancelled else { return }
             await writeGlances()
             guard !Task.isCancelled else { return }
-            if !choices.any { await scheduler.replaceAll([], open: []) } else if let plan = try? await Self.plan(core, choices: choices), !Task.isCancelled {
-                await scheduler.replaceAll(plan.reminders, open: plan.open)
-            }
+            // Medicines first: an old dose is worse than an old appointment.
+            try? await updateMedicines()
             guard !Task.isCancelled else { return }
             try? await updateCalendar()
         }
     }
+}
 
-    nonisolated static func plan(_ core: any HealthCore, choices: ReminderChoices, now: Date = .now, zone: TimeZone = .current) async throws -> (reminders: [Reminder], open: Set<DoseKey>) {
-        var input = ReminderPlan.Input(), open: Set<DoseKey> = []
-        if choices.doses {
-            // A reminder from late yesterday can still be waiting.
-            let yesterday = Day.string(Day.adding(-1, to: now, zone: zone), zone: zone)
-            var recent = try await core.dosesForDay(day: yesterday, timeZone: zone.identifier, now: now.timestamp)
-            for offset in 0..<ReminderPlan.daysAhead {
-                let day = Day.string(Day.adding(offset, to: now, zone: zone), zone: zone)
-                input.doses += try await core.dosesForDay(day: day, timeZone: zone.identifier, now: now.timestamp)
-            }
-            recent += input.doses
-            input.versions = try await Glances.regimenVersions(core, recent)
-            open = Set(recent.filter { $0.intake == nil }.compactMap { dose in
-                input.versions[dose.regimen].map { DoseKey(course: dose.course, regimen: dose.regimen, version: $0, planned: dose.plannedFor) }
-            })
-        }
-        if choices.checkIns {
-            for offset in 0..<ReminderPlan.daysAhead {
-                let day = Day.string(Day.adding(offset, to: now, zone: zone), zone: zone)
-                input.checkIns += try await core.checkInsForDay(day: day, timeZone: zone.identifier, now: now.timestamp)
-            }
-        }
-        if choices.appointments { input.appointments = try await core.list(kind: .appointment) }
-        return (ReminderPlan.make(input, choices: choices, now: now, zone: zone), open)
+extension [UnreadableRecord] {
+    /// True when the user has already seen all of `now`. A record of which only a file was lost may now be lost itself.
+    func covers(_ now: [UnreadableRecord]) -> Bool {
+        now.allSatisfy { new in contains { $0.record == new.record && ($0.versions > 0 || new.versions == 0) } }
     }
 }

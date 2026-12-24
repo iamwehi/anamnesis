@@ -3,7 +3,7 @@
 //! Requests of one account wait here for each other, in memory, before they take a connection from
 //! the pool. Without this, they would wait inside the pool for the account's row lock, each with a
 //! connection in hand, and everyone else would find the pool empty. An account holds at most one
-//! connection for writing and two for reading on each instance, and its recovery key as many again.
+//! connection for writing and two for reading on each instance, and its passkey sessions as many again.
 use crate::error::{AppError, AppResult};
 use std::{
     collections::HashMap,
@@ -59,13 +59,13 @@ impl Lane {
 
 type Lanes = [Arc<Semaphore>; LANES.len()];
 
-/// An account's recovery key has lanes of its own. Whoever stole a device shares the ordinary lanes
-/// with the owner, and could otherwise keep them full so that the owner cannot freeze the account.
+/// An account's passkey sessions have lanes of their own. Whoever stole a device shares the ordinary
+/// lanes with the owner, and could otherwise keep them full so that the owner cannot sign them out.
 /// At the row lock itself PostgreSQL lets them take turns.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Party {
     pub account: String,
-    pub recovery: bool,
+    pub passkey: bool,
 }
 type Open = HashMap<Party, (Lanes, usize)>;
 
@@ -145,7 +145,7 @@ mod tests {
     fn party(account: &str) -> Party {
         Party {
             account: account.into(),
-            recovery: false,
+            passkey: false,
         }
     }
 
@@ -193,11 +193,11 @@ mod tests {
             .collect();
         assert_eq!(gates.enter(party("a")).err().unwrap().code, "rate_limited");
         assert!(gates.enter(party("b")).is_ok());
-        let recovery = Party {
-            recovery: true,
+        let passkey = Party {
+            passkey: true,
             ..party("a")
         };
-        assert!(gates.enter(recovery).is_ok());
+        assert!(gates.enter(passkey).is_ok());
         drop(open);
         assert!(gates.enter(party("a")).is_ok());
     }

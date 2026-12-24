@@ -35,32 +35,26 @@ pub struct Route<'a> {
     before: &'static str,
     id: Option<&'a str>,
     after: &'static str,
-    /// What the ID must look like.
-    fits: fn(&str) -> bool,
 }
 impl From<&'static str> for Route<'_> {
     fn from(before: &'static str) -> Self {
-        Self { before, id: None, after: "", fits: is_id }
+        Self { before, id: None, after: "" }
     }
 }
 impl<'a> Route<'a> {
     pub fn id(before: &'static str, id: &'a str, after: &'static str) -> Self {
-        Self { before, id: Some(id), after, fits: is_id }
+        Self { before, id: Some(id), after }
     }
-    /// The server names passkeys by the authenticator's own ID, which is not a UUID.
-    pub fn passkey(id: &'a str) -> Self {
-        Self { before: "/passkeys/", id: Some(id), after: "", fits: is_credential_id }
+    /// These use up a challenge or a ceremony, even when they fail.
+    fn is_sign_in(&self) -> bool {
+        self.before == "/auth/key" || (self.before.starts_with("/passkey/") && self.before.ends_with("/finish"))
     }
     fn text(&self) -> Result<String> {
         match self.id {
-            Some(id) if !(self.fits)(id) => Err(ClientError::Integrity("an ID is malformed".into())),
+            Some(id) if !is_id(id) => Err(ClientError::Integrity("an ID is malformed".into())),
             id => Ok(format!("{}{}{}", self.before, id.unwrap_or_default(), self.after)),
         }
     }
-}
-/// Base64url of at most 1023 bytes, the limit of WebAuthn, with some room.
-fn is_credential_id(id: &str) -> bool {
-    (1..=1400).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 /// A lowercase UUID with hyphens, and nothing else.
 pub fn is_id(id: &str) -> bool {
@@ -90,10 +84,12 @@ pub enum Payload<'a> {
 pub struct Refusal {
     pub error: ClientError,
     pub phase: Option<Phase>,
+    /// Nothing was done, because the server had too much to do.
+    pub busy: bool,
 }
 impl From<ClientError> for Refusal {
     fn from(error: ClientError) -> Self {
-        Self { error, phase: None }
+        Self { error, phase: None, busy: false }
     }
 }
 impl From<Refusal> for ClientError {
@@ -104,7 +100,14 @@ impl From<Refusal> for ClientError {
 
 enum Answer {
     Done(Vec<u8>),
-    Busy,
+    /// Nothing was done. When to try again, if the server says so.
+    Busy(Option<Duration>),
+}
+const WAITS: [Duration; 4] = [Duration::from_millis(200), Duration::from_millis(400), Duration::from_millis(800), Duration::from_millis(1600)];
+/// The user is looking at the screen, whatever the server asks for.
+const MAX_WAIT: Duration = Duration::from_secs(4);
+fn pause(wait: Duration, asked: Option<Duration>) -> Duration {
+    asked.map_or(wait, |a| a.clamp(wait, MAX_WAIT))
 }
 
 impl Api {
@@ -126,20 +129,20 @@ impl Api {
             .map_err(|_| ClientError::Other("the HTTP client could not be set up".into()))?;
         Ok(Self { http, base: check_url(base)? })
     }
-    pub async fn bytes(&self, call: Call<'_>, payload: Payload<'_>) -> Result<Vec<u8>> {
-        Ok(self.try_bytes(call, payload).await?)
-    }
     pub async fn try_bytes(&self, call: Call<'_>, payload: Payload<'_>) -> std::result::Result<Vec<u8>, Refusal> {
-        // Another change to the account is running. This one was not looked at yet, so it can be sent again.
-        for wait in [200, 400, 800, 1600] {
+        // Another change to the account is running, or the server has too much to do. This one was not looked
+        // at yet, so it can be sent again. A sign-in cannot: it has used up its challenge.
+        let waits = if call.route.is_sign_in() { &WAITS[..0] } else { &WAITS[..] };
+        for wait in waits {
             match self.once(&call, &payload).await? {
                 Answer::Done(body) => return Ok(body),
-                Answer::Busy => tokio::time::sleep(Duration::from_millis(wait)).await,
+                Answer::Busy(asked) => tokio::time::sleep(pause(*wait, asked)).await,
             }
         }
         match self.once(&call, &payload).await? {
             Answer::Done(body) => Ok(body),
-            Answer::Busy => Err(ClientError::NotAllowed("the account is busy; try again in a moment".into()).into()),
+            // Not a refusal: whoever sent this may try again later.
+            Answer::Busy(_) => Err(Refusal { error: ClientError::Offline, phase: None, busy: true }),
         }
     }
     async fn once(&self, call: &Call<'_>, payload: &Payload<'_>) -> std::result::Result<Answer, Refusal> {
@@ -157,17 +160,20 @@ impl Api {
         };
         let reply = req.send().await.map_err(|_| ClientError::Offline)?;
         let status = reply.status();
+        let asked = reply.headers().get("Retry-After").and_then(|v| v.to_str().ok()?.parse().ok()).map(Duration::from_secs);
         let body = reply.bytes().await.map_err(|_| ClientError::Offline)?;
         if status.is_success() {
             return Ok(Answer::Done(body.into()));
         }
         let code = serde_json::from_slice::<ApiError>(&body).map(|e| e.code).unwrap_or_default();
         if status == StatusCode::CONFLICT && code == "account_busy" {
-            return Ok(Answer::Busy);
+            return Ok(Answer::Busy(None));
+        }
+        if status == StatusCode::SERVICE_UNAVAILABLE && code == "busy" {
+            return Ok(Answer::Busy(asked));
         }
         let message = explain(&code).map_or_else(|| format!("the server refused this (HTTP {})", status.as_u16()), Into::into);
         let phase = match code.as_str() {
-            "account_frozen" => Some(Phase::Frozen),
             "account_closing" => serde_json::from_slice::<ClosingError>(&body).ok().map(|e| Phase::Closing { erase_at: e.erase_at }),
             // Only in answer to a sign-in with this device's own key. The last one: the account is gone.
             "principal_revoked" | "principal_expired" | "sign_in_failed" => Some(Phase::AccessEnded),
@@ -176,14 +182,17 @@ impl Api {
         let error = match status {
             StatusCode::UNAUTHORIZED => ClientError::SignedOut,
             StatusCode::NOT_FOUND | StatusCode::GONE => ClientError::NotFound,
+            StatusCode::CONFLICT if code == "too_many_installations" => ClientError::OthersMustSignOut("too many phones use this account".into()),
+            StatusCode::FORBIDDEN if code == "passkey_needed" => ClientError::PasskeyNeeded,
             // Trying again would not help.
-            StatusCode::CONFLICT if code == "too_many_key_versions" => ClientError::NotAllowed(message),
+            StatusCode::CONFLICT if ["too_many_key_versions", "too_many_deleted"].contains(&code.as_str()) => ClientError::NotAllowed(message),
+            StatusCode::CONFLICT if code == "record_deleted" => ClientError::NotFound,
             StatusCode::CONFLICT => ClientError::Conflict,
             StatusCode::BAD_GATEWAY | StatusCode::SERVICE_UNAVAILABLE | StatusCode::GATEWAY_TIMEOUT => ClientError::Offline,
             s if s.is_client_error() => ClientError::NotAllowed(message),
             _ => ClientError::Other(message),
         };
-        Err(Refusal { error, phase })
+        Err(Refusal { error, phase, busy: false })
     }
     pub async fn json<T: DeserializeOwned>(&self, call: Call<'_>, body: Option<&impl Serialize>) -> Result<T> {
         Ok(self.try_json(call, body).await?)
@@ -199,15 +208,13 @@ fn explain(code: &str) -> Option<&'static str> {
     Some(match code {
         "not_allowed" => "this device or agent may not do that",
         "not_granted" | "key_not_granted" => "this collection was not granted",
-        "account_frozen" => "the account is frozen until someone with the recovery words continues or lifts it",
-        "account_closing" => "the account is being deleted; the recovery words can cancel that",
+        "account_closing" => "the account is being deleted; sign in to keep it",
         "rate_limited" => "too many requests; try again later",
         "storage_full" => "the account's storage is full",
         "too_large" => "it is too large",
-        "too_many_principals" => "the account has too many devices and agents; revoke unused ones first",
+        "too_many_principals" => "the account has too many agents; end the access of unused ones first",
         "too_many_key_versions" => "this account's keys were replaced too often; no more access can be ended",
-        "recovery_fixed" => "the recovery words of an account cannot be changed",
-        "recent_sign_in_required" => "first sign in with your passkey again",
+        "too_many_deleted" => "too many deleted files are still kept on the server; try again later",
         "ceremony_expired" => "this passkey request was used or ran out of time; start again",
         "passkey_refused" => "the passkey could not be registered",
         "passkey_not_discoverable" => "this passkey could not be found again at sign-in; use another one",
@@ -224,7 +231,13 @@ pub fn parse<T: DeserializeOwned>(reply: &[u8]) -> Result<T> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Route, check_url, is_id};
+    use super::{MAX_WAIT, Route, WAITS, check_url, is_id, pause};
+    use std::time::Duration;
+    #[test]
+    fn a_server_cannot_make_the_user_wait_for_long() {
+        let asked = |s| pause(WAITS[0], Some(Duration::from_secs(s)));
+        assert_eq!((asked(0), asked(2), asked(u64::MAX), pause(WAITS[1], None)), (WAITS[0], Duration::from_secs(2), MAX_WAIT, WAITS[1]));
+    }
     #[test]
     fn only_ids_enter_a_path() {
         let id = "0f8fad5b-d9cb-469f-a165-70867728950e";
@@ -233,13 +246,6 @@ mod tests {
         let braces = format!("{{{id}}}");
         for bad in ["", "..", "../account", "%2e%2e%2faccount", "a", "account", "?x", "#", &upper, &braces, &id.replace('-', ""), &format!("{id}/.."), &format!("{id}\n")] {
             assert!(!is_id(bad) && Route::id("/blobs/", bad, "").text().is_err(), "{bad}");
-        }
-    }
-    #[test]
-    fn only_credential_ids_enter_the_passkey_path() {
-        assert_eq!(Route::passkey("Ab_-9").text().unwrap(), "/passkeys/Ab_-9");
-        for bad in ["", ".", "..", "a/b", "a?b", "a#b", "a%2f", "a=", "a b", "ä", &"a".repeat(1401)] {
-            assert!(Route::passkey(bad).text().is_err(), "{bad}");
         }
     }
     #[test]

@@ -24,8 +24,8 @@ fn header() -> VersionHeader {
         author: "dev-1".into(),
     }
 }
-fn key_ids(keys: &[u8]) -> Vec<B64> {
-    keys.iter().map(|k| CollectionKey::from_bytes([*k; 32]).key_id()).collect()
+fn key_ids(keys: &[u8]) -> Vec<Option<B64>> {
+    keys.iter().map(|k| Some(CollectionKey::from_bytes([*k; 32]).key_id())).collect()
 }
 fn manifest() -> Manifest {
     let a = account_key();
@@ -48,9 +48,6 @@ fn purged(v: &SealedVersion) -> PurgedVersion {
 /// Distinct fixed secrets.
 fn account_key() -> AccountKey {
     AccountKey::from_bytes([1; 32])
-}
-fn new_account_key() -> AccountKey {
-    AccountKey::from_bytes([5; 32])
 }
 fn collection_key() -> CollectionKey {
     CollectionKey::from_bytes([2; 32])
@@ -164,7 +161,6 @@ fn known_answers() {
     let sealed = seal_version_with(header(), &collection_key(), &device(), b"{\"a\":1}", [5; 24]).unwrap();
     let item = LogItem::Version { sealed: sealed.clone() };
     let tombstone = sign_tombstone(ACCOUNT, "general", "rec-1", "dev-1", &device());
-    let words = format!("{}art", "abandon ".repeat(23));
     let got = [
         ("account public", account_key().sign_public()),
         ("cert", account_key().sign_cert(&cert()).signature),
@@ -175,7 +171,6 @@ fn known_answers() {
         ("manifest text", account_key().sign_manifest_v1(&manifest()).manifest),
         ("manifest", account_key().sign_manifest_v1(&manifest()).signature),
         ("login", device().sign_challenge(&b64(&[7; 32])).unwrap()),
-        ("replace key", device().sign_key_replacement(ACCOUNT, &account_key().sign_public(), &new_account_key().sign_public(), &new_account_key().sign_manifest_v1(&manifest())).unwrap()),
         ("version text", sha(sealed.ciphertext.as_bytes())),
         ("version signature", sealed.signature.clone()),
         ("purged", serde_json::to_string(&LogItem::Purged { purged: purged(&sealed) }).unwrap()),
@@ -183,9 +178,7 @@ fn known_answers() {
         ("chain", chain_hash(None, &item_digest(&item).unwrap()).unwrap()),
         ("tombstone", tombstone.signature),
         ("blob", sha(&seal_blob_with(ACCOUNT, "blob-1", &collection_key(), b"scan", [6; 24]).unwrap())),
-        ("recovery sign", recovery_from_words(&words).unwrap().sign_public()),
-        ("recovery kem", recovery_from_words(&words).unwrap().kem_public()),
-        ("pairing", pairing_code(PrincipalKind::Agent, &device().sign_public(), &device().kem_public())),
+        ("pairing", pairing_code(&device().sign_public(), &device().kem_public())),
         ("fingerprint", account_fingerprint(&account_key().sign_public())),
     ];
     let got: Vec<_> = got.iter().map(|(name, value)| format!("{name}: {value}")).collect();
@@ -197,13 +190,13 @@ fn known_answers() {
 fn stored_values_still_open() {
     let mut lines = include_str!("stored_values.txt").lines();
     let mut next = |purpose: &str| WrappedKey { principal: "dev-1".into(), purpose: purpose.into(), sealed: lines.next().unwrap().into() };
-    let (signed, own, prf, copy) = (next("collection:general:3"), next("account"), next(""), next("collection:general:3"));
+    let (signed, prf, copy) = (next("collection:general:3"), next(""), next("collection:general:3"));
     let copy = WrappedKey { principal: "account".into(), ..copy };
     assert_eq!(account_key().unwrap_collection_key(ACCOUNT, &copy).unwrap(), [2; 32]);
     assert_eq!(device().unwrap_signed_key(ACCOUNT, &account_key().sign_public(), &signed).unwrap(), [2; 32]);
-    assert_eq!(device().self_unwrap_key(ACCOUNT, &own).unwrap(), [1; 32]);
     let prf = PrfWrap { credential_id: "cred".into(), sealed: prf.sealed };
-    assert_eq!(prf_unwrap(ACCOUNT, &[8; 32], &prf).unwrap().to_bytes(), [1; 32]);
+    let (generation, key) = prf_unwrap(ACCOUNT, &[8; 32], &prf).unwrap();
+    assert_eq!((generation, key.to_bytes()), (7, [1; 32]));
 }
 
 #[test]
@@ -211,8 +204,7 @@ fn stored_values_still_open() {
 fn print_stored_values() {
     let d = device();
     println!("{}", account_key().wrap_key(ACCOUNT, "dev-1", &d.kem_public(), "collection:general:3", &[2; 32]).unwrap().sealed);
-    println!("{}", d.self_wrap_key(ACCOUNT, "dev-1", "account", &[1; 32]).unwrap().sealed);
-    println!("{}", prf_wrap(ACCOUNT, "cred", &[8; 32], &account_key()).unwrap().sealed);
+    println!("{}", prf_wrap(ACCOUNT, "cred", &[8; 32], 7, &account_key()).unwrap().sealed);
     println!("{}", account_key().wrap_collection_key(ACCOUNT, "collection:general:3", &[2; 32]).unwrap().sealed);
 }
 
@@ -310,30 +302,20 @@ fn wrapped_keys_bind_account_principal_and_purpose() {
     let (d, a) = (device(), account_key());
     let public = a.sign_public();
     let key = [9; 32];
-    let signed = a.wrap_key(ACCOUNT, "dev-1", &d.kem_public(), "account", &key).unwrap();
-    let own = d.self_wrap_key(ACCOUNT, "dev-1", "account", &key).unwrap();
-    type Open<'a> = Box<dyn Fn(&PrincipalSecret, &str, &WrappedKey) -> R<[u8; 32]> + 'a>;
-    let cases: [(WrappedKey, Open); 2] = [
-        (signed, Box::new(|s, acc, w| s.unwrap_signed_key(acc, &public, w))),
-        (own, Box::new(|s, acc, w| s.self_unwrap_key(acc, w))),
-    ];
-    for (i, (w, open)) in cases.iter().enumerate() {
-        assert_eq!(open(&d, ACCOUNT, w).unwrap(), key);
-        assert!(open(&PrincipalSecret::generate(), ACCOUNT, w).is_err());
-        assert!(open(&d, "acc-2", w).is_err());
-        assert!(open(&d, ACCOUNT, &WrappedKey { principal: "dev-2".into(), ..w.clone() }).is_err());
-        assert!(open(&d, ACCOUNT, &WrappedKey { purpose: "collection:general:1".into(), ..w.clone() }).is_err());
-        for at in 0..unb64(&w.sealed).unwrap().len() {
-            assert!(open(&d, ACCOUNT, &WrappedKey { sealed: flip(&w.sealed, at), ..w.clone() }).is_err(), "case {i} byte {at}");
-        }
-        for (j, (other, _)) in cases.iter().enumerate() {
-            assert_eq!(open(&d, ACCOUNT, other).is_ok(), i == j, "formats are not interchangeable");
-        }
+    let w = a.wrap_key(ACCOUNT, "dev-1", &d.kem_public(), "account", &key).unwrap();
+    let open = |s: &PrincipalSecret, account: &str, w: &WrappedKey| s.unwrap_signed_key(account, &public, w);
+    assert_eq!(open(&d, ACCOUNT, &w).unwrap(), key);
+    assert!(open(&PrincipalSecret::generate(), ACCOUNT, &w).is_err());
+    assert!(open(&d, "acc-2", &w).is_err());
+    assert!(open(&d, ACCOUNT, &WrappedKey { principal: "dev-2".into(), ..w.clone() }).is_err());
+    assert!(open(&d, ACCOUNT, &WrappedKey { purpose: "collection:general:1".into(), ..w.clone() }).is_err());
+    for at in 0..unb64(&w.sealed).unwrap().len() {
+        assert!(open(&d, ACCOUNT, &WrappedKey { sealed: flip(&w.sealed, at), ..w.clone() }).is_err(), "byte {at}");
     }
 }
 
 #[test]
-fn the_server_cannot_substitute_a_signed_or_self_wrapped_key() {
+fn the_server_cannot_substitute_a_wrapped_key() {
     let d = device();
     let mallory = AccountKey::generate();
     let forged = mallory.wrap_key(ACCOUNT, "dev-1", &d.kem_public(), "collection:general:4", &[0; 32]).unwrap();
@@ -342,7 +324,6 @@ fn the_server_cannot_substitute_a_signed_or_self_wrapped_key() {
     let body = hpke_seal(ACCOUNT, "dev-1", &d.kem_public(), "account", &[0; 32]).unwrap();
     let unsigned = WrappedKey { principal: "dev-1".into(), purpose: "account".into(), sealed: b64(&[&[FORMAT], body.as_slice()].concat()) };
     assert!(d.unwrap_signed_key(ACCOUNT, &account_key().sign_public(), &unsigned).is_err());
-    assert!(d.self_unwrap_key(ACCOUNT, &unsigned).is_err());
 }
 
 #[test]
@@ -365,9 +346,8 @@ fn account_copies_of_collection_keys_bind_everything() {
 
     // Other formats under the reserved name, and this format where another is expected.
     let signed = a.wrap_key(ACCOUNT, ACCOUNT_PRINCIPAL, &d.kem_public(), purpose, &[9; 32]).unwrap();
-    let own = d.self_wrap_key(ACCOUNT, ACCOUNT_PRINCIPAL, purpose, &[9; 32]).unwrap();
-    assert!(a.unwrap_collection_key(ACCOUNT, &signed).is_err() && a.unwrap_collection_key(ACCOUNT, &own).is_err());
-    assert!(d.unwrap_signed_key(ACCOUNT, &a.sign_public(), &w).is_err() && d.self_unwrap_key(ACCOUNT, &w).is_err());
+    assert!(a.unwrap_collection_key(ACCOUNT, &signed).is_err());
+    assert!(d.unwrap_signed_key(ACCOUNT, &a.sign_public(), &w).is_err());
 }
 
 #[test]
@@ -379,30 +359,23 @@ fn low_order_and_short_public_keys_are_refused() {
 
 #[test]
 fn prf_wrap_binds_everything() {
-    let w = prf_wrap(ACCOUNT, "cred", &[8; 32], &account_key()).unwrap();
-    assert_eq!(prf_unwrap(ACCOUNT, &[8; 32], &w).unwrap().to_bytes(), account_key().to_bytes());
+    let w = prf_wrap(ACCOUNT, "cred", &[8; 32], 7, &account_key()).unwrap();
+    let (generation, key) = prf_unwrap(ACCOUNT, &[8; 32], &w).unwrap();
+    assert_eq!((generation, key.to_bytes()), (7, account_key().to_bytes()));
     assert!(prf_unwrap("acc-2", &[8; 32], &w).is_err());
     assert!(prf_unwrap(ACCOUNT, &[9; 32], &w).is_err());
     assert!(prf_unwrap(ACCOUNT, &[8; 32], &PrfWrap { credential_id: "other".into(), ..w.clone() }).is_err());
     assert!(prf_unwrap(ACCOUNT, &[8; 32], &PrfWrap { sealed: flip(&w.sealed, 30), ..w }).is_err());
-    assert!(prf_wrap(ACCOUNT, "cred", &[8; 31], &account_key()).is_err());
-}
-
-// ---- recovery ----
-
-#[test]
-fn recovery_words() {
-    let (words, secret) = new_recovery_key();
-    assert_eq!(words.split(' ').count(), 24);
-    let messy = format!("\n {}\t", words.to_uppercase().replace(' ', "  \n"));
-    assert_eq!(recovery_from_words(&messy).unwrap().to_bytes(), secret.to_bytes());
-    assert_ne!(new_recovery_key().0, words);
-
-    let zeros = "abandon ".repeat(23);
-    recovery_from_words(&format!("{zeros}art")).unwrap();
-    let twelve = format!("{}about", "abandon ".repeat(11)); // valid BIP-39, but too short
-    for bad in [format!("{zeros}abandon"), format!("{zeros}arx"), zeros.clone(), format!("{zeros}art art"), twelve, String::new()] {
-        assert!(matches!(recovery_from_words(&bad), Err(CryptoError::Recovery)));
+    assert!(prf_wrap(ACCOUNT, "cred", &[8; 31], 7, &account_key()).is_err());
+    for (generation, fits) in [(0, false), (1, true), (MAX_COUNTER, true), (MAX_COUNTER + 1, false), (u64::MAX, false)] {
+        assert_eq!(prf_wrap(ACCOUNT, "cred", &[8; 32], generation, &account_key()).is_ok(), fits, "{generation}");
+    }
+    // Made by someone who does not check.
+    let secret = prf_secret(ACCOUNT, "cred", &[8; 32]).unwrap();
+    for generation in [0, u64::MAX] {
+        let plain = [&u64::to_be_bytes(generation)[..], &account_key().to_bytes()].concat();
+        let sealed = b64(&aead_seal(FORMAT, &secret, &prf_aad(ACCOUNT, "cred"), &plain).unwrap());
+        assert!(prf_unwrap(ACCOUNT, &[8; 32], &PrfWrap { credential_id: "cred".into(), sealed }).is_err());
     }
 }
 
@@ -455,28 +428,38 @@ fn manifests() {
 #[test]
 fn malformed_manifests_are_refused_even_when_signed() {
     let a = account_key();
-    let accepted = |edit: fn(&mut Manifest)| {
+    let accepted = |edit: &dyn Fn(&mut Manifest)| {
         let mut m = manifest();
         edit(&mut m);
         verify_signed_manifest(&a.sign_public(), &a.sign_manifest_v1(&m)).is_ok()
     };
-    assert!(accepted(|_| {}));
-    assert!(accepted(|m| (m.log_seq, m.log_hash) = (0, b64(&[0; 32]))));
-    assert!(accepted(|m| (m.epoch, m.previous) = (1, None)));
-    assert!(!accepted(|m| (m.epoch, m.previous) = (0, None)));
-    assert!(!accepted(|m| m.epoch = 1), "the first has no previous");
-    assert!(!accepted(|m| m.previous = None), "later ones have");
-    assert!(!accepted(|m| m.previous = Some("AA".into())));
-    assert!(!accepted(|m| drop(m.keys.insert("empty".into(), vec![]))));
-    assert!(!accepted(|m| drop(m.keys.insert("bad".into(), vec!["AA".into()]))));
-    assert!(!accepted(|m| m.keys.get_mut("general").unwrap().extend(key_ids(&[10]))), "a key used twice");
-    assert!(!accepted(|m| m.keys.get_mut("general").unwrap().extend(key_ids(&[20]))), "a key shared by two collections");
-    assert!(!accepted(|m| m.certs.reverse()));
-    assert!(!accepted(|m| m.certs.push(m.certs.last().unwrap().clone())));
-    assert!(!accepted(|m| m.revocations.push("AA".into())));
-    assert!(!accepted(|m| m.log_seq = 0));
-    assert!(!accepted(|m| m.log_hash = b64(&[0; 32])));
-    assert!(!accepted(|m| m.log_hash = "x".into()));
+    assert!(accepted(&|_| {}));
+    assert!(accepted(&|m| (m.log_seq, m.log_hash) = (0, b64(&[0; 32]))));
+    assert!(accepted(&|m| (m.epoch, m.previous) = (1, None)));
+    assert!(!accepted(&|m| (m.epoch, m.previous) = (0, None)));
+    for (counter, fits) in [(MAX_COUNTER, true), (MAX_COUNTER + 1, false), (u64::MAX, false)] {
+        assert_eq!(accepted(&|m| m.epoch = counter), fits, "epoch {counter}");
+        assert_eq!(accepted(&|m| m.log_seq = counter), fits, "log position {counter}");
+    }
+    assert!(!accepted(&|m| m.epoch = 1), "the first has no previous");
+    assert!(!accepted(&|m| m.previous = None), "later ones have");
+    assert!(!accepted(&|m| m.previous = Some("AA".into())));
+    assert!(!accepted(&|m| drop(m.keys.insert("empty".into(), vec![]))));
+    assert!(!accepted(&|m| drop(m.keys.insert("bad".into(), vec![Some("AA".into())]))));
+    assert!(!accepted(&|m| m.keys.get_mut("general").unwrap().extend(key_ids(&[10]))), "a key used twice");
+    assert!(!accepted(&|m| m.keys.get_mut("general").unwrap().extend(key_ids(&[20]))), "a key shared by two collections");
+    let lost = |name: &str, version: usize| accepted(&|m| m.keys.get_mut(name).unwrap()[version - 1] = None);
+    assert!(lost("general", 1) && lost("general", 2));
+    assert!(!lost("general", 3) && !lost("sensitive", 1), "the current key");
+    assert!(accepted(&|m| m.keys.get_mut("general").unwrap()[..2].fill(None)), "None is no key used twice");
+    let first = |m: &mut Manifest| (m.epoch, m.previous) = (1, None);
+    assert!(!accepted(&|m| (first(m), m.keys.get_mut("general").unwrap()[0] = None).0));
+    assert!(!accepted(&|m| m.certs.reverse()));
+    assert!(!accepted(&|m| m.certs.push(m.certs.last().unwrap().clone())));
+    assert!(!accepted(&|m| m.revocations.push("AA".into())));
+    assert!(!accepted(&|m| m.log_seq = 0));
+    assert!(!accepted(&|m| m.log_hash = b64(&[0; 32])));
+    assert!(!accepted(&|m| m.log_hash = "x".into()));
 }
 
 #[test]
@@ -507,19 +490,30 @@ fn a_manifest_must_follow_the_last_one() {
     assert!(refused(0, |m| m.issued_at += 1), "two manifests with one epoch");
     assert!(refused(1, |m| m.epoch = 3), "rollback");
     assert!(refused(1, |m| m.previous = Some(b64(&[2; 32]))));
-    let never: [fn(&mut Manifest); 8] = [
+    let never: [fn(&mut Manifest); 11] = [
         |m| m.account.push('x'),
         |m| drop(m.certs.pop()),
         |m| drop(m.keys.remove("sensitive")),
         |m| drop(m.keys.get_mut("general").unwrap().pop()),
         |m| m.keys.get_mut("general").unwrap()[2] = key_ids(&[13]).remove(0),
         |m| m.keys.get_mut("general").unwrap().swap(0, 1),
+        |m| m.keys.get_mut("general").unwrap()[0] = None,
+        |m| m.keys.get_mut("general").unwrap().extend([None, key_ids(&[13]).remove(0)]),
+        |m| drop(m.keys.insert("wearable_raw".into(), vec![None, key_ids(&[30]).remove(0)])),
         |m| m.log_seq = 6,
         |m| m.log_hash = b64(&[8; 32]),
     ];
     for (i, edit) in never.into_iter().enumerate() {
         assert!(refused(1, edit) && refused(3, edit), "case {i}");
     }
+
+    let mut m = manifest();
+    m.keys.get_mut("general").unwrap()[0] = None;
+    let with_lost = a.sign_manifest_v1(&m);
+    (m.epoch, m.previous) = (5, Some(manifest_hash(&with_lost)));
+    verify_next_manifest(&a.sign_public(), &with_lost, &a.sign_manifest_v1(&m)).unwrap();
+    m.keys = manifest().keys;
+    assert!(matches!(verify_next_manifest(&a.sign_public(), &with_lost, &a.sign_manifest_v1(&m)), Err(CryptoError::History)), "a lost key came back");
 
     let with_revocation = a.sign_manifest_v1(&Manifest { revocations: vec![b64(&[1; 32])], ..manifest() });
     let without = a.sign_manifest_v1(&Manifest { epoch: 5, previous: Some(manifest_hash(&with_revocation)), ..manifest() });
@@ -583,56 +577,6 @@ fn small_order_keys_are_refused() {
     let mut signature = [0; 64];
     signature[0] = 1;
     assert!(verify(&b64(&identity), b"anything", &b64(&signature)).is_err());
-}
-
-#[test]
-fn key_replacements_bind_every_field() {
-    let recovery = device();
-    let public = recovery.sign_public();
-    let (old, new) = (account_key().sign_public(), new_account_key().sign_public());
-    let m = new_account_key().sign_manifest_v1(&manifest());
-    let signature = recovery.sign_key_replacement(ACCOUNT, &old, &new, &m).unwrap();
-    verify_key_replacement(&public, ACCOUNT, &old, &new, &m, &signature).unwrap();
-
-    let refused = |public: &str, account: &str, old: &str, new: &str, m: &SignedManifest, signature: &str| {
-        matches!(verify_key_replacement(public, account, old, new, m, signature), Err(CryptoError::Signature))
-    };
-    let other = AccountKey::generate().sign_public();
-    assert!(refused(&PrincipalSecret::generate().sign_public(), ACCOUNT, &old, &new, &m, &signature));
-    assert!(refused(&public, "acc-2", &old, &new, &m, &signature));
-    assert!(refused(&public, ACCOUNT, &other, &new, &m, &signature));
-    assert!(refused(&public, ACCOUNT, &old, &other, &m, &signature));
-    assert!(refused(&public, ACCOUNT, &new, &old, &m, &signature), "swapped keys");
-    let changed = SignedManifest { manifest: format!("{} ", m.manifest), ..m.clone() };
-    assert!(refused(&public, ACCOUNT, &old, &new, &changed, &signature), "the exact text is signed");
-    assert!(refused(&public, ACCOUNT, &old, &new, &m, &flip(&signature, 9)));
-
-    assert!(matches!(recovery.sign_key_replacement(ACCOUNT, &old, &old, &m), Err(CryptoError::Invalid)), "nothing replaced");
-    assert!(verify_key_replacement(&public, ACCOUNT, &old, &old, &m, &signature).is_err());
-    assert!(recovery.sign_key_replacement(ACCOUNT, "AA", &new, &m).is_err() && recovery.sign_key_replacement(ACCOUNT, &old, "!", &m).is_err());
-}
-
-/// The recovery key also signs login challenges, whose bytes a server chooses, and the account key
-/// signs the same manifest. Neither signature authorises a replacement, nor the other way round.
-#[test]
-fn key_replacements_do_not_cross_domains() {
-    let recovery = device();
-    let public = recovery.sign_public();
-    let (old, new) = (account_key().sign_public(), new_account_key().sign_public());
-    let m = new_account_key().sign_manifest_v1(&manifest());
-    let accepted = |signature: &str| verify_key_replacement(&public, ACCOUNT, &old, &new, &m, signature).is_ok();
-    let bytes = replacement_bytes(ACCOUNT, &old, &new, &m).unwrap();
-    let genuine = sign(&recovery.sign, &bytes);
-    assert!(accepted(&genuine));
-
-    assert!(!accepted(&recovery.sign_challenge(&b64(&bytes)).unwrap()));
-    assert!(!accepted(&m.signature));
-    for label in ["cert", "revocation", "manifest", "version", "tombstone", "login", "wrapped-key"] {
-        let fields = [ACCOUNT.as_bytes(), &unb64(&old).unwrap(), &unb64(&new).unwrap(), &Sha256::digest(m.manifest.as_bytes())];
-        assert!(!accepted(&sign(&recovery.sign, &encode(&format!("anamnesis/v1/sig/{label}"), &fields))), "{label}");
-    }
-    assert!(verify_challenge(&public, &b64(&bytes), &genuine).is_err());
-    assert!(verify_signed_manifest(&public, &SignedManifest { signature: genuine, ..m.clone() }).is_err());
 }
 
 #[test]
@@ -775,15 +719,14 @@ fn the_largest_blob_fits_the_upload_limit() {
 #[test]
 fn pairing_codes() {
     let (s, k) = (device().sign_public(), device().kem_public());
-    let code = pairing_code(PrincipalKind::Agent, &s, &k);
+    let code = pairing_code(&s, &k);
     assert_eq!(code.split('-').map(str::len).collect::<Vec<_>>(), [4; 4]);
-    let matches = |typed: &str| pairing_code_matches(typed, PrincipalKind::Agent, &s, &k);
+    let matches = |typed: &str| pairing_code_matches(typed, &s, &k);
     assert!(matches(&code) && matches(&code.to_lowercase().replace('-', " ")));
     assert!(!matches(&code[..7]), "the prefix alone is not enough");
     assert!(!matches(""));
-    assert!(!pairing_code_matches(&code, PrincipalKind::Device, &s, &k));
-    assert!(!pairing_code_matches(&code, PrincipalKind::Agent, &k, &s));
-    assert!(!pairing_code_matches(&code, PrincipalKind::Agent, &s, &PrincipalSecret::generate().kem_public()));
+    assert!(!pairing_code_matches(&code, &k, &s));
+    assert!(!pairing_code_matches(&code, &s, &PrincipalSecret::generate().kem_public()));
     assert_eq!(pairing_prefix(&code).unwrap(), code.replace('-', "")[..6]);
     assert_eq!(normalize_pairing_code("oOiI-lL00-ABCD-EFGH").unwrap(), "00111100ABCDEFGH");
     assert!(normalize_pairing_code("U234-5678-9ABC-DEFG").is_none());
@@ -822,7 +765,6 @@ proptest! {
         let secret = device();
         let w = WrappedKey { principal: a.clone(), purpose: b.clone(), sealed: c.clone() };
         prop_assert!(secret.unwrap_signed_key(&d, &a, &w).is_err());
-        prop_assert!(secret.self_unwrap_key(&d, &w).is_err());
         let copy = WrappedKey { principal: ACCOUNT_PRINCIPAL.into(), purpose: format!("collection:{b}"), sealed: c.clone() };
         prop_assert!(account_key().unwrap_collection_key(&d, &w).is_err() && account_key().unwrap_collection_key(&d, &copy).is_err());
         let p = PrfWrap { credential_id: b.clone(), sealed: c.clone() };
@@ -836,12 +778,9 @@ proptest! {
         let p = PurgedVersion { ciphertext_sha256: c.clone(), signature: d.clone(), ..purged(&seal_version(header(), &collection_key(), &secret, b"").unwrap()) };
         prop_assert!(verify_purged(&p, &a).is_err() && verify_purged(&p, &secret.sign_public()).is_err());
         let _ = item_digest(&LogItem::Purged { purged: p });
-        prop_assert!(verify_key_replacement(&a, &b, &c, &d, &m, &c).is_err());
-        let _ = secret.sign_key_replacement(&a, &b, &c, &m);
         prop_assert!(verify_challenge(&a, &b, &c).is_err());
-        prop_assert!(recovery_from_words(&a).is_err());
         let _ = (secret.sign_challenge(&a), account_key().wrap_key(&a, &b, &c, &d, &[0; 32]), chain_hash(Some(&a), &b));
-        let _ = (pairing_code(PrincipalKind::Device, &a, &b), normalize_pairing_code(&a), pairing_prefix(&b), account_fingerprint(&a));
+        let _ = (pairing_code(&a, &b), normalize_pairing_code(&a), pairing_prefix(&b), account_fingerprint(&a));
         let v = SealedVersion { ciphertext: c.clone(), signature: d.clone(), ..seal_version(header(), &collection_key(), &secret, b"").unwrap() };
         prop_assert!(open_version(&v, &collection_key(), &a).is_err());
         prop_assert!(open_version(&v, &collection_key(), &secret.sign_public()).is_err());

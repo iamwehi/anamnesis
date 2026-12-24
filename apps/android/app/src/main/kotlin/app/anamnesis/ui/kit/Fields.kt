@@ -297,7 +297,7 @@ fun NumberInput(label: String, value: UInt?, onChange: (UInt?) -> Unit, modifier
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun ScheduleInput(label: String, value: Schedule?, onChange: (Schedule?) -> Unit, help: Int? = null, problem: Int? = null, forCheckIns: Boolean = false) = Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+fun ScheduleInput(label: String, value: Schedule?, onChange: (Schedule?) -> Unit, help: Int? = null, problem: Int? = null) = Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
     FieldLabel(label, help, problem)
     val kind = value?.kind
     fun set(next: ScheduleKind) = onChange(Schedule(next, value?.end))
@@ -310,7 +310,7 @@ fun ScheduleInput(label: String, value: Schedule?, onChange: (Schedule?) -> Unit
         is ScheduleKind.Once -> listOfNotNull(kind.time)
         else -> emptyList()
     }
-    val types = if (forCheckIns) listOf(ScheduleType.DAILY, ScheduleType.WEEKLY, ScheduleType.DAYS) else ScheduleType.entries
+    val types = ScheduleType.entries
     Dropdown(stringResource(R.string.schedule_type), kind?.let(::typeOf), listOf(null) + types, { stringResource(it?.label ?: R.string.schedule_type_none) }, { type ->
         when (type) {
             null -> onChange(null)
@@ -329,11 +329,9 @@ fun ScheduleInput(label: String, value: Schedule?, onChange: (Schedule?) -> Unit
         null -> {}
         is ScheduleKind.Daily -> {
             TimesInput(kind.times) { set(ScheduleKind.Daily(it, emptyList())) }
-            if (!forCheckIns) {
-                Text(stringResource(R.string.or_with_meals), style = MaterialTheme.typography.bodyMedium)
-                Chips(Meal.entries, { it in kind.meals }, { stringResource(it.label()) }) { meal ->
-                    set(ScheduleKind.Daily(emptyList(), if (meal in kind.meals) kind.meals - meal else (kind.meals + meal).sorted()))
-                }
+            Text(stringResource(R.string.or_with_meals), style = MaterialTheme.typography.bodyMedium)
+            Chips(Meal.entries, { it in kind.meals }, { stringResource(it.label()) }) { meal ->
+                set(ScheduleKind.Daily(emptyList(), if (meal in kind.meals) kind.meals - meal else (kind.meals + meal).sorted()))
             }
         }
         is ScheduleKind.Weekly -> {
@@ -376,7 +374,7 @@ fun ScheduleInput(label: String, value: Schedule?, onChange: (Schedule?) -> Unit
         }
         is ScheduleKind.Once -> TimesInput(listOfNotNull(kind.time)) { set(ScheduleKind.Once(it.lastOrNull())) }
     }
-    if (kind != null && !forCheckIns && kind !is ScheduleKind.Once && kind !is ScheduleKind.Steps) EndInput(value.end) { onChange(value.copy(end = it)) }
+    if (kind != null && kind !is ScheduleKind.Once && kind !is ScheduleKind.Steps) EndInput(value.end) { onChange(value.copy(end = it)) }
 }
 
 @Composable

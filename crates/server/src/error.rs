@@ -42,20 +42,13 @@ impl AppError {
     pub fn conflict(code: &'static str, message: &'static str) -> Self {
         Self::new(StatusCode::CONFLICT, code, message)
     }
-    pub fn frozen() -> Self {
-        Self::new(
-            StatusCode::LOCKED,
-            "account_frozen",
-            "the account is frozen; the recovery words can unfreeze it",
-        )
-    }
     pub fn closing(erase_at: i64) -> Self {
         Self {
             erase_at: Some(erase_at),
             ..Self::new(
                 StatusCode::LOCKED,
                 "account_closing",
-                "the account is being deleted; the recovery words can cancel this",
+                "the account is being deleted; sign in with the passkey to keep it",
             )
         }
     }
@@ -76,6 +69,17 @@ impl AppError {
             )
         }
     }
+    /// Nothing was committed.
+    pub fn busy() -> Self {
+        Self {
+            retry_after: Some(5),
+            ..Self::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "busy",
+                "the server is busy, try again soon",
+            )
+        }
+    }
     pub fn internal() -> Self {
         Self::new(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -85,6 +89,12 @@ impl AppError {
     }
 }
 
+/// Serialization failure, deadlock, lock timeout, too many connections, starting up or shutting
+/// down. All of them undo the transaction.
+fn is_passing(sqlstate: &str) -> bool {
+    matches!(sqlstate, "40001" | "40P01" | "55P03" | "53300" | "57P03")
+}
+
 impl From<sqlx::Error> for AppError {
     fn from(error: sqlx::Error) -> Self {
         // A database error's detail can hold column values, so only its SQLSTATE is logged.
@@ -92,8 +102,11 @@ impl From<sqlx::Error> for AppError {
             .as_database_error()
             .and_then(|e| e.code())
             .map(|c| c.into_owned());
+        if matches!(error, sqlx::Error::PoolTimedOut) || state.as_deref().is_some_and(is_passing) {
+            tracing::warn!(sqlstate = state, "the database is too busy");
+            return Self::busy();
+        }
         let kind = match &error {
-            sqlx::Error::PoolTimedOut => "pool timed out",
             sqlx::Error::Io(_) => "connection",
             sqlx::Error::Database(_) => "database",
             sqlx::Error::RowNotFound => "row not found",

@@ -1,9 +1,16 @@
 package app.anamnesis
 
-import android.Manifest
-import android.app.AlarmManager
+import app.anamnesis.calendar.Ringer
+import app.anamnesis.widgets.next
+import app.anamnesis.calendar.planningDay
+import app.anamnesis.calendar.medicinePlan
+import app.anamnesis.calendar.checkedPlan
+import app.anamnesis.calendar.Why
+import app.anamnesis.calendar.Series
+import app.anamnesis.calendar.ReminderNews
+import app.anamnesis.calendar.MedicinePlan
+import app.anamnesis.widgets.Widgets
 import android.app.Application
-import android.app.NotificationManager
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.anamnesis.calendar.CalendarChange
@@ -16,43 +23,27 @@ import app.anamnesis.calendar.calendarEntries
 import app.anamnesis.data.AppSettings
 import app.anamnesis.data.fuzzy
 import app.anamnesis.data.id
-import app.anamnesis.quick.Box
-import app.anamnesis.quick.DoseKey
-import app.anamnesis.quick.Logged
-import app.anamnesis.quick.QuickActions
-import app.anamnesis.quick.Tap
-import app.anamnesis.quick.key
-import app.anamnesis.reminders.Reminder
-import app.anamnesis.reminders.Reminders
-import app.anamnesis.reminders.planningDay
+import app.anamnesis.data.Box
 import app.anamnesis.text.Format
-import app.anamnesis.widgets.TodayView
 import app.anamnesis.widgets.decodeSnapshot
 import app.anamnesis.widgets.encode
 import app.anamnesis.widgets.makeSnapshot
-import app.anamnesis.widgets.todayView
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.YearMonth
 import java.time.ZoneId
 import java.time.ZoneOffset
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.robolectric.Shadows.shadowOf
 import uniffi.anamnesis_core.*
 import uniffi.anamnesis_core.Collection
-import uniffi.anamnesis_ffi.AppException
-import uniffi.anamnesis_ffi.SessionState
 
 /** The phone's calendar, as far as this app sees it. */
 class FakeCalendar : EventStore {
@@ -82,76 +73,26 @@ class OutsideTest {
     private val secure = FakeSecureStore()
     private val box = Box(secure)
     private var now = noon
-    private val quick = QuickActions(box, { repo }, { now }, { zone })
     private val format = Format(app, zone)
 
     @Before fun demoStart() { settings.clearPersonal(); settings.setWidgetNames(true) }
+    /** Leaves one dated appointment, so events are easy to count. Vague ones have a test of their own. */
+    @Before fun oneAppointment() { repo.versions.remove("a2") }
 
-    private suspend fun dose(name: String, day: LocalDate = today) = repo.dosesForDay(day.toString(), zone.id, now.toEpochMilli()).first { it.name == name }
-    private fun intakes(planned: Long) = repo.versions.values.map { it.last().body }.filterIsInstance<Body.Intake>().filter { it.value.plannedFor == planned }
-    private fun taken(key: DoseKey, at: Instant = now) = Tap.Dose(key, true, at.toEpochMilli())
-
-    // One path for every tap
-
-    @Test fun `a double tap on a widget logs one dose, at the time of the first tap`() = runTest {
-        val dose = dose("Demozine")
-        val taps = listOf(now, now.plusMillis(300)).map { async { quick.tap(listOf(taken(dose.key(), it))).single() } }.awaitAll()
-        assertEquals(setOf(Logged.NOW, Logged.ALREADY), taps.toSet())
-        val entry = intakes(dose.plannedFor).single().value
-        assertEquals(fuzzy(now, zone), entry.happenedAt)
-        assertEquals(IntakeStatus.TAKEN, entry.status)
-        assertNull("the amount is unknown, not guessed", entry.amount)
-    }
-
-    @Test fun `the app, a widget and a notification share one entry`() = runTest {
-        val dose = dose("Examplol")
-        assertEquals(Logged.NOW, quick.tap(listOf(Tap.Dose(dose.key(), false, now.toEpochMilli()))).single())
-        assertEquals(Logged.ALREADY, quick.tap(listOf(taken(dose.key()))).single())
-        assertEquals("the first answer stays", IntakeStatus.SKIPPED, intakes(dose.plannedFor).single().value.status)
-    }
-
-    @Test fun `a dose whose plan changed since it was shown is not logged`() = runTest {
-        val shown = dose("Examplol").key()
-        val old = (repo.get("r2")!!.body as Body.Regimen).value
-        repo.put("r2", Body.Regimen(old.copy(dose = Quantity("5", "mg", null))))
-        assertEquals(Logged.CHANGED, quick.tap(listOf(taken(shown))).single())
-        assertTrue(intakes(shown.plannedFor).isEmpty())
-        // Nor one whose time moved, as after a change of time zone.
-        assertEquals(Logged.CHANGED, quick.tap(listOf(taken(dose("Examplol").key().copy(plannedFor = shown.plannedFor + 3_600_000)))).single())
-    }
-
-    @Test fun `a tap while the records cannot be opened is kept and logged later with its own time`() = runTest {
-        val dose = dose("Demozine")
-        val tappedAt = now
-        repo.failure = AppException.StorageUnavailable("busy")
-        assertEquals(Logged.WAITING, quick.tap(listOf(taken(dose.key()))).single())
-        assertTrue(intakes(dose.plannedFor).isEmpty())
-        repo.failure = null
-        now = now.plusSeconds(3_600)
-        val afterRestart = QuickActions(Box(secure), { repo }, { now }, { zone })
-        assertFalse(afterRestart.catchUp())
-        assertEquals(fuzzy(tappedAt, zone), intakes(dose.plannedFor).single().value.happenedAt)
-        afterRestart.catchUp()
-        assertEquals(1, intakes(dose.plannedFor).size)
-    }
-
-    @Test fun `a tap after signing out is dropped, not kept for the next person`() = runTest {
-        val dose = dose("Demozine")
-        repo.session = SessionState.NO_ACCOUNT
-        assertEquals(Logged.CHANGED, quick.tap(listOf(taken(dose.key()))).single())
-        repo.session = SessionState.READY
-        quick.catchUp()
-        assertTrue(intakes(dose.plannedFor).isEmpty())
-    }
-
-    @Test fun `a symptom is logged once for a double tap, and again later`() = runTest {
-        fun tap(severity: Int) = Tap.Symptom("headache", severity, now.toEpochMilli())
-        fun entries() = repo.versions.values.map { it.last().body }.filterIsInstance<Body.SymptomEntry>().filter { it.value.symptom == "headache" }
-        assertEquals(Logged.NOW, quick.tap(listOf(tap(4))).single())
-        assertEquals(Logged.ALREADY, quick.tap(listOf(tap(4))).single())
-        now = now.plusSeconds(1_200)
-        assertEquals(Logged.NOW, quick.tap(listOf(tap(4))).single())
-        assertEquals(listOf(4, 4), entries().map { it.value.severity!!.toInt() })
+    @Test fun `a calendar app that was never opened cannot ring`() {
+        val pm = org.robolectric.Shadows.shadowOf(app.packageManager)
+        fun install(name: String, stopped: Boolean) {
+            val info = android.content.pm.ApplicationInfo().apply { packageName = name; flags = if (stopped) android.content.pm.ApplicationInfo.FLAG_STOPPED else 0 }
+            pm.installPackage(android.content.pm.PackageInfo().apply { packageName = name; applicationInfo = info })
+            val main = android.content.ComponentName(name, "$name.Main")
+            pm.addOrUpdateActivity(android.content.pm.ActivityInfo().apply { packageName = name; this.name = "$name.Main"; applicationInfo = info })
+            pm.addIntentFilterForActivity(main, android.content.IntentFilter(android.content.Intent.ACTION_MAIN).apply { addCategory(android.content.Intent.CATEGORY_APP_CALENDAR) })
+        }
+        assertEquals(Ringer.NONE, Ringer.of(app))
+        install("one.calendar", stopped = true)
+        assertEquals(Ringer.NEVER_OPENED, Ringer.of(app))
+        install("two.calendar", stopped = false)
+        assertEquals(Ringer.READY, Ringer.of(app))
     }
 
     // The widgets' snapshot
@@ -159,36 +100,22 @@ class OutsideTest {
     @Test fun `the snapshot survives writing and holds no names when they are hidden`() = runTest {
         val open = makeSnapshot(repo, now, zone, names = true, format)
         assertEquals(open, decodeSnapshot(open.encode()))
-        assertTrue(open.encode().contains("Examplol"))
+        assertTrue(open.encode().contains("Dr Example"))
         val hidden = makeSnapshot(repo, now, zone, names = false, format).encode()
-        listOf("Examplol", "Demozine", "Dizziness", "Headache", "Dr Example", "Riverside", "home readings", "10 mg").forEach { assertFalse("$it leaked", hidden.contains(it)) }
+        listOf("Dr Example", "Riverside", "home readings", "Follow-up").forEach { assertFalse("$it leaked", hidden.contains(it)) }
         assertNull(decodeSnapshot("{broken"))
     }
 
-    @Test fun `a sensitive medicine keeps its name to itself`() = runTest {
-        val course = repo.get("c1")!!
-        repo.put("c1", course.body, Collection.SENSITIVE)
-        assertFalse(makeSnapshot(repo, now, zone, names = true, format).encode().contains("Examplol"))
+    @Test fun `a sensitive appointment keeps its name to itself`() = runTest {
+        repo.put("a1", repo.get("a1")!!.body, Collection.SENSITIVE)
+        assertFalse(makeSnapshot(repo, now, zone, names = true, format).encode().contains("Dr Example"))
     }
 
-    @Test fun `after midnight the widget shows the new day or says that it is old, never yesterday`() = runTest {
+    @Test fun `the widget drops what is over, and times written for another time zone`() = runTest {
         val shot = makeSnapshot(repo, now, zone, names = true, format)
-        fun at(day: Long) = shot.todayView(today.plusDays(day).atTime(0, 5).atZone(zone).toInstant(), zone)
-        val tomorrow = at(1) as TodayView.Ready
-        assertTrue(tomorrow.doses.isNotEmpty())
-        assertTrue(tomorrow.doses.all { Instant.ofEpochMilli(it.at).atZone(zone).toLocalDate() == today.plusDays(1) })
-        assertEquals(TodayView.Old, at(2))
-        assertEquals("another time zone", TodayView.Old, shot.todayView(now, ZoneId.of(if (zone.id == "Asia/Tokyo") "Asia/Dubai" else "Asia/Tokyo")))
-        assertEquals("the clock was set back", TodayView.Old, shot.todayView(now.minusSeconds(3_600), zone))
-        assertEquals(TodayView.Closed, null.todayView(now, zone))
-    }
-
-    @Test fun `a dose nobody logged is not called skipped, and an unknown amount stays unknown`() = runTest {
-        val view = makeSnapshot(repo, now, zone, names = true, format).todayView(now, zone) as TodayView.Ready
-        assertEquals(DoseState.NOT_LOGGED, view.doses.first { it.name == "Examplol" }.state)
-        assertNull(view.doses.first { it.name == "Demozine" }.amount)
-        assertEquals(2, view.left)
-        assertEquals("the next one is ahead", "Demozine", view.next!!.name)
+        assertEquals("a1", shot.next(now, zone)?.id)
+        assertNull(shot.next(Instant.ofEpochMilli(shot.appointments.first().until), zone)?.takeIf { it.id == "a1" })
+        assertNull(shot.next(now, ZoneId.of(if (zone.id == "Asia/Tokyo") "Asia/Dubai" else "Asia/Tokyo")))
     }
 
     @Test fun `names on widgets follow the app lock until chosen`() {
@@ -206,27 +133,29 @@ class OutsideTest {
     // The calendar
 
     private val store = FakeCalendar()
-    private val words = CalendarWords("Health appointment", "Health reminder", "Health reminder", "Health check-in", { "Appointment: $it" }, "To prepare:", "Questions to ask:")
-    private fun calendar() = PhoneCalendar(settings, Box(secure), store, { words }, { repo }, { now }, { zone })
-    private suspend fun entries(details: Boolean = false, doses: Boolean = false, where: ZoneId = zone) = calendarEntries(repo, now, where, details, doses, words)
+    private val words = CalendarWords("Health appointment", "Health reminder", { "Appointment: $it" }, "To prepare:", "Questions to ask:", "Take your medicine", { course, dose -> "${format.title(course)}, ${format.quantity(dose)}" }, "How do you feel?")
+    private fun calendar() = PhoneCalendar(settings, Box(secure), store, { words }, { repo }, { now }, { here })
+    private var here = zone
+    private suspend fun entries(details: Boolean = false, where: ZoneId = zone) = calendarEntries(repo, where, details, words)
     private fun appointment() = (repo.versions.getValue("a1").last().body as Body.Appointment).value
     private fun change(edit: (Appointment) -> Appointment) = repo.put("a1", Body.Appointment(edit(appointment())))
     private fun eventOf(title: String = "Health appointment") = store.events.entries.single { it.value.title == title }
 
     @Test fun `events say nothing about health unless details are on, and never a reason or a note`() = runTest {
-        val plain = entries(doses = true)
-        assertEquals(setOf("Health appointment", "Health reminder", "Health check-in"), plain.map { it.event.title }.toSet())
+        repo.put("vague", Body.Appointment(appointment().copy(plannedFor = fuzzy(YearMonth.of(2027, 3)))))
+        val plain = entries()
+        assertEquals(setOf("Health appointment", "Health reminder"), plain.map { it.event.title }.toSet())
         assertTrue(plain.all { it.event.place == null && it.event.text == null })
         val shown = entries(details = true).single { it.key == "a1" }
         assertEquals("Appointment: Dr Example", shown.event.title)
         assertEquals("Riverside Clinic, 12 Example Street", shown.event.place)
         assertTrue(shown.event.text!!.contains("Bring the home readings") && shown.event.text!!.contains("Do I still need this medicine?"))
-        assertFalse(entries(details = true, doses = true).toString().let { it.contains("blood pressure", true) || it.contains("Examplol") || it.contains("blood test") })
+        assertFalse(entries(details = true).toString().let { it.contains("blood pressure", true) || it.contains("Examplol") || it.contains("blood test") })
         repo.put("a1", Body.Appointment(appointment()), Collection.SENSITIVE)
         assertNull("sensitive ones stay plain", entries(details = true).single { it.key == "a1" }.event.text)
     }
 
-    @Test fun `alerts come a day and an hour before, day-only ones last all day, vague ones stay in the app`() = runTest {
+    @Test fun `alerts come a day and an hour before, day-only ones last all day, vague ones become a day to think of them`() = runTest {
         assertEquals(listOf(24 * 60, 60), entries().single { it.key == "a1" }.alerts)
         val day = LocalDate.of(2027, 3, 28)
         change { it.copy(plannedFor = fuzzy(day)) }
@@ -237,7 +166,7 @@ class OutsideTest {
             assertEquals(24 * 3_600_000L, it.end - it.start)
         }
         change { it.copy(plannedFor = fuzzy(YearMonth.of(2027, 3))) }
-        assertTrue(entries().none { it.key == "a1" })
+        entries().single { it.key == "a1" }.event.let { assertEquals("Health reminder", it.title); assertTrue(it.allDay) }
         assertEquals(LocalDate.of(2027, 3, 1), planningDay(appointment()))
         assertEquals("a week before a day still to book", day.minusDays(7), planningDay(appointment().copy(plannedFor = fuzzy(day), status = AppointmentStatus.TO_BOOK)))
         assertNull(planningDay(appointment().copy(plannedFor = fuzzy(day))))
@@ -348,7 +277,6 @@ class OutsideTest {
 
     @Test fun `after a move to a new account with other ids there are no doubles`() = runTest {
         settings.setCalendar(true)
-        settings.setCalendarDoses(true)
         calendar().refresh()
         val before = store.events.values.toList().sortedBy { it.start }
         repo.versions["moved"] = repo.versions.remove("a1")!!.map { it.copy(envelope = it.envelope.copy(id = "moved")) }.toMutableList()
@@ -358,41 +286,225 @@ class OutsideTest {
         assertEquals(listOf("moved"), shot.appointments.map { it.id })
     }
 
-    // Notifications
-
-    private val notifications = shadowOf(app.getSystemService(NotificationManager::class.java))
-
-    @Test fun `actions are on the lock screen too, without names`() = runTest {
-        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
-        settings.setDoseReminders(true)
-        val reminders = Reminders(app, settings) { repo }
-        val due = today.atTime(18, 0).atZone(zone).toInstant().toEpochMilli()
-        reminders.save(listOf(Reminder(due, Reminder.Kind.DOSE)))
-        reminders.fire(due)
-        val shown = notifications.allNotifications.single()
-        assertEquals(listOf("Take", "Skip", "Remind me later"), shown.publicVersion.actions.map { it.title.toString() })
-        assertFalse(shown.publicVersion.toString().contains("Demozine"))
-        val keys = shadowOf(shown.actions[0].actionIntent).savedIntent.getStringArrayExtra(Reminders.DOSE_KEYS)!!.map { DoseKey.decode(it)!! }
-        assertEquals(listOf(dose("Demozine").key()), keys)
+    @Test fun `the widget picker gets a preview`() = runTest {
+        settings.previewsFor = 0
+        Widgets(app, settings, box) { repo }.offerPreview()
+        assertEquals("it did not fail", 3, settings.previewsFor)
     }
 
-    @Test fun `a reminder put off comes back once, and not for a dose logged meanwhile`() = runTest {
-        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
-        settings.setDoseReminders(true)
-        val reminders = Reminders(app, settings) { repo }
-        val due = today.atTime(18, 0).atZone(zone).toInstant().toEpochMilli()
-        reminders.save(emptyList())
-        reminders.put(Reminder.Kind.DOSE, due, due)
-        reminders.put(Reminder.Kind.DOSE, due, due)
-        val again = reminders.plan().single()
-        assertEquals(due + Reminders.LATER_MS, again.at)
-        assertEquals(again, Reminder.decode(again.encode()))
-        reminders.fire(again.at)
-        assertEquals(1, notifications.allNotifications.size)
-        notifications.allNotifications.size.let { reminders.dismiss(Reminder.Kind.DOSE, due) }
-        reminders.put(Reminder.Kind.DOSE, due, due)
-        quick.tap(listOf(taken(dose("Demozine").key())))
-        reminders.fire(again.at)
-        assertTrue(notifications.allNotifications.isEmpty())
+    // Medicine reminders
+
+    private val tablet = Quantity("1", "tablet", null)
+    private fun regimen(change: RegimenChange, from: FuzzyDate, dose: Quantity? = tablet, kind: ScheduleKind? = ScheduleKind.Daily(listOf("08:00"), emptyList()), end: ScheduleEnd? = null) =
+        Body.Regimen(Regimen("m", change, from, null, dose, null, kind?.let { Schedule(it, end) }, null, null, emptyList(), Decider.Unknown, null))
+    private fun medicine(vararg steps: Body.Regimen) {
+        repo.put("m", Body.Course(Course(listOf(Term("Medicine A", null, emptyList())), emptyList(), null, null)))
+        steps.forEachIndexed { i, step -> repo.put("m$i", step) }
+    }
+    private suspend fun plan(vararg steps: Body.Regimen): MedicinePlan { medicine(*steps); return medicinePlan(repo.course("m", today.toString())!!, today) }
+    private suspend fun days(kind: ScheduleKind, from: LocalDate = today, end: ScheduleEnd? = null, dose: Quantity? = tablet) = (plan(regimen(RegimenChange.START, fuzzy(from), dose, kind, end)) as MedicinePlan.Ready).series
+    private fun titles() = store.events.values.map { it.title }.sorted()
+
+    @Test fun `every plan a calendar can repeat becomes the right days`() = runTest {
+        fun List<Series>.on() = (0L until 30L).filter { any { s -> s.on(today.plusDays(it)) } }
+        assertEquals((0L until 30L).toList(), days(ScheduleKind.Daily(listOf("08:00"), emptyList())).on())
+        assertEquals("counted from the start, which was yesterday", listOf(1L, 3L, 5L), days(ScheduleKind.IntervalDays(2u, listOf("08:00")), today.minusDays(1)).on().take(3))
+        val weekly = days(ScheduleKind.Weekly(listOf(Weekday.MONDAY), listOf("08:00")))
+        assertTrue(weekly.on().all { today.plusDays(it).dayOfWeek == java.time.DayOfWeek.MONDAY } && weekly.on().size in 4..5)
+        assertEquals("the first event is on a day that counts", java.time.DayOfWeek.MONDAY, weekly.single().from.dayOfWeek)
+        assertEquals(listOf(0L), days(ScheduleKind.Once("08:00")).on())
+        assertNull(days(ScheduleKind.Once("08:00")).single().rule(zone))
+        assertEquals((0L until 7L).toList(), days(ScheduleKind.Daily(listOf("08:00"), emptyList()), end = ScheduleEnd.AfterDays(7u)).on())
+        assertEquals((0L..3L).toList(), days(ScheduleKind.Daily(listOf("08:00"), emptyList()), end = ScheduleEnd.On(today.plusDays(3).toString())).on())
+        val five = days(ScheduleKind.Daily(listOf("08:00", "20:00"), emptyList()), end = ScheduleEnd.AfterDoses(5u))
+        assertEquals("five doses are three mornings and two evenings", listOf(today.plusDays(2), today.plusDays(1)), five.map { it.until })
+    }
+
+    @Test fun `a taper has one series for each step, each with its own dose`() = runTest {
+        val two = Quantity("2", "tablets", null)
+        val steps = days(ScheduleKind.Steps(listOf(DoseStep(two, 3u), DoseStep(tablet, 4u)), listOf("08:00")), dose = null)
+        assertEquals(listOf(Triple(today, today.plusDays(2), two), Triple(today.plusDays(3), today.plusDays(6), tablet)), steps.map { Triple(it.from, it.until, it.dose) })
+    }
+
+    @Test fun `a change of dose that is planned ends one series and begins the next`() = runTest {
+        val two = Quantity("2", "tablets", null)
+        val series = (plan(regimen(RegimenChange.START, fuzzy(today.minusDays(5))), regimen(RegimenChange.INCREASE, fuzzy(today.plusDays(4)), two)) as MedicinePlan.Ready).series
+        assertEquals(listOf(today.plusDays(3) to tablet, null to two), series.map { it.until to it.dose })
+        val stopping = (plan(regimen(RegimenChange.START, fuzzy(today.minusDays(5))), regimen(RegimenChange.STOP, fuzzy(today.plusDays(4)), null, null)) as MedicinePlan.Ready).series
+        assertEquals(listOf(today.plusDays(3)), stopping.map { it.until })
+    }
+
+    @Test fun `whatever is unknown gives no reminder, and says why`() = runTest {
+        val start = RegimenChange.START
+        val day = fuzzy(today)
+        assertEquals(MedicinePlan.Not(Why.DOSE_UNKNOWN), plan(regimen(start, day, null)))
+        assertEquals(MedicinePlan.Not(Why.NO_TIMES), plan(regimen(start, day, kind = null)))
+        assertEquals(MedicinePlan.Not(Why.NO_TIMES), plan(regimen(start, day, kind = ScheduleKind.Daily(emptyList(), listOf(Meal.DINNER)))))
+        assertEquals(MedicinePlan.Not(Why.AS_NEEDED), plan(regimen(start, day, kind = ScheduleKind.AsNeeded("pain", null, null))))
+        assertEquals(MedicinePlan.Not(Why.NOT_POSSIBLE), plan(regimen(start, day, kind = ScheduleKind.Cycle(21u, 7u, listOf("08:00")))))
+        assertEquals(MedicinePlan.Not(Why.NOT_POSSIBLE), plan(regimen(start, day, kind = ScheduleKind.IntervalHours(8u))))
+        assertEquals("every second day from some day in May", MedicinePlan.Not(Why.UNSURE), plan(regimen(start, fuzzy(YearMonth.from(today.minusMonths(2))), kind = ScheduleKind.IntervalDays(2u, listOf("08:00")))))
+        assertEquals(MedicinePlan.Not(Why.NOT_TAKING), plan(regimen(start, fuzzy(today.minusDays(9))), regimen(RegimenChange.STOP, fuzzy(today.minusDays(1)), null, null)))
+    }
+
+    @Test fun `when the core plans something else there is no reminder`() = runTest {
+        medicine(regimen(RegimenChange.START, fuzzy(today)))
+        val view = repo.course("m", today.toString())!!
+        assertTrue(checkedPlan(repo, view, today, now, zone) is MedicinePlan.Ready)
+        val other = view.copy(current = null, history = view.history.map { it.copy(body = regimen(RegimenChange.START, fuzzy(today), Quantity("9", "tablets", null))) })
+        assertEquals(MedicinePlan.Not(Why.UNSURE), checkedPlan(repo, other, today, now, zone))
+    }
+
+    private suspend fun reminded(plain: Boolean = false): PhoneCalendar {
+        medicine(regimen(RegimenChange.START, fuzzy(today.minusDays(3)), kind = ScheduleKind.Daily(listOf("08:00", "20:00"), emptyList())))
+        return calendar().also { it.remind("m", plain) }
+    }
+
+    @Test fun `reminders repeat with an alert at the time, and say what was shown`() = runTest {
+        val calendar = reminded()
+        assertEquals(listOf("Medicine A, 1 tablet", "Medicine A, 1 tablet"), titles())
+        assertTrue(store.events.values.all { it.rule == "FREQ=DAILY" && it.zone == zone.id && it.text == null && it.place == null })
+        assertTrue(store.alerts.values.all { it == listOf(0) })
+        assertTrue("nothing to report about what was just asked for", calendar.news.value.isEmpty())
+        val writes = store.writes
+        repeat(3) { calendar().refresh() }
+        assertEquals("running again changes nothing", writes, store.writes)
+        calendar.remind("m", true)
+        assertEquals(listOf("Take your medicine", "Take your medicine"), titles())
+        assertFalse("the medicine is not named anywhere", store.events.toString().contains("Medicine A"))
+        calendar.stopReminding("m")
+        assertNull("the calendar goes with the last one", store.calendar)
+    }
+
+    @Test fun `a changed dose, also from another phone, replaces the reminder and is reported`() = runTest {
+        reminded()
+        // This is what a sync leaves behind: new records, and nobody tapped anything here.
+        repo.put("m1", regimen(RegimenChange.INCREASE, fuzzy(today), Quantity("2", "tablets", null)))
+        val later = calendar().also { it.refresh() }
+        assertEquals(listOf("Medicine A, 2 tablets"), titles())
+        assertEquals(listOf(ReminderNews("m", false)), later.news.value)
+        assertEquals("still there after a restart", listOf(ReminderNews("m", false)), calendar().news.value)
+        later.newsSeen()
+        assertTrue(calendar().news.value.isEmpty())
+        // The same record corrected, with the same id.
+        repo.put("m1", regimen(RegimenChange.INCREASE, fuzzy(today), Quantity("3", "tablets", null)))
+        calendar().refresh()
+        assertEquals(listOf("Medicine A, 3 tablets"), titles())
+    }
+
+    @Test fun `stopping, pausing, deleting or an unclear dose removes the reminder and is reported`() = runTest {
+        val ends = listOf<() -> Unit>(
+            { repo.put("m1", regimen(RegimenChange.STOP, fuzzy(today), null, null)) },
+            { repo.put("m1", regimen(RegimenChange.PAUSE, fuzzy(today), null, null)) },
+            { repo.put("m1", regimen(RegimenChange.INCREASE, fuzzy(today), null)) },
+            { repo.versions.remove("m") },
+        )
+        for (end in ends) {
+            repo.versions.remove("m1")
+            val calendar = reminded()
+            end()
+            calendar.refresh()
+            assertTrue(store.events.isEmpty())
+            assertEquals(listOf(ReminderNews("m", true)), calendar.news.value)
+            assertTrue(calendar.medicines.value.isEmpty())
+            calendar.newsSeen()
+        }
+    }
+
+    @Test fun `in another time zone the reminder keeps its time on the clock`() = runTest {
+        val calendar = reminded()
+        val before = store.events.values.map { Instant.ofEpochMilli(it.start).atZone(ZoneId.of(it.zone)).toLocalTime() }.toSet()
+        here = ZoneId.of(if (zone.id == "Asia/Tokyo") "Asia/Dubai" else "Asia/Tokyo")
+        calendar.refresh()
+        assertEquals(2, store.events.size)
+        assertEquals(setOf(here.id), store.events.values.map { it.zone }.toSet())
+        assertEquals(before, store.events.values.map { Instant.ofEpochMilli(it.start).atZone(here).toLocalTime() }.toSet())
+        assertTrue("nothing changed for the person", calendar.news.value.isEmpty())
+    }
+
+    @Test fun `a reminder the person edited stays as it is, until its dose is old`() = runTest {
+        val calendar = reminded()
+        val (id, event) = store.events.entries.first()
+        val edited = event.copy(start = event.start + 1_800_000, end = event.end + 1_800_000)
+        store.events[id] = edited
+        store.alerts[id] = listOf(10)
+        calendar.refresh()
+        assertEquals(edited, store.events[id])
+        assertEquals(listOf(10), store.alerts[id])
+        repo.put("m1", regimen(RegimenChange.DECREASE, fuzzy(today), Quantity("0.5", "tablet", null)))
+        calendar.refresh()
+        assertEquals("no old dose is left anywhere", listOf("Medicine A, 0.5 tablet"), titles())
+    }
+
+    @Test fun `an event that the calendar app split off goes away with the old dose too`() = runTest {
+        val calendar = reminded()
+        val (id, event) = store.events.entries.first()
+        // "Change this and all later events": the first ends, and a new one that is not ours begins.
+        store.events[id] = event.copy(rule = "FREQ=DAILY;COUNT=3")
+        store.events[900] = event.copy(start = event.start + 4 * 86_400_000L + 1_800_000)
+        store.events[901] = Event("Something of my own", null, null, event.start, event.end, false, zone.id)
+        calendar.refresh()
+        assertEquals("left alone for now", 4, store.events.size)
+        repo.put("m1", regimen(RegimenChange.STOP, fuzzy(today), null, null))
+        calendar().refresh()
+        assertFalse(titles().any { it.startsWith("Medicine A") })
+    }
+
+    @Test fun `reminders deleted in the calendar app stay deleted`() = runTest {
+        val calendar = reminded()
+        store.events.remove(store.events.keys.first())
+        calendar.refresh()
+        assertEquals("the other one stays", 1, store.events.size)
+        here = ZoneId.of(if (zone.id == "Asia/Tokyo") "Asia/Dubai" else "Asia/Tokyo")
+        calendar.refresh()
+        assertEquals("a journey does not bring it back", 1, store.events.size)
+        store.events.clear()
+        calendar.refresh()
+        assertTrue(store.events.isEmpty() && calendar.medicines.value.isEmpty() && calendar.news.value.isEmpty())
+        calendar.remind("m", false)
+        assertEquals("until the person asks again", 2, store.events.size)
+    }
+
+    @Test fun `without the permission the person is told that reminders may be old`() = runTest {
+        val calendar = reminded()
+        store.permitted = false
+        repo.put("m1", regimen(RegimenChange.STOP, fuzzy(today), null, null))
+        calendar.refresh()
+        assertTrue(calendar.stuck.value)
+        store.permitted = true
+        calendar.refresh()
+        assertFalse(calendar.stuck.value)
+        assertTrue(store.events.isEmpty())
+    }
+
+    @Test fun `appointments and medicines share the calendar, and signing out empties it`() = runTest {
+        settings.setCalendar(true)
+        val calendar = reminded()
+        assertEquals(3, store.events.size)
+        settings.setCalendar(false)
+        calendar.refresh()
+        assertEquals("the reminders stay", listOf("Medicine A, 1 tablet", "Medicine A, 1 tablet"), titles())
+        calendar.remove()
+        assertNull(store.calendar)
+        assertTrue(calendar().medicines.value.isEmpty())
+    }
+
+    @Test fun `the reminder to note how one feels says nothing else, and can be taken away in the calendar app`() = runTest {
+        val calendar = calendar()
+        calendar.remindFeel("20:00")
+        val event = store.events.values.single()
+        assertEquals(listOf("How do you feel?", null, null, "FREQ=DAILY"), listOf(event.title, event.place, event.text, event.rule))
+        assertTrue("never in the past", event.start > now.toEpochMilli())
+        calendar.refresh()
+        assertEquals(1, store.events.size)
+        assertEquals("20:00", calendar().feel.value!!.time)
+        store.events.clear()
+        calendar.refresh()
+        assertNull(calendar.feel.value)
+        assertTrue(store.events.isEmpty() && calendar.news.value.isEmpty() && calendar.changes.value.isEmpty())
+        calendar.remindFeel("09:00")
+        assertEquals("09:00", event.let { store.events.values.single() }.start.let { Instant.ofEpochMilli(it).atZone(zone).toLocalTime().toString() })
+        calendar.remindFeel(null)
+        assertNull("nothing left, so no calendar", store.calendar)
     }
 }

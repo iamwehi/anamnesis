@@ -4,12 +4,12 @@ import SwiftUI
 
 /// Every screen by name, so previews and tests can show each one with demo data.
 package enum ScreenCatalog: String, CaseIterable, Sendable {
-    case welcome, recoveryWords, locked, recoveryUnlock, join, compareWords
-    case today, medicines, newMedicine, oneTime, course, changeDose
-    case symptoms, symptom, symptomEntry, care, appointment, visit, advice
-    case records, allergies, implants, measurements, addDocument, document, review, proposals
-    case ask, summary, conflicts, devices, approve, agentConsent, sync, settings, editor, history
-    case standing, stolen, replacing, replaced, theftReview, move, moving, moved, reconnect, wordsCheck, passkeys, calendar, delete
+    case welcome, firstScan, confirmPasskey, offerPasskey, othersMustSignOut, serverRestored
+    case home, medicines, newMedicine, course, changeDose
+    case add, addAllergy, saved, feeling, lateEntries, symptoms, symptom, symptomEntry, care, appointment, visit, advice
+    case records, allergies, implants, measurements, results, scan, document, found, check
+    case summary, agents, approve, agentConsent, settings, privateAI, appLock, editor, history
+    case standing, account, addPasskey, signOutElsewhere, signOut, deleteAccount, calendar, aiConsent, chat, approval
 
     @MainActor package func view(model: AppModel, lock: AppLock = AppLock(isOn: { false }, authenticate: { true })) -> some View {
         content.environment(model).environment(lock)
@@ -18,21 +18,25 @@ package enum ScreenCatalog: String, CaseIterable, Sendable {
     @MainActor @ViewBuilder private var content: some View {
         switch self {
         case .welcome: WelcomeScreen()
-        case .recoveryWords: RecoveryWordsScreen(words: Self.words, title: "Recovery words", intro: "Write these words on paper, in this order. They open your record if you lose this device.", doneLabel: "Done") {} extra: {}
-        case .locked: LockedScreen()
-        case .recoveryUnlock: RecoveryUnlockScreen()
-        case .join: JoinScreen()
-        case .compareWords: CompareWordsScreen(words: "copper willow anchor violet marble otter")
-        case .today: TodayScreen()
-        case .medicines: MedicinesScreen()
+        case .firstScan: NavigationStack { FirstScanScreen() }
+        case .confirmPasskey: ConfirmPasskeyScreen {}
+        case .offerPasskey: OfferPasskeyScreen()
+        case .othersMustSignOut: SignOutElsewhereScreen(reason: .needsRepair)
+        case .serverRestored: SignOutElsewhereScreen(reason: .serverRestored)
+        case .home: HomeScreen()
+        case .medicines: stack { MedicinesScreen() }
         case .newMedicine: NewMedicineSheet()
-        case .oneTime: OneTimeSheet()
         case .course: first(.course) { CourseScreen(id: $0.id) }
         case .changeDose: FirstCourse { ChangeSheet(view: $0, change: .decrease) }
-        case .symptoms: SymptomsScreen()
+        case .add: AddSheet()
+        case .addAllergy: RecordEditor(adding: .allergy)
+        case .saved: first(.allergy) { SavedPage(records: [$0], onUndone: {}, onDone: {}) }
+        case .feeling: FeelingSheet()
+        case .lateEntries: stack { LateEntriesScreen() }
+        case .symptoms: stack { SymptomsScreen() }
         case .symptom: first(.symptom) { SymptomScreen(id: $0.id) }
-        case .symptomEntry: first(.symptom) { SymptomEntrySheet(symptom: $0) }
-        case .care: CareScreen()
+        case .symptomEntry: first(.symptom) { FeelingSheet(symptom: $0) }
+        case .care: stack { CareScreen() }
         case .appointment: first(.appointment) { AppointmentScreen(id: $0.id) }
         case .visit: first(.visit) { VisitScreen(id: $0.id) }
         case .advice: stack { AdviceScreen() }
@@ -40,41 +44,37 @@ package enum ScreenCatalog: String, CaseIterable, Sendable {
         case .allergies: stack { SectionScreen(kind: .allergy) }
         case .implants: stack { SectionScreen(kind: .implant) }
         case .measurements: stack { SectionScreen(kind: .measurement) }
-        case .addDocument: AddDocumentSheet()
+        case .results: stack { GroupScreen(group: .results) }
+        case .scan: ScanSheet()
         case .document: first(.document) { DocumentScreen(id: $0.id) }
-        case .review: NavigationStack {
-                Loaded { core in (try await core.list(kind: .document).first?.id, try await core.proposals().map(\.proposed.id)) } content: { data in
-                    if let document = data.0 { ReviewScreen(document: document, ids: Array(data.1.suffix(1)), unreadable: ["The second dose is smudged."]) {} }
+        case .found: NavigationStack {
+                Loaded { try await $0.list(kind: .document).first?.id } content: { id in
+                    if let id { FindingsFlow(source: .document(id), unreadable: ["The second dose is smudged."]) {} }
                 }
             }
-        case .proposals: stack { ProposalsScreen() }
-        case .ask: stack { AskScreen() }
+        case .check: stack { CheckScreen() }
         case .summary: stack { SummaryScreen() }
-        case .conflicts: stack { ConflictsScreen() }
-        case .devices: stack { DevicesScreen() }
+        case .agents: stack { AgentsScreen() }
         case .approve: ApproveSheet()
-        case .agentConsent: stack { ApprovalScreen(preview: PairingPreview(pairing: "demo", isAgent: true, name: "Example assistant", code: "DEMO-0000-DEMO-0000")) {} }
-        case .sync: stack { SyncScreen() }
+        case .agentConsent: stack { ApprovalScreen(preview: PairingPreview(pairing: "demo", name: "Example assistant", code: "DEMO-0000-DEMO-0000")) {} }
         case .settings: SettingsScreen()
+        case .privateAI: stack { PrivateAIScreen() }
+        case .appLock: stack { AppLockScreen() }
         case .editor: RecordEditor(adding: .labResult)
         case .history: first(.condition) { HistoryScreen(id: $0.id) }
         case .standing: stack { StandingScreen() }
-        case .stolen: StolenDeviceFlow()
-        case .replacing: ReplacingScreen(pending: PendingReplacement(newWords: Self.words, sent: false))
-        case .replaced: ReplacedScreen(reconnect: Reconnect(devices: [], agents: []))
-        case .theftReview: stack { TheftReviewScreen() }
-        case .move: MoveFlow()
-        case .moving: MovingScreen(pending: PendingMove(newWords: nil))
-        case .moved: MovedScreen(result: MoveResult(reconnect: Reconnect(devices: [], agents: []), missingFiles: ["Example scan"]))
-        case .reconnect: stack { ReconnectScreen() }
-        case .wordsCheck: WordsCheckSheet()
-        case .passkeys: stack { PasskeysScreen() }
+        case .account: stack { AccountScreen() }
+        case .addPasskey: stack { AddPasskeyScreen() }
+        case .signOutElsewhere: stack { SignOutElsewhereScreen() }
+        case .signOut: stack { SignOutScreen() }
+        case .deleteAccount: stack { DeleteAccountScreen() }
         case .calendar: stack { CalendarScreen() }
-        case .delete: DeleteAccountSheet()
+        case .aiConsent: NavigationStack { AIConsent {} refuse: {} }
+        case .chat: ChatSheet()
+        case .approval: ApprovalSheet(request: ApprovalRequest(id: "a", items: (1...100).map { ApprovalItem(record: "r\($0 / 2)", versionId: "v\($0)", title: "Condition \($0 / 2)", kind: .condition, date: ["2025", "2025-02", "2025-02-03", nil][$0 % 4], earlier: $0 % 2 == 1) })) { _, _ in }
         }
     }
 
-    private static let words = "amber river canoe lantern meadow violin copper basil orbit thunder velvet pillow"
     @MainActor private func stack(@ViewBuilder _ content: @escaping () -> some View) -> some View { NavigationStack { content().routes() } }
     @MainActor private func first(_ kind: RecordKind, @ViewBuilder _ content: @escaping (Record) -> some View) -> some View {
         NavigationStack {

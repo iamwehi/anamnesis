@@ -8,7 +8,13 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+# The chat, and the gate in front of the private AI. Only the apps use it, not the CLI.
+ai = ["dep:anamnesis-ai", "dep:async-trait"]
+
 [dependencies]
+anamnesis-ai = { workspace = true, optional = true }
+async-trait = { version = "0.1", optional = true }
 anamnesis-core.workspace = true
 anamnesis-crypto.workspace = true
 anamnesis-protocol.workspace = true
@@ -36,6 +42,11 @@ rusqlite = { version = "0.44", default-features = false, features = ["bundled-sq
 rusqlite = { version = "0.44", default-features = false, features = ["bundled-sqlcipher-vendored-openssl", "cache", "fallible_uint"] }
 
 [dev-dependencies]
+# So that the tests always cover the chat too.
+anamnesis-client = { path = ".", features = ["ai"] }
+anamnesis-ai.workspace = true
+async-trait = "0.1"
 anamnesis-server = { path = "../server", features = ["test-support"] }
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
+sqlx = { version = "0.9", default-features = false, features = ["postgres", "runtime-tokio"] }
 tempfile = "3"

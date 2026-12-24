@@ -4,15 +4,19 @@ use std::sync::Arc;
 
 pub mod config;
 mod answer;
+mod backing;
+pub mod chat;
 mod dates;
 mod extract;
 mod layer;
 pub mod model;
 mod retrieve;
 mod scan;
+mod statement;
 mod summary;
 mod text;
 mod transport;
+mod whose;
 #[cfg(test)]
 mod tests;
 pub use model::Model;
@@ -41,6 +45,15 @@ pub enum AiError {
     /// The model or the service failed.
     #[error("the private AI service failed: {0}")]
     Service(String),
+    /// A chat was stopped with `Cancel`.
+    #[error("stopped")]
+    Stopped,
+    /// The app could not look something up in the records. Nothing more was sent.
+    #[error("your records could not be read")]
+    Records,
+    /// Something that a chat had read may no longer be sent. Ask again from the start.
+    #[error("your records changed; ask again")]
+    Changed,
 }
 pub type Result<T, E = AiError> = std::result::Result<T, E>;
 
@@ -129,6 +142,10 @@ impl Ai {
     /// Pass every record the user allowed (current facts). Selection happens here, on the device.
     pub async fn ask(&self, question: &str, records: &[Record], today: &LocalDate) -> Result<Answer> {
         answer::ask(&*self.model, question, records, today).await
+    }
+    /// One message of a chat. Sends nothing yet: call `run` on the result.
+    pub fn chat(&self, message: &str, past: &[chat::PastMessage], today: &LocalDate) -> Result<chat::ChatTurn> {
+        chat::ChatTurn::new(self.model.clone(), message, past, today)
     }
     /// `appointment` is the id of an `Appointment` in `records`, if there is one.
     pub async fn visit_summary(&self, appointment: Option<&str>, records: &[Record], today: &LocalDate) -> Result<Answer> {

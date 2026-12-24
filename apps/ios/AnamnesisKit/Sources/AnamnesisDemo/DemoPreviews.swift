@@ -13,7 +13,7 @@ struct DemoPreviews: PreviewProvider {
 
 package struct DemoScreen: View {
     let screen: ScreenCatalog
-    @State private var model = AppModel(settings: AppSettings(defaults: UserDefaults(suiteName: "demo-previews")!, defaultServer: URL(string: "https://demo.invalid")!), services: .demo())
+    @State private var model = AppModel(settings: AppSettings(defaults: UserDefaults(suiteName: "demo-previews")!, server: URL(string: "https://demo.invalid")!), services: .demo())
 
     package init(screen: ScreenCatalog) { self.screen = screen }
     package var body: some View {

@@ -80,9 +80,8 @@ The local copy stays readable in all of these cases, but it is no longer updated
 
 | Error code | What happened | Do |
 | --- | --- | --- |
-| `access_ended` | The user removed you, your time ran out, or the account's keys were replaced | Ask whether they want to connect you again. Only if they agree, run `anamnesis connect --no-wait`, then go on from step 2 of "Connect". The server address and name are remembered, and kept proposals are sent after `confirm` |
-| `account_frozen` | Someone with the recovery words froze the account, usually after a theft | Tell the user. If they did not do it, they should open the app at once. Connecting again does not help. Run `anamnesis sync` when they say that it is open |
-| `account_closing` | The account is being deleted, on the date in the message | Tell the user the date. If they did not ask for this, they can cancel it in the app with their recovery words |
+| `access_ended` | The user ended your access, signed out everywhere else, or your time ran out. You cannot tell which | Ask whether they want to connect you again. Only if they agree, run `anamnesis connect --no-wait`, then go on from step 2 of "Connect". The server address and name are remembered, and kept proposals are sent after `confirm`. The six words may be new: ask for them again |
+| `account_closing` | The account is being deleted, on the date in the message | Tell the user the date. If they did not ask for this, they can sign in to the app with their passkey before that date and choose "Keep my account". Run `anamnesis sync` after that |
 | `log_changed` | The server no longer shows the history that you saw before | **Stop.** Tell the user that the server may have been restored from a backup or tampered with. Do not connect again by yourself: only when the user has checked the app and asks for it |
 
 If the six words do not match when you connect again, only the new connection is dropped; the records and kept proposals stay. Tell the user, and do not try again unless they ask.

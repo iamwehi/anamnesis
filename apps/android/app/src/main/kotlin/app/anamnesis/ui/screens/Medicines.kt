@@ -1,5 +1,6 @@
 package app.anamnesis.ui.screens
 
+import app.anamnesis.ui.kit.NewFields
 import app.anamnesis.data.noteAgent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -8,12 +9,8 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Medication
-import androidx.compose.material3.Button
-import app.anamnesis.ui.kit.MainAction
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -34,7 +31,6 @@ import app.anamnesis.data.HealthRepository
 import app.anamnesis.data.fuzzy
 import app.anamnesis.data.id
 import app.anamnesis.data.names
-import app.anamnesis.data.newestFirst
 import app.anamnesis.data.ownDraft
 import app.anamnesis.data.term
 import app.anamnesis.forms.Field
@@ -58,7 +54,6 @@ import app.anamnesis.ui.kit.ColumnPage
 import app.anamnesis.ui.kit.FieldLabel
 import app.anamnesis.ui.kit.FormFields
 import app.anamnesis.ui.kit.Grouped
-import app.anamnesis.ui.kit.Item
 import app.anamnesis.ui.kit.Labelled
 import app.anamnesis.ui.kit.LinkOptions
 import app.anamnesis.ui.kit.ListPage
@@ -77,65 +72,13 @@ val CourseView.regimen: Regimen? get() =
 /** When it was stopped. Null when it simply ran to its planned end. */
 val CourseView.stoppedOn: FuzzyDate? get() = (history.lastOrNull()?.body as? Body.Regimen)?.value?.takeIf { it.change == RegimenChange.STOP }?.effectiveFrom
 
-class MedicinesModel(repo: HealthRepository) : ScreenModel<MedicinesModel.Data>(repo) {
-    class Data(val courses: List<CourseView>, val oneOff: List<Record>, val names: Map<String, Record>)
-
-    override suspend fun load(): Data {
-        val oneOff = repo.list(RecordKind.INTAKE).filter { (it.body as Body.Intake).value.course == null }.sortedWith(newestFirst).take(10)
-        return Data(repo.courses(LocalDate.now().toString()), oneOff, repo.names(oneOff.map { it.body }))
-    }
-}
-
-@Composable
-fun MedicinesScreen() {
-    val repo = LocalBackend.current.repository
-    val nav = LocalNav.current
-    val model = viewModel { MedicinesModel(repo) }
-    val state by model.state.collectAsStateWithLifecycle()
-    ListPage(
-        stringResource(R.string.tab_medicines), null, state, model, actions = { CommonActions() },
-        floating = { MainAction(stringResource(R.string.add_medicine), Icons.Rounded.Add) { nav.to("add-medicine") } },
-    ) { data ->
-        if (data.courses.isEmpty() && data.oneOff.isEmpty()) item { Blank(Icons.Rounded.Medication, stringResource(R.string.no_medicines)) }
-        listOf(CourseStatus.ACTIVE, CourseStatus.PLANNED, CourseStatus.PAUSED, CourseStatus.UNKNOWN, CourseStatus.STOPPED).forEach { status ->
-            val courses = data.courses.filter { it.status == status }
-            if (courses.isEmpty()) return@forEach
-            item(key = status) { SectionTitle(stringResource(status.label())) }
-            courses.forEachIndexed { i, view ->
-                item(key = view.course.id) {
-                    val format = rememberFormat()
-                    val regimen = view.regimen
-                    val support = when (status) {
-                        CourseStatus.STOPPED -> view.stoppedOn?.let { stringResource(R.string.stopped_on, format.date(it)) } ?: stringResource(R.string.finished_as_planned)
-                        CourseStatus.PAUSED -> regimen?.effectiveFrom?.let { stringResource(R.string.since, format.date(it)) }
-                        else -> listOfNotNull(
-                            if (status == CourseStatus.ACTIVE) null else regimen?.effectiveFrom?.let { stringResource(R.string.starts_on, format.date(it)) },
-                            regimen?.dose?.let(format::quantity) ?: stringResource(R.string.dose_unknown), regimen?.schedule?.let(format::schedule),
-                        ).joinToString(" · ")
-                    }
-                    Item(format.title(view.course), i, courses.size, support) { nav.open(view.course) }
-                }
-            }
-        }
-        item { SectionTitle(stringResource(R.string.one_time_doses)) }
-        data.oneOff.forEachIndexed { i, record ->
-            item(key = record.id) {
-                val format = rememberFormat()
-                Item(format.title(record, data.names), i, data.oneOff.size + 1, format.subtitle(record.body)) { nav.open(record) }
-            }
-        }
-        item { Item(stringResource(R.string.log_one_time), data.oneOff.size, data.oneOff.size + 1, stringResource(R.string.log_one_time_help), icon = Icons.Rounded.Add) { nav.new(RecordKind.INTAKE) } }
-    }
-}
-
 class CourseModel(repo: HealthRepository, private val id: String) : ScreenModel<CourseModel.Data?>(repo) {
-    class Data(val view: CourseView, val names: Map<String, Record>, val intakes: List<Record>, val documents: List<Record>, val versions: List<Record>, val noteAgent: String?)
+    class Data(val view: CourseView, val names: Map<String, Record>, val documents: List<Record>, val versions: List<Record>, val noteAgent: String?)
 
     override suspend fun load(): Data? {
         val view = repo.course(id, LocalDate.now().toString()) ?: return null
-        val intakes = repo.list(RecordKind.INTAKE).filter { (it.body as Body.Intake).value.course == id }.sortedWith(newestFirst)
         return Data(
-            view, repo.names(listOf(view.course.body) + view.history.map { it.body } + intakes.map { it.body }), intakes,
+            view, repo.names(listOf(view.course.body) + view.history.map { it.body }),
             view.course.envelope.documents.mapNotNull { repo.get(it) }, repo.history(id).sortedByDescending { it.envelope.version }, repo.noteAgent(view.course),
         )
     }
@@ -143,7 +86,7 @@ class CourseModel(repo: HealthRepository, private val id: String) : ScreenModel<
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun CourseScreen(id: String) {
+fun CourseScreen(id: String, added: List<String> = emptyList()) {
     val repo = LocalBackend.current.repository
     val nav = LocalNav.current
     val format = rememberFormat()
@@ -158,6 +101,7 @@ fun CourseScreen(id: String) {
             item { Blank(Icons.Rounded.Medication, stringResource(R.string.record_gone)) }
             return@ListPage
         }
+        justAdded(added, model, repo)
         val view = loaded.view
         val course = (view.course.body as Body.Course).value
         val regimen = view.regimen
@@ -180,8 +124,9 @@ fun CourseScreen(id: String) {
                     if (course.reasons.isNotEmpty()) Labelled(stringResource(R.string.field_treats), course.reasons.joinToString(", ") { r -> loaded.names[r]?.let { format.title(it) } ?: "" })
                     course.goal?.let { Labelled(stringResource(R.string.field_goal), it) }
                     view.product?.let { Labelled(stringResource(R.string.kind_product), listOf(format.title(it), format.subtitle(it.body)).joinToString(" · ")) }
+                    ReminderNotices { repo.get(it) }
+                    if (view.status == CourseStatus.ACTIVE || view.status == CourseStatus.PLANNED) ReminderButton(id)
                     if (view.status != CourseStatus.STOPPED) FlowRow(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
-                        if (view.product != null) Button({ nav.new(RecordKind.INTAKE, id) }) { Text(stringResource(R.string.log_dose)) }
                         FilledTonalButton({ nav.to("change-medicine/$id") }) { Text(stringResource(R.string.change)) }
                         OutlinedButton({ nav.to("change-medicine/$id?change=" + (if (view.status == CourseStatus.PAUSED) RegimenChange.RESUME else RegimenChange.PAUSE)) }) {
                             Text(stringResource(if (view.status == CourseStatus.PAUSED) R.string.change_resume_action else R.string.change_pause_action))
@@ -194,16 +139,6 @@ fun CourseScreen(id: String) {
         item { SectionTitle(stringResource(R.string.what_changed)) }
         val changes = view.history.reversed()
         changes.forEachIndexed { i, record -> item(key = record.id) { ChangeRow(record, i, changes.size, loaded.names) } }
-        if (loaded.intakes.isNotEmpty()) {
-            item { SectionTitle(stringResource(R.string.recent_doses)) }
-            val recent = loaded.intakes.take(14)
-            recent.forEachIndexed { i, record ->
-                item(key = record.id) {
-                    val intake = (record.body as Body.Intake).value
-                    Item(stringResource(intake.status.label()), i, recent.size, listOfNotNull(format.date(intake.happenedAt), intake.amount?.let(format::quantity)).joinToString(" · ")) { nav.open(record) }
-                }
-            }
-        }
         provenance(view.course, loaded.documents, loaded.versions, loaded.noteAgent)
     }
 }
@@ -250,20 +185,21 @@ class AddMedicineModel(repo: HealthRepository) : FormModel<LinkOptions>(repo) {
         start(
             mapOf(
                 "form" to ProductForm.TABLET, "category" to ProductCategory.UNKNOWN, "decidedBy" to Decider.Unknown, "effectiveFrom" to fuzzy(LocalDate.now()),
-                "schedule" to Schedule(ScheduleKind.Daily(emptyList(), emptyList()), null),
             ),
+            FIELDS,
         )
     }
 
     override suspend fun load() = repo.linkOptions(FIELDS.map { it.input })
 
-    fun save(sensitive: Boolean, done: (Record) -> Unit) {
+    /** `done` gets everything that was made. */
+    fun save(sensitive: Boolean, done: (List<Record>) -> Unit) {
         val v = values.value
         if (!ready(problems(FIELDS, v))) return
-        var saved: Record? = null
-        act(done = { saved?.let(done) }) {
+        var saved = emptyList<Record>()
+        act(done = { done(saved) }) {
             val where = if (sensitive) Collection.SENSITIVE else Collection.GENERAL
-            saved = repo.createAll(drafts(v).map { ownDraft(it, where) }).first { it.body is Body.Course }
+            saved = repo.createAll(drafts(v).map { ownDraft(it, where) })
         }
     }
 
@@ -307,9 +243,9 @@ fun AddMedicineScreen() {
     val busy by model.busy.collectAsStateWithLifecycle()
     var sensitive by rememberSaveable { mutableStateOf(false) }
     val options = (state as? Load.Ready)?.value ?: LinkOptions(emptyMap(), emptyMap())
-    val save = { model.save(sensitive) { nav.replace("course/${it.id}") } }
+    val save = { model.save(sensitive) { all -> nav.added(all.first { it.body is Body.Course }, all) } }
     ColumnPage(stringResource(R.string.add_medicine), nav::back, model, actions = { TextButton(save, enabled = !busy) { Text(stringResource(R.string.save)) } }) {
-        FormFields(AddMedicineModel.FIELDS, values, problems, options, model::set)
+        NewFields(AddMedicineModel.FIELDS, model.lead, values, problems, options, model::set)
         SwitchRow(stringResource(R.string.keep_sensitive), sensitive, { sensitive = it }, support = stringResource(R.string.keep_sensitive_help))
         MainButton(stringResource(R.string.save), busy, onClick = save)
     }
@@ -381,7 +317,7 @@ fun ChangeMedicineScreen(id: String, first: RegimenChange?) {
         Chips(data.choices, { it == change }, { stringResource(it.label()) }) { model.set("change", it) }
         if (change == RegimenChange.SWITCH_PRODUCT) Text(stringResource(R.string.switch_help), style = MaterialTheme.typography.bodyMedium)
         if (change == RegimenChange.STOP) Text(stringResource(R.string.stop_help), style = MaterialTheme.typography.bodyMedium)
-        FormFields(ChangeMedicineModel.fieldsFor(change), values, problems, data.options, model::set)
+        FormFields(ChangeMedicineModel.fieldsFor(change), values, problems, data.options, onChange = model::set)
         MainButton(stringResource(R.string.save), busy) { model.save(nav::back) }
     }
 }

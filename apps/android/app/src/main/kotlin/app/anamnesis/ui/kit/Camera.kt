@@ -1,5 +1,6 @@
 package app.anamnesis.ui.kit
 
+import androidx.compose.runtime.saveable.rememberSaveable
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -50,7 +51,7 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.suspendCancellableCoroutine
 
-/** Shows [content] once the camera may be used, and explains itself until then. */
+/** Asks for the camera at once, shows [content] when it may be used, and explains itself otherwise. */
 @Composable
 fun WithCamera(why: Int, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     val context = LocalContext.current
@@ -58,6 +59,8 @@ fun WithCamera(why: Int, modifier: Modifier = Modifier, content: @Composable () 
     var granted by remember { mutableStateOf(allowed()) }
     var refused by remember { mutableStateOf(false) }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted = it; refused = !it }
+    var asked by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(Unit) { if (!asked && !granted) { asked = true; ask.launch(Manifest.permission.CAMERA) } }
     LifecycleResumeEffect(Unit) {
         granted = allowed()
         onPauseOrDispose {}

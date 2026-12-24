@@ -242,7 +242,6 @@ val forms: Map<RecordKind, Form> = listOf(
         RecordKind.SYMPTOM,
         listOf(
             Field("name", R.string.field_symptom_name, Input.Line(), required = true),
-            Field("checkIn", R.string.field_check_in, Input.Timing, help = R.string.help_check_in),
             Field("began", R.string.field_began, Input.Date()),
             Field("ended", R.string.field_ended, Input.Date()),
             Field("bodySite", R.string.field_body_site, Input.Line()),
@@ -250,10 +249,10 @@ val forms: Map<RecordKind, Form> = listOf(
             Field("suspectedCauses", R.string.field_suspected_causes, Input.Links(listOf(RecordKind.COURSE, RecordKind.INTAKE, RecordKind.CONDITION), many = true)),
         ),
         emptyMap(),
-        { (it as Body.Symptom).value.run { mapOf("name" to name.text, "checkIn" to checkIn, "began" to began, "ended" to ended, "bodySite" to bodySite?.text, "pattern" to pattern, "suspectedCauses" to suspectedCauses) } },
+        { (it as Body.Symptom).value.run { mapOf("name" to name.text, "began" to began, "ended" to ended, "bodySite" to bodySite?.text, "pattern" to pattern, "suspectedCauses" to suspectedCauses) } },
         { v, old ->
             val o = (old as Body.Symptom?)?.value
-            Body.Symptom(Symptom(v.needTerm("name", o?.name), v.date("began"), v.date("ended"), v.term("bodySite", o?.bodySite), v.text("pattern"), v.ids("suspectedCauses"), v["checkIn"] as Schedule?))
+            Body.Symptom(Symptom(v.needTerm("name", o?.name), v.date("began"), v.date("ended"), v.term("bodySite", o?.bodySite), v.text("pattern"), v.ids("suspectedCauses"), o?.checkIn))
         },
     ),
     Form(

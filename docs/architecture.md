@@ -1,5 +1,7 @@
 # Anamnesis architecture
 
+> **Changed on 2026-12-24:** accounts use passkeys only. [accounts.md](accounts.md) wins where this document disagrees.
+
 Status: draft for review, 2026-12-23. Record types and rules live in `../Personal health record schema.md`.
 
 ## Decisions made

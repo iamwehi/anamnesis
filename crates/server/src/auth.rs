@@ -3,11 +3,9 @@ use crate::{
     error::{AppError, AppResult},
     gate::{Entry, Lane, Party, Slot},
     state::AppState,
-    util::{ApiJson, HOUR, now_ms, random_token, sha256},
+    util::{ApiJson, HOUR, MINUTE, now_ms, random_token, sha256},
 };
-use anamnesis_protocol::{
-    Access, AccountPhase, AccountStatus, Grant, PrincipalKind, Session, SignedManifest,
-};
+use anamnesis_protocol::{Access, Grant, PrincipalKind, Session, SignedManifest};
 use axum::{
     extract::{FromRequest, FromRequestParts, Request},
     http::{header, request::Parts},
@@ -17,8 +15,11 @@ use sqlx::{FromRow, PgConnection, PgExecutor, PgTransaction};
 use sqlx_core::types::Json;
 use std::{sync::Arc, time::Instant};
 
-/// Enough to set up an account or enrol a device.
-const PASSKEY_SESSION: i64 = HOUR;
+/// Whatever is open only to a passkey session needs one that began just now. So they are all short.
+const PASSKEY_SESSION: i64 = 5 * MINUTE;
+/// Only a session that holds its account can last longer: [`PASSKEY_SESSION`] after its last
+/// request, and this long in total. It cannot do more for it, see [`Caller::fresh_passkey`].
+const LONGEST_HOLD: i64 = 60 * MINUTE;
 const KEY_SESSION: i64 = 24 * HOUR;
 
 #[derive(Debug, Clone)]
@@ -38,9 +39,10 @@ pub struct Caller {
     pub account: String,
     /// None for a passkey session.
     pub principal: Option<Principal>,
-    /// When the session began.
-    pub since: i64,
+    /// The credential ID, for a passkey session.
+    pub passkey: Option<Vec<u8>>,
     pub token_hash: Vec<u8>,
+    began_at: i64,
     entry: Arc<Entry>,
 }
 
@@ -48,7 +50,6 @@ pub fn kind_from_text(kind: &str) -> AppResult<PrincipalKind> {
     match kind {
         "device" => Ok(PrincipalKind::Device),
         "agent" => Ok(PrincipalKind::Agent),
-        "recovery" => Ok(PrincipalKind::Recovery),
         _ => Err(AppError::internal()),
     }
 }
@@ -56,14 +57,17 @@ pub fn kind_to_text(kind: PrincipalKind) -> &'static str {
     match kind {
         PrincipalKind::Device => "device",
         PrincipalKind::Agent => "agent",
-        PrincipalKind::Recovery => "recovery",
     }
 }
 
 fn not_allowed() -> AppError {
     AppError::forbidden("not_allowed", "this session may not do that")
 }
-/// Revoked, or removed by a key replacement.
+/// A stolen device that is still signed in must not get further than this.
+pub fn passkey_needed() -> AppError {
+    AppError::forbidden("passkey_needed", "sign in with the passkey to do that")
+}
+/// Revoked, or removed when everyone else was signed out.
 pub fn access_ended() -> AppError {
     AppError::unauthorized("principal_revoked", "access was revoked")
 }
@@ -90,7 +94,6 @@ impl Principal {
                 .iter()
                 .find(|g| g.collection == collection)
                 .map(|g| g.access),
-            PrincipalKind::Recovery => None,
         }
     }
     pub fn may_read(&self, collection: &str) -> bool {
@@ -122,8 +125,20 @@ impl Caller {
     pub fn device_or_agent(&self) -> AppResult<&Principal> {
         self.require(&[PrincipalKind::Device, PrincipalKind::Agent])
     }
-    pub fn recovery(&self) -> AppResult<&Principal> {
-        self.require(&[PrincipalKind::Recovery])
+    /// The credential ID of a passkey session.
+    pub fn passkey(&self) -> AppResult<&[u8]> {
+        self.passkey.as_deref().ok_or_else(passkey_needed)
+    }
+    /// As [`Caller::passkey`], but not for a session that lasts longer because of a hold. That one
+    /// may only read, bring files back and sign everyone else out.
+    pub fn fresh_passkey(&self) -> AppResult<&[u8]> {
+        self.passkey()
+            .ok()
+            .filter(|_| now_ms() < self.began_at + PASSKEY_SESSION)
+            .ok_or_else(passkey_needed)
+    }
+    pub fn device_or_passkey(&self) -> AppResult<()> {
+        self.device().map(|_| ()).or(self.passkey().map(|_| ()))
     }
     pub fn is_agent(&self) -> bool {
         self.principal
@@ -143,14 +158,10 @@ impl Caller {
         sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
             .execute(&mut *tx)
             .await?;
-        self.check(&mut tx).await?;
+        load_session(&mut *tx, &self.token_hash, 0)
+            .await?
+            .check(Use::Read)?;
         Ok((slot, tx))
-    }
-
-    /// Whether the session still holds, for a request that may have begun before a revocation, a
-    /// freeze, a deletion or a key replacement.
-    async fn check(&self, db: &mut PgConnection) -> AppResult<()> {
-        load_session(db, &self.token_hash, 0).await?.check()
     }
 
     /// Locks the account. Whatever ends access takes the same lock, so nothing is accepted after it.
@@ -158,17 +169,28 @@ impl Caller {
         &self,
         state: &AppState,
     ) -> AppResult<(Slot, PgTransaction<'static>, LockedAccount)> {
+        self.write_for(state, Use::Write).await
+    }
+    /// The request may have begun before a revocation, a deletion or a hold, so the session is
+    /// checked again.
+    pub async fn write_for(
+        &self,
+        state: &AppState,
+        purpose: Use,
+    ) -> AppResult<(Slot, PgTransaction<'static>, LockedAccount)> {
         let slot = self.wait(Lane::Write).await?;
         let mut tx = state.db.begin().await?;
-        let account = lock_account(&mut tx, &self.account).await?;
-        self.check(&mut tx).await?;
+        let mut account = lock_account(&mut tx, &self.account).await?;
+        let session = load_session(&mut *tx, &self.token_hash, 0).await?;
+        session.check(purpose)?;
+        account.held_by_caller = session.holds;
         Ok((slot, tx, account))
     }
 
     fn party(&self) -> Party {
         Party {
             account: self.account.clone(),
-            recovery: self.recovery().is_ok(),
+            passkey: self.passkey.is_some(),
         }
     }
 
@@ -202,13 +224,27 @@ impl Caller {
     }
 }
 
+/// What a session is needed for, where the account's state matters.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Use {
+    Read,
+    Write,
+    /// Deleting the account or keeping it, which must work while it is closing.
+    Closing,
+    /// Holding the account, which may take over another passkey session's hold.
+    Hold,
+}
+
 #[derive(FromRow)]
 struct SessionRow {
     account: String,
-    created_at: i64,
-    ended: bool,
-    frozen: bool,
+    passkey: Option<Vec<u8>>,
     erase_at: Option<i64>,
+    /// By another session that still lasts.
+    held: bool,
+    /// By this one, if it still lasts.
+    holds: bool,
+    began_at: i64,
     /// The rest is None for a passkey session.
     id: Option<String>,
     kind: Option<String>,
@@ -218,14 +254,19 @@ struct SessionRow {
     expires_at: Option<i64>,
 }
 impl SessionRow {
-    fn check(&self) -> AppResult<()> {
+    fn check(&self, purpose: Use) -> AppResult<()> {
         check_active(self.revoked_at, self.expires_at)?;
-        let recovery = kind_to_text(PrincipalKind::Recovery);
-        if self.kind.as_deref() != Some(recovery) {
-            check_open(&account_status(self.frozen, self.erase_at))?;
+        if purpose != Use::Closing {
+            check_open(self.erase_at)?;
         }
-        if self.ended {
-            return Err(sign_in_again());
+        // Another passkey session may read, so that it can prepare to take the hold over.
+        let waits = match purpose {
+            Use::Hold => false,
+            Use::Read => self.passkey.is_none(),
+            Use::Write | Use::Closing => true,
+        };
+        if self.held && waits {
+            return Err(AppError::busy());
         }
         Ok(())
     }
@@ -243,38 +284,78 @@ async fn load_session(
 ) -> AppResult<SessionRow> {
     // The lookup is by hash, so its timing says nothing useful about a token.
     sqlx::query_as(
-        "SELECT s.account, s.created_at, s.ended, a.frozen_at IS NOT NULL AS frozen, a.erase_at,
+        "SELECT s.account, s.passkey, s.began_at, a.erase_at,
+                h.token_hash IS NOT NULL AND h.token_hash <> s.token_hash AS held,
+                h.token_hash IS NOT NULL AND h.token_hash = s.token_hash AS holds,
                 p.id, p.kind, p.sign_public, p.grants, p.revoked_at, p.expires_at
          FROM sessions s JOIN accounts a ON a.id = s.account LEFT JOIN principals p ON p.id = s.principal
+              LEFT JOIN sessions h ON h.token_hash = a.held_by AND h.expires_at > $3
          WHERE s.token_hash = $1 AND s.expires_at > $2",
     )
     .bind(token_hash)
     .bind(after)
+    .bind(now_ms())
     .fetch_optional(db)
     .await?
     .ok_or_else(sign_in_again)
 }
 
-pub fn account_status(frozen: bool, erase_at: Option<i64>) -> AccountStatus {
-    let state = match (frozen, erase_at) {
-        (true, _) => AccountPhase::Frozen,
-        (false, Some(_)) => AccountPhase::Closing,
-        (false, None) => AccountPhase::Active,
-    };
-    AccountStatus { state, erase_at }
+/// Whether a session that still lasts holds the account. The caller has locked it.
+pub async fn is_held(db: &mut PgConnection, account: &str) -> AppResult<bool> {
+    let (held,): (bool,) = sqlx::query_as(
+        "SELECT EXISTS (SELECT 1 FROM accounts a JOIN sessions s ON s.token_hash = a.held_by
+                        WHERE a.id = $1 AND s.expires_at > $2)",
+    )
+    .bind(account)
+    .bind(now_ms())
+    .fetch_one(db)
+    .await?;
+    Ok(held)
 }
-/// For everyone but the recovery key.
-pub fn check_open(status: &AccountStatus) -> AppResult<()> {
-    match (status.state, status.erase_at) {
-        (AccountPhase::Frozen, _) => Err(AppError::frozen()),
-        (_, Some(erase_at)) => Err(AppError::closing(erase_at)),
-        _ => Ok(()),
-    }
+
+/// Every request of the session that holds its account makes both last longer, up to a limit that
+/// counts from the sign-in. Nobody else's requests do.
+pub async fn extend_hold(db: impl PgExecutor<'_>, token_hash: &[u8]) -> AppResult<()> {
+    let now = now_ms();
+    sqlx::query(
+        "UPDATE sessions s SET expires_at = least($2, s.began_at + $3) FROM accounts a
+         WHERE s.token_hash = $1 AND s.expires_at > $4 AND a.id = s.account AND a.held_by = s.token_hash",
+    )
+    .bind(token_hash)
+    .bind(now + PASSKEY_SESSION)
+    .bind(LONGEST_HOLD)
+    .bind(now)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+pub fn check_open(erase_at: Option<i64>) -> AppResult<()> {
+    erase_at.map_or(Ok(()), |at| Err(AppError::closing(at)))
 }
 
 impl FromRequestParts<AppState> for Caller {
     type Rejection = AppError;
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, AppError> {
+        let caller = Self::signed_in(parts, state, Use::Read).await?;
+        Ok(caller)
+    }
+}
+
+/// A passkey session, also of an account that is closing.
+pub struct Owner(pub Caller);
+impl FromRequestParts<AppState> for Owner {
+    type Rejection = AppError;
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, AppError> {
+        // As a read: whether it must wait for a hold is decided under the account lock.
+        let caller = Caller::signed_in(parts, state, Use::Closing).await?;
+        caller.fresh_passkey()?;
+        Ok(Self(caller))
+    }
+}
+
+impl Caller {
+    async fn signed_in(parts: &Parts, state: &AppState, purpose: Use) -> AppResult<Self> {
         let token = parts
             .headers
             .get(header::AUTHORIZATION)
@@ -285,7 +366,10 @@ impl FromRequestParts<AppState> for Caller {
             .ok_or_else(sign_in_again)?;
         let token_hash = sha256(token);
         let row = load_session(&state.quick, &token_hash, now_ms()).await?;
-        row.check()?;
+        row.check(purpose)?;
+        if row.holds {
+            extend_hold(&state.quick, &token_hash).await?;
+        }
         let principal = match (row.id, row.kind, row.sign_public, row.grants) {
             (Some(id), Some(kind), Some(sign_public), Some(Json(grants))) => Some(Principal {
                 id,
@@ -295,27 +379,25 @@ impl FromRequestParts<AppState> for Caller {
             }),
             _ => None,
         };
-        let recovery = principal
-            .as_ref()
-            .is_some_and(|p| p.kind == PrincipalKind::Recovery);
         let party = Party {
             account: row.account.clone(),
-            recovery,
+            passkey: row.passkey.is_some(),
         };
         Ok(Self {
             entry: state.gates.enter(party)?,
             account: row.account,
             principal,
-            since: row.created_at,
+            passkey: row.passkey,
             token_hash,
+            began_at: row.began_at,
         })
     }
 }
 
 /// Who signed in.
 pub enum By<'a> {
-    /// The credential ID. None only in tests.
-    Passkey(Option<&'a [u8]>),
+    /// The credential ID.
+    Passkey(&'a [u8]),
     Principal {
         id: &'a str,
         expires_at: Option<i64>,
@@ -327,11 +409,11 @@ pub enum By<'a> {
 pub async fn lock_for_sign_in(
     state: &AppState,
     account: &str,
-    recovery: bool,
+    passkey: bool,
 ) -> AppResult<(Slot, PgTransaction<'static>, LockedAccount)> {
     let party = Party {
         account: account.to_owned(),
-        recovery,
+        passkey,
     };
     let slot = state.gates.enter(party)?.wait(Lane::Write).await?;
     let mut tx = state.db.begin().await?;
@@ -344,22 +426,21 @@ pub async fn new_session(db: &mut PgConnection, account: &str, by: By<'_>) -> Ap
     let token = random_token();
     let now = now_ms();
     let (principal, passkey, expires_at) = match by {
-        By::Passkey(passkey) => (None, passkey, now + PASSKEY_SESSION),
+        By::Passkey(passkey) => (None, Some(passkey), now + PASSKEY_SESSION),
         By::Principal { id, expires_at } => {
             let end = (now + KEY_SESSION).min(expires_at.unwrap_or(i64::MAX));
             (Some(id), None, end)
         }
     };
     sqlx::query(
-        "INSERT INTO sessions (token_hash, account, principal, expires_at, created_at, passkey)
-         VALUES ($1, $2, $3, $4, $5, $6)",
+        "INSERT INTO sessions (token_hash, account, principal, expires_at, passkey, began_at) VALUES ($1, $2, $3, $4, $5, $6)",
     )
     .bind(sha256(&token))
     .bind(account)
     .bind(principal)
     .bind(expires_at)
-    .bind(now)
     .bind(passkey)
+    .bind(now)
     .execute(db)
     .await?;
     Ok(Session {
@@ -377,7 +458,9 @@ pub struct LockedAccount {
     pub log_seq: i64,
     pub log_hash: Option<String>,
     pub stored_bytes: i64,
-    pub status: AccountStatus,
+    pub erase_at: Option<i64>,
+    /// Set by [`Caller::write_for`]. While anyone else holds it, that refuses.
+    pub held_by_caller: bool,
 }
 /// Every write to an account goes through this row lock, which puts them in one order.
 pub async fn lock_account(db: &mut PgConnection, account: &str) -> AppResult<LockedAccount> {
@@ -388,19 +471,17 @@ pub async fn lock_account(db: &mut PgConnection, account: &str) -> AppResult<Loc
         i64,
         Option<String>,
         i64,
-        bool,
         Option<i64>,
     );
     let row: Option<Row> = sqlx::query_as(
-        "SELECT sign_public, manifest, manifest_signature, log_seq, log_hash, stored_bytes,
-                frozen_at IS NOT NULL, erase_at
+        "SELECT sign_public, manifest, manifest_signature, log_seq, log_hash, stored_bytes, erase_at
              FROM accounts WHERE id = $1 FOR UPDATE",
     )
     .bind(account)
     .fetch_optional(db)
     .await?;
     // The account was erased after the session check.
-    let (sign_public, manifest, signature, log_seq, log_hash, stored_bytes, frozen, erase_at) =
+    let (sign_public, manifest, signature, log_seq, log_hash, stored_bytes, erase_at) =
         row.ok_or_else(sign_in_again)?;
     let manifest = manifest
         .zip(signature)
@@ -414,6 +495,7 @@ pub async fn lock_account(db: &mut PgConnection, account: &str) -> AppResult<Loc
         log_seq,
         log_hash,
         stored_bytes,
-        status: account_status(frozen, erase_at),
+        erase_at,
+        held_by_caller: false,
     })
 }

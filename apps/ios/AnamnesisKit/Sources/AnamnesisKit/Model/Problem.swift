@@ -37,9 +37,17 @@ public struct Problem: Equatable, Sendable, Identifiable, Error {
         case .Offline:
             self.init(title: String(localized: "You are offline"), message: String(localized: "This needs an internet connection. Your records still work without one."))
         case .SignedOut:
-            self.init(title: String(localized: "Sign in again"), message: String(localized: "This device is no longer signed in."))
+            self.init(title: String(localized: "Sign in again"), message: String(localized: "You are no longer signed in here."))
+        case .PasskeyNeeded:
+            self.init(title: String(localized: "Please confirm that it is you"), message: String(localized: "Use your passkey, then try again."))
+        case .PasskeyUnsuitable:
+            self.init(title: String(localized: "This passkey cannot protect your records"), message: String(localized: "This password manager cannot do it yet. Please try again and choose Apple’s Passwords app."))
+        case .OthersMustSignOut:
+            self.init(title: String(localized: "First, sign out everywhere else"), message: String(localized: "You find this in Settings, under Account."))
+        case .ServerRestored:
+            self.init(title: String(localized: "Our server was restored from a backup"), message: String(localized: "Please sign out everywhere else. You find this in Settings, under Account."))
         case .Refused(let message):
-            self.init(title: String(localized: "Not allowed"), message: message)
+            self.init(title: String(localized: "Not allowed"), message: message.asSentence)
         case .Rules(let violations):
             self.init(title: String(localized: "Please check this record"), message: violations.map(Self.line).joined(separator: "\n"))
         case .Conflict:
@@ -51,7 +59,15 @@ public struct Problem: Equatable, Sendable, Identifiable, Error {
         case .LocalDataLost:
             self.init(title: String(localized: "This copy of your record cannot be opened"), message: String(localized: "Its key is no longer on this device, for example after restoring a backup. The account on the server is not affected."))
         case .Other(let message):
-            self.init(title: String(localized: "Something went wrong"), message: message)
+            self.init(title: String(localized: "Something went wrong"), message: message.asSentence)
         }
+    }
+}
+
+extension String {
+    /// The core writes without a capital and a full stop.
+    var asSentence: String {
+        guard let last else { return self }
+        return prefix(1).uppercased() + dropFirst() + (".!?…".contains(last) ? "" : ".")
     }
 }

@@ -72,13 +72,6 @@ struct CalendarPlanTests {
         #expect(start("2026-03-29T02:30", berlin, phone: berlin) != nil)
     }
 
-    @Test func dosesAreCopiedWithoutNames() {
-        let dose = PlannedDose(course: "c", regimen: "r", product: nil, name: "Medicine A", plannedFor: at("2026-03-20T20:00").timestamp, approximate: false, dose: nil, state: .upcoming, intake: nil)
-        let input = CalendarPlan.Input(doses: [dose, dose])
-        #expect(CalendarPlan.make(input, choices: .init(events: true), now: now, zone: berlin).items.isEmpty)
-        let items = CalendarPlan.make(input, choices: .init(events: true, doses: true, details: true), now: now, zone: berlin).items
-        #expect(items.count == 1 && !items.values.contains { ($0.title + $0.notes).contains("Medicine A") })
-    }
 }
 
 struct CalendarSyncTests {
@@ -186,20 +179,18 @@ struct CalendarSyncTests {
 }
 
 @MainActor struct OutsideModelTests {
-    @Test func signingOutRemovesCalendarWidgetsAndReminders() async throws {
-        let calendar = DemoCalendar(), glances = GlanceStore(folder: folder()), reminders = RecordingReminders(), model = makeModel(DemoCore(), reminders: reminders, glances: glances, calendar: calendar)
+    @Test func signingOutRemovesTheCalendarAndTheWidget() async throws {
+        let calendar = DemoCalendar(), glances = GlanceStore(folder: folder()), model = makeModel(DemoCore(), glances: glances, calendar: calendar)
         await model.start()
         #expect(await model.requestCalendar(.event))
         model.settings.calendar.events = true
-        model.settings.reminders.doses = true
         try await model.updateCalendar()
-        await model.handle(GlanceAction(.symptom("unknown", 1)))
+        try await Task.sleep(for: .milliseconds(700))
         #expect(calendar.items.count == 1)
         guard case .ready = glances.read() else { Issue.record("no snapshot"); return }
-        try await model.signOutAndErase()
+        try await model.signOut(loseUnsent: false)
         #expect(calendar.calendarCount == 0)
-        #expect(await reminders.last == [])
-        guard case .empty = glances.read(), case .empty = glances.readLock() else { Issue.record("the widgets still show data"); return }
+        guard case .empty = glances.read() else { Issue.record("the widgets still show data"); return }
         #expect(model.settings.calendar == CalendarChoices())
     }
 
@@ -219,11 +210,11 @@ struct CalendarSyncTests {
         model.settings.calendar.events = true
         try await model.updateCalendar()
         calendar.set(.refused, for: .event)
-        try await model.signOutAndErase()
+        try await model.signOut(loseUnsent: false)
         #expect(model.phase == .signedOut && model.problem != nil)
     }
 
-    @Test func accessEndedClearsTheWidgets() async throws {
+    @Test func accessEndedClearsTheWidget() async throws {
         let glances = GlanceStore(folder: folder())
         try glances.save(.sample())
         let model = makeModel(DemoCore(session: .accessEnded), glances: glances)
@@ -243,121 +234,55 @@ struct CalendarSyncTests {
 }
 
 struct GlanceTests {
-    /// One daily medicine at 00:00 and 23:59, so that one is always due and one always open.
-    private func core() async throws -> DemoCore {
-        let core = DemoCore(content: .empty)
-        let product = Product(brand: nil, ingredients: [Ingredient(name: Term("Medicine F"), strength: nil)], form: .tablet, country: nil, category: .unknown)
-        let regimen = Regimen(course: "", change: .start, effectiveFrom: .day(Day.adding(-3, to: .now)), product: nil, dose: nil, route: nil, schedule: Schedule(kind: .daily(times: ["00:00", "23:59"], meals: []), end: nil), instructions: nil, reason: nil, becauseOf: [], decidedBy: .unknown, decidedIn: nil)
-        _ = try await core.createAll(drafts: Writing.newMedicine(product: product, course: Course(ingredients: [], reasons: [], startedBy: nil, goal: nil), regimen: regimen, collection: .general))
-        return core
-    }
-
     @Test func theFileHoldsNamesOnlyWhenTheyMayBeShown() async throws {
         let core = DemoCore(), folder = folder(), store = GlanceStore(folder: folder)
-        func files() throws -> [String] { try ["glance.json", "lock.json"].map { try String(contentsOf: folder.appending(path: $0), encoding: .utf8) } }
+        func file() throws -> String { try String(contentsOf: folder.appending(path: "glance.json"), encoding: .utf8) }
         try store.save(try await Glances.snapshot(core, showsNames: false))
-        for text in try files() { for name in ["Medicine", "mg", "Dizziness", "Example", "Follow", "Bring"] { #expect(!text.contains(name)) } }
+        for name in ["Medicine", "Dizziness", "Example", "Follow", "Bring", "Condition"] { #expect(try !file().contains(name)) }
         try store.save(try await Glances.snapshot(core, showsNames: true))
-        let shown = try files()
-        #expect(shown[0].contains("Medicine A") && shown[0].contains("Dizziness"))
-        #expect(!shown[1].contains("Medicine"))
+        #expect(try file().contains("Follow-up") && file().contains("Example"))
+        // Never what it is for, also with names.
+        for name in ["Medicine", "Condition"] { #expect(try !file().contains(name)) }
     }
 
-    @Test func yesterdaysDosesAreNeverTodays() async throws {
-        let snapshot = try await Glances.snapshot(core(), showsNames: true)
-        #expect(snapshot.doses(on: .now).count == 2)
-        let tomorrow = Day.adding(1, to: .now), later = Day.adding(2, to: .now)
-        #expect(snapshot.isCurrent(at: tomorrow) && snapshot.doses(on: tomorrow).count == 2)
-        #expect(Set(snapshot.doses(on: tomorrow).map(\.id)).isDisjoint(with: snapshot.doses(on: .now).map(\.id)))
-        #expect(!snapshot.isCurrent(at: later) && snapshot.doses(on: later).isEmpty)
-        // The timeline itself has an entry for midnight and one for the end.
-        let changes = snapshot.changes(after: .now), today = Day.calendar(.current).startOfDay(for: .now)
-        #expect(changes.contains(Day.adding(1, to: today)) && changes.last == Day.adding(2, to: today))
+    @Test func anAppointmentThatIsOverIsNotShown() async throws {
+        let snapshot = try await Glances.snapshot(DemoCore(), showsNames: true)
+        let next = try #require(snapshot.appointment(at: .now))
+        #expect(snapshot.appointment(at: next.until) != next)
+        #expect(snapshot.changes(after: .now).contains(next.until))
     }
 
     @Test func anotherTimeZoneOrAClockSetBackMakesItOld() {
-        let now = at("2026-03-28T12:00"), snapshot = GlanceSnapshot.sample(now: now, zone: berlin)
+        let now = Date.now, snapshot = GlanceSnapshot(made: now, zone: "Europe/Berlin", appointments: [])
         #expect(snapshot.isCurrent(at: now, zone: berlin))
-        #expect(!snapshot.isCurrent(at: now, zone: newYork))
         #expect(snapshot.isCurrent(at: now, zone: TimeZone(identifier: "Europe/Paris")!))
-        #expect(!snapshot.isCurrent(at: now.addingTimeInterval(-86400), zone: berlin))
-        // The night of the clock change is one hour shorter.
-        #expect(snapshot.isCurrent(at: at("2026-03-29T23:59"), zone: berlin) && !snapshot.isCurrent(at: at("2026-03-30T00:00"), zone: berlin))
+        #expect(!snapshot.isCurrent(at: now, zone: newYork))
+        #expect(!snapshot.isCurrent(at: now.addingTimeInterval(-7200), zone: berlin))
+        #expect(!snapshot.isCurrent(at: now.addingTimeInterval(8 * 86400), zone: berlin))
     }
 
-    @Test func aDoubleTapLogsOnce() async throws {
-        let core = try await core(), store = GlanceStore(folder: folder()), model = await makeModel(core, glances: store)
+    @Test @MainActor func aButtonWaitsUntilTheRecordsAreOpen() async throws {
+        let model = makeModel(DemoCore())
+        model.open(GlanceDoor.scan)
+        #expect(!model.isScanning)
         await model.start()
-        let dose = try #require(try await Glances.snapshot(core, showsNames: true).doses(on: .now).first)
-        // Twice in the widget, and once more on the notification.
-        let taps = (0..<3).map { _ in GlanceAction(.take([dose.key])) }
-        await withTaskGroup(of: Void.self) { group in for tap in taps { group.addTask { await model.handle(tap) } } }
-        let intakes = try await core.list(kind: .intake)
-        #expect(intakes.count == 1)
-        #expect(try store.pending().isEmpty)
-        guard case .ready(let snapshot) = store.read() else { Issue.record("no snapshot"); return }
-        #expect(snapshot.doses.first { $0.key == dose.key }?.state == .taken)
-        #expect(await model.problem == nil)
+        #expect(model.isScanning)
+        // What the user is doing is not replaced.
+        model.open(GlanceDoor.ask)
+        #expect(!model.isAsking)
     }
 
-    @Test func theTimeOfTheTapIsKept() async throws {
-        let core = try await core(), dose = try #require(try await Glances.snapshot(core, showsNames: true).doses(on: .now).first)
-        let tapped = Day.calendar(.current).startOfDay(for: .now).addingTimeInterval(60)
-        #expect(try await Glances.apply(GlanceAction(.skip([dose.key]), at: tapped), to: core) == .done)
-        guard case .intake(let intake)? = try await core.list(kind: .intake).first?.body else { Issue.record("nothing logged"); return }
-        #expect(intake.happenedAt.startDate == tapped && intake.status == .skipped)
-    }
-
-    @Test func aChangedPlanIsNotLogged() async throws {
-        let core = try await core(), model = await makeModel(core)
+    @Test @MainActor func aButtonDoesNothingWithoutAnAccount() async throws {
+        let model = makeModel(DemoCore(session: .noAccount))
         await model.start()
-        let dose = try #require(try await Glances.snapshot(core, showsNames: true).doses(on: .now).first)
-        let regimen = try #require(try await core.get(id: dose.key.regimen))
-        guard case .regimen(var body) = regimen.body else { return }
-        body.dose = Quantity(value: "50", unit: "mg", comparator: nil)
-        _ = try await core.update(id: regimen.id, baseVersionId: regimen.envelope.versionId, draft: Draft(changing: regimen, to: .regimen(value: body)))
-        await model.handle(GlanceAction(.take([dose.key])))
-        #expect(try await core.list(kind: .intake).isEmpty)
-        #expect(await model.problem != nil)
-    }
-
-    @Test @MainActor func aTapWaitsWhileTheRecordCannotBeOpened() async throws {
-        let core = try await core(), dose = try #require(try await Glances.snapshot(core, showsNames: true).doses(on: .now).first), store = GlanceStore(folder: folder())
-        let locked = makeModel(core, glances: store)
-        var services = AppServices.demo()
-        services.glances = store
-        services.makeCore = { _ in throw AppError.StorageUnavailable(message: "") }
-        let background = AppModel(settings: locked.settings, services: services)
-        await background.handle(GlanceAction(.take([dose.key])))
-        #expect(try store.pending().count == 1)
-        #expect(try await core.list(kind: .intake).isEmpty)
-        // Unlocked and opened.
-        await locked.start()
-        #expect(try await core.list(kind: .intake).count == 1)
-        #expect(try store.pending().isEmpty)
-    }
-
-    @Test func aSymptomIsLoggedOnceForTwoTaps() async throws {
-        let core = DemoCore(), symptom = try #require(try await core.list(kind: .symptom).first), before = try await core.list(kind: .symptomEntry).count
-        let first = Date.now
-        _ = try await Glances.apply(GlanceAction(.symptom(symptom.id, 4), at: first), to: core)
-        _ = try await Glances.apply(GlanceAction(.symptom(symptom.id, 4), at: first.addingTimeInterval(1)), to: core)
-        #expect(try await core.list(kind: .symptomEntry).count == before + 1)
-        #expect(try await Glances.snapshot(core, showsNames: true).symptoms.first?.justLogged(at: .now) == true)
-    }
-
-    @Test func remindersCarryTheirDoses() async throws {
-        let plan = try await AppModel.plan(core(), choices: ReminderChoices(doses: true))
-        let dose = try #require(plan.reminders.first { $0.id.hasPrefix("dose") })
-        #expect(dose.doses.count == 1 && plan.open.isSuperset(of: dose.doses))
-        #expect(dose.doses.allSatisfy { DoseKey($0.text) == $0 })
-        #expect(!(dose.title + dose.body).contains("Medicine F"))
+        model.open(GlanceDoor.ask)
+        #expect(!model.isAsking)
     }
 }
 
 @MainActor struct WidgetPictureTests {
     /// The Mac ignores the text size, so `scripts/screens.sh` draws them on the simulator as well.
     @Test(arguments: WidgetPictures.Look.allCases) func draws(_ look: WidgetPictures.Look) throws {
-        #expect(try WidgetPictures.draw(look, to: nil) == 27)
+        #expect(try WidgetPictures.draw(look, to: nil) == 8)
     }
 }

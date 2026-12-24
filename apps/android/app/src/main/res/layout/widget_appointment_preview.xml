@@ -1,7 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<!-- For the widget picker before Android 15. Invented data. -->
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent"
-    android:background="@drawable/widget_preview" android:gravity="center_vertical" android:orientation="vertical" android:padding="12dp" android:theme="@android:style/Theme.DeviceDefault.DayNight">
-    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/sample_appointment" android:textColor="?android:attr/textColorPrimary" android:textSize="16sp" />
-    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/sample_place" android:textColor="?android:attr/textColorSecondary" android:textSize="13sp" />
-</LinearLayout>

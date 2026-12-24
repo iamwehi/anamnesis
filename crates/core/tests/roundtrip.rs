@@ -47,7 +47,7 @@ fn every_body() -> Vec<Body> {
         section(RecordKind::FamilyHistory, Known::Declined, NOW),
         Body::Document { value: Document { kind: "letter".into(), title: Some("t".into()), issued_at: d.clone(), issuer: Some(id.clone()), language: Some("th".into()), files: vec![FileRef { blob_id: id.clone(), sha256: "ab".repeat(32), media_type: "application/pdf".into(), size: 9 }], pages: Some(2), expires_at: d, text: Some("line\nline".into()) } },
         Body::Stream { value: Stream { metric: "steps".into(), device: device.clone(), via: StreamVia::HealthConnect, priority: -1, keep_raw_for_days: Some(90) } },
-        Body::DailySummary { value: DailySummary { metric: "steps".into(), day: "2026-03-02".into(), time_zone: "Asia/Bangkok".into(), minimum: Some(q.clone()), maximum: Some(q.clone()), average: Some(q.clone()), total: Some(q.clone()), coverage: 100, streams: vec![id.clone()], method: "m v1".into() } },
+        Body::DailySummary { value: DailySummary { metric: "steps".into(), day: "2026-03-02".into(), time_zone: "Asia/Bangkok".into(), minimum: Some(q.clone()), maximum: Some(q.clone()), average: Some(q.clone()), total: Some(q.clone()), coverage: Some(100), streams: vec![id.clone()], method: "m v1".into() } },
         Body::Session { value: Session { kind: SessionKind::Sleep, began: NOW, ended: NOW + 2, segments: vec![SessionSegment { label: "deep".into(), began: NOW, ended: NOW + 1 }], stream: id.clone() } },
         Body::DeviceAlert { value: DeviceAlert { kind: "k".into(), happened_at: full_date(), device, text: "t".into() } },
     ];

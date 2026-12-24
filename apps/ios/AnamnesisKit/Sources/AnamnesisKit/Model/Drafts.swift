@@ -30,24 +30,6 @@ enum Writing {
                 Draft(.regimen(value: regimen), collection: collection)]
     }
 
-    /// With a product that exists already, only the intake is new.
-    static func oneTime(product: Product, existing: String?, amount: Quantity?, at: FuzzyDate, reason: String, effect: IntakeEffect? = nil, collection: RecordCollection) -> [Draft] {
-        let intake = Intake(
-            product: existing ?? "@0", course: nil, regimen: nil, plannedFor: nil, happenedAt: at, status: .taken, amount: amount,
-            reason: reason.isEmpty ? nil : .text(term: Term(reason)), effect: effect)
-        let draft = Draft(.intake(value: intake), collection: collection)
-        return existing == nil ? [Draft(.product(value: product), collection: collection), draft] : [draft]
-    }
-
-    /// Nil when the plan does not say which product it is: an intake needs one.
-    static func intake(_ dose: PlannedDose, status: IntakeStatus, amount: Quantity?, at date: Date, reason: String? = nil, zone: TimeZone = .current) -> Intake? {
-        guard let product = dose.product else { return nil }
-        return Intake(
-            product: product, course: dose.course, regimen: dose.regimen, plannedFor: dose.plannedFor, happenedAt: .minute(date, zone: zone),
-            status: status, amount: status == .skipped ? nil : amount,
-            reason: reason.flatMap { $0.isEmpty ? nil : .text(term: Term($0)) }, effect: nil)
-    }
-
     /// The starting point for changing a course. Pause and stop carry no dose, product or times.
     static func change(_ change: RegimenChange, from current: Regimen, on date: Date) -> Regimen {
         var next = current

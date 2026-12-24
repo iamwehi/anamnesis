@@ -26,31 +26,21 @@ fn lie_about_account(proxy: &Proxy, change: impl Fn(&mut AccountState) + Send + 
 #[tokio::test(flavor = "multi_thread")]
 async fn rule_1_keys_without_the_accounts_signature() {
     let server = TestServer::start().await;
-    let (a, ..) = sign_up(&server, "A", None).await;
-    let b = join(&server, &a, "B").await;
+    let a = sign_up(&server).await;
+    let b = join(&server, &a).await;
     let agent = connect(&server, &a, "Helper", &GENERAL).await;
     let rogue = Rogue::new(&server, &b).await;
-    a.revoke(&agent.id()).await.unwrap();
+    a.end_agent_access(&agent.id()).await.unwrap();
 
     // The server gives B a new key that the server knows. B would encrypt to it.
     let (evil, known) = (AccountKey::generate(), CollectionKey::generate());
     let (account, id, kem) = (rogue.account.clone(), b.id(), rogue.secret.kem_public());
-    let own = PrincipalSecret::from_bytes(rogue.secret.to_bytes());
     lie_about_account(&b.proxy, move |state| {
         for w in state.wrapped_keys.iter_mut().filter(|w| w.principal == id && w.purpose == "collection:general:2") {
             *w = evil.wrap_key(&account, &id, &kem, &w.purpose, &known.to_bytes()).unwrap();
         }
     });
     b.create(condition("Secret")).unwrap();
-    assert_tampering(b.sync().await, "held back");
-    // Nor one that B "sealed itself" (rule 2): only the recovery copy may be like that.
-    let id = b.id();
-    let account = rogue.account.clone();
-    lie_about_account(&b.proxy, move |state| {
-        for w in state.wrapped_keys.iter_mut().filter(|w| w.principal == id && w.purpose == "collection:general:2") {
-            *w = own.self_wrap_key(&account, &id, &w.purpose, &[7; 32]).unwrap();
-        }
-    });
     assert_tampering(b.sync().await, "held back");
     assert!(b.proxy.sent_to("POST /versions").is_empty());
 
@@ -60,24 +50,25 @@ async fn rule_1_keys_without_the_accounts_signature() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn rule_2_recovery_into_another_account() {
+async fn rule_2_another_account_behind_the_passkey() {
     let server = TestServer::start().await;
-    let (_a, _, account) = sign_up(&server, "A", None).await;
-    let c = Device::new(&server, "C").await;
+    let a = sign_up(&server).await;
+    let c = phone_of(&server, &a).await;
     lie_about_account(&c.proxy, |state| state.account_sign_public = AccountKey::generate().sign_public());
-    assert_tampering(c.unlock_with_recovery(&account.recovery_words).await, "another account");
+    assert_tampering(sign_in(&c).await, "another account");
     assert_eq!(c.state(), State::NoAccount);
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn rule_3_an_old_or_incomplete_account() {
     let server = TestServer::start().await;
-    let (a, _, account) = sign_up(&server, "A", None).await;
-    let b = join(&server, &a, "B").await;
+    let a = sign_up(&server).await;
+    let b = join(&server, &a).await;
     let agent = connect(&server, &a, "Helper", &GENERAL).await;
+    let other = connect(&server, &a, "Other", &GENERAL).await;
     b.sync().await.unwrap();
     let old = Rogue::new(&server, &b).await.state;
-    a.revoke(&agent.id()).await.unwrap();
+    a.end_agent_access(&agent.id()).await.unwrap();
     b.sync().await.unwrap();
 
     // The state from before the revocation: the agent would have access again.
@@ -98,14 +89,14 @@ async fn rule_3_an_old_or_incomplete_account() {
     });
     assert_tampering(b.sync().await, "not the signed one");
     // The same for a device that knows nothing yet.
-    let c = Device::new(&server, "C").await;
+    let c = phone_of(&server, &a).await;
     lie_about_account(&c.proxy, |state| state.revocations.clear());
-    assert_tampering(c.unlock_with_recovery(&account.recovery_words).await, "not the signed one");
+    assert_tampering(sign_in(&c).await, "not the signed one");
 
     // Nothing is signed on top of a state that failed.
     lie_about_account(&a.proxy, |state| state.revocations.clear());
     let updates = a.proxy.sent_to("POST /account/update").len();
-    assert_tampering(a.revoke(&b.id()).await, "not the signed one");
+    assert_tampering(a.end_agent_access(&other.id()).await, "not the signed one");
     assert_eq!(a.proxy.sent_to("POST /account/update").len(), updates);
 
     b.proxy.honest();
@@ -115,7 +106,7 @@ async fn rule_3_an_old_or_incomplete_account() {
 #[tokio::test(flavor = "multi_thread")]
 async fn rule_3_an_old_or_changed_log() {
     let server = TestServer::start().await;
-    let (a, ..) = sign_up(&server, "A", None).await;
+    let a = sign_up(&server).await;
     for name in ["One", "Two", "Three"] {
         a.create(condition(name)).unwrap();
     }
@@ -136,12 +127,11 @@ async fn rule_3_an_old_or_changed_log() {
     a.sync().await.unwrap();
 
     // For a device that has seen nothing, the signed account state says how long the log is.
-    let b = Device::new(&server, "B").await;
-    let code = b.begin_join().await.unwrap();
-    approve(&a, &code, &[]).await;
-    b.wait_for_approval().await.unwrap();
+    connect(&server, &a, "Helper", &GENERAL).await;
+    let b = phone_of(&server, &a).await;
+    sign_in(&b).await.unwrap();
     serve_log(&b.proxy, chained(items[..2].to_vec()));
-    assert_tampering(b.confirm_join().await, "older than");
+    assert_tampering(b.sync().await, "older than");
     serve_log(&b.proxy, chained(items[1..].to_vec()));
     assert_tampering(b.sync().await, "older than");
     // A gap, and a hash that does not fit.
@@ -167,11 +157,11 @@ async fn rule_3_an_old_or_changed_log() {
 #[tokio::test(flavor = "multi_thread")]
 async fn rule_4_joining_the_attackers_account() {
     let server = TestServer::start().await;
-    let (a, ..) = sign_up(&server, "A", None).await;
-    for kind in [PrincipalKind::Device, PrincipalKind::Agent] {
-        let joiner = Device::new(&server, "Joiner").await;
+    let a = sign_up(&server).await;
+    {
+        let joiner = Device::agent(&server, "Helper").await;
         let begin = || async {
-            if kind == PrincipalKind::Agent { joiner.begin_connect().await } else { joiner.begin_join().await }.unwrap();
+            joiner.begin_connect().await.unwrap();
             let sent = joiner.proxy.sent_to("POST /pairings").pop().unwrap();
             serde_json::from_str::<PairingRequest>(&sent[sent.find('{').unwrap()..]).unwrap()
         };
@@ -188,8 +178,7 @@ async fn rule_4_joining_the_attackers_account() {
         let other = PrincipalSecret::generate();
         answer(evil.approve(&PairingRequest { sign_public: other.sign_public(), ..request.clone() }, &id()));
         assert_tampering(joiner.wait_for_approval().await, "other keys");
-        let swapped = if kind == PrincipalKind::Agent { PrincipalKind::Device } else { PrincipalKind::Agent };
-        answer(evil.approve(&PairingRequest { kind: swapped, ..request.clone() }, &id()));
+        answer(evil.approve_as(PrincipalKind::Device, &request, &id()));
         assert_tampering(joiner.wait_for_approval().await, "other keys");
         let kem = PairingRequest { kem_public: other.kem_public(), ..request.clone() };
         answer(PairingApproval { wrapped_keys: evil.approve(&request, &id()).wrapped_keys, ..evil.approve(&kem, &id()) });
@@ -213,16 +202,6 @@ async fn rule_4_joining_the_attackers_account() {
         assert_tampering(joiner.wait_for_approval().await, "certificate is not signed");
         answer(PairingApproval { wrapped_keys: vec![], ..one.clone() });
         assert_tampering(joiner.wait_for_approval().await, "held back");
-        if kind == PrincipalKind::Device {
-            let keys = |keep: &dyn Fn(&WrappedKey) -> bool| one.wrapped_keys.iter().filter(|w| keep(w)).cloned().collect::<Vec<_>>();
-            answer(PairingApproval { wrapped_keys: keys(&|w| w.purpose != "account"), ..one.clone() });
-            assert_tampering(joiner.wait_for_approval().await, "account key is missing");
-            let mut wrapped_keys = one.wrapped_keys.clone();
-            let cert: PrincipalCert = serde_json::from_str(&one.cert.cert).unwrap();
-            wrapped_keys[0] = evil.key.wrap_key(&cert.account, &cert.principal, &cert.kem_public, "account", &AccountKey::generate().to_bytes()).unwrap();
-            answer(PairingApproval { wrapped_keys, ..one.clone() });
-            assert_tampering(joiner.wait_for_approval().await, "account key is another one");
-        }
         answer(evil.approve(&request, crypto::ACCOUNT_PRINCIPAL));
         assert_tampering(joiner.wait_for_approval().await, "does not fit the account");
         assert_eq!(joiner.state(), State::NoAccount);
@@ -235,12 +214,7 @@ async fn rule_4_joining_the_attackers_account() {
         assert!(matches!(joiner.propose_all(vec![condition("Secret")]), Err(ClientError::NotAllowed(_))));
         assert!(matches!(joiner.sync().await, Err(ClientError::NotAllowed(_))));
         let words = a.fingerprint().unwrap();
-        if kind == PrincipalKind::Device {
-            assert_ne!(joiner.fingerprint(), Some(words));
-            continue;
-        }
         assert_eq!(joiner.fingerprint(), None);
-        assert!(matches!(joiner.confirm_join().await, Err(ClientError::NotAllowed(_))));
         // A slip is not a mismatch.
         for slip in ["", "one two", &words.replacen(char::is_alphabetic, "zq", 1)] {
             assert!(matches!(joiner.confirm_connection(slip).await, Err(ClientError::Input(_))), "{slip}");
@@ -255,8 +229,8 @@ async fn rule_4_joining_the_attackers_account() {
 #[tokio::test(flavor = "multi_thread")]
 async fn rules_5_and_11_other_keys_behind_the_same_code() {
     let server = TestServer::start().await;
-    let (a, ..) = sign_up(&server, "A", None).await;
-    let agent = Device::new(&server, "Helper").await;
+    let a = sign_up(&server).await;
+    let agent = Device::agent(&server, "Helper").await;
     let code = agent.begin_connect().await.unwrap();
     // The first characters still match.
     let evil = PrincipalSecret::generate();
@@ -268,14 +242,6 @@ async fn rules_5_and_11_other_keys_behind_the_same_code() {
         }
     });
     assert!(matches!(a.preview_pairing(&code).await, Err(ClientError::NotAllowed(_))));
-    // An agent's keys shown as a device's would get every key.
-    a.proxy.lie(|route, value| {
-        if route == "GET /pairings" {
-            value[0]["request"]["kind"] = json!("device");
-        }
-    });
-    assert!(matches!(a.preview_pairing(&code).await, Err(ClientError::NotAllowed(_))));
-
     a.proxy.honest();
     let preview = a.preview_pairing(&code).await.unwrap();
     assert!(matches!(a.approve_pairing(&id(), &GENERAL, None).await, Err(ClientError::NotAllowed(_))), "never previewed");
@@ -290,7 +256,7 @@ async fn rules_5_and_11_other_keys_behind_the_same_code() {
 #[tokio::test(flavor = "multi_thread")]
 async fn rules_6_and_7_an_agent_that_lies() {
     let server = TestServer::start().await;
-    let (a, ..) = sign_up(&server, "A", None).await;
+    let a = sign_up(&server).await;
     let fact = a.create(condition("Asthma")).unwrap();
     let hidden = a.create(sensitive("Depression")).unwrap();
     a.sync().await.unwrap();
@@ -331,12 +297,10 @@ async fn rules_6_and_7_an_agent_that_lies() {
 
 /// A fresh device that a lying server feeds this log.
 async fn feed(server: &TestServer, by: &Device, log: Vec<LogEntry>) -> (Device, Result<()>) {
-    let device = Device::new(server, "Victim").await;
-    let code = device.begin_join().await.unwrap();
-    approve(by, &code, &[]).await;
-    device.wait_for_approval().await.unwrap();
+    let device = phone_of(server, by).await;
+    sign_in(&device).await.unwrap();
     serve_log(&device.proxy, log);
-    let result = device.confirm_join().await;
+    let result = device.sync().await.map(|_| ());
     (device, result)
 }
 
@@ -344,10 +308,10 @@ async fn feed(server: &TestServer, by: &Device, log: Vec<LogEntry>) -> (Device, 
 #[tokio::test(flavor = "multi_thread")]
 async fn rules_6_and_7_what_makes_a_version_count() {
     let server = TestServer::start().await;
-    let (a, ..) = sign_up(&server, "A", None).await;
+    let a = sign_up(&server).await;
     let fact = a.create(condition("Asthma")).unwrap();
     a.sync().await.unwrap();
-    let agent = Device::new(&server, "Helper").await;
+    let agent = Device::agent(&server, "Helper").await;
     let code = agent.begin_connect().await.unwrap();
     let pairing = a.preview_pairing(&code).await.unwrap().pairing;
     // Long enough for the test; the log below says when each version came.
@@ -415,7 +379,7 @@ async fn rules_6_and_7_what_makes_a_version_count() {
     }
 
     // After its access was taken away.
-    a.revoke(&agent.id()).await.unwrap();
+    a.end_agent_access(&agent.id()).await.unwrap();
     let late = rogue.seal(&new(), seen_nothing());
     let (victim, result) = feed(&server, &a, last(late.clone(), now)).await;
     result.unwrap();
@@ -432,9 +396,9 @@ async fn rules_6_and_7_what_makes_a_version_count() {
 #[tokio::test(flavor = "multi_thread")]
 async fn rule_3_what_makes_an_account_state_count() {
     let server = TestServer::start().await;
-    let (a, _, account) = sign_up(&server, "A", None).await;
+    let a = sign_up(&server).await;
     let agent = connect(&server, &a, "Helper", &GENERAL).await;
-    a.revoke(&agent.id()).await.unwrap();
+    a.end_agent_access(&agent.id()).await.unwrap();
     let real = Rogue::new(&server, &a).await.state;
     let key = || AccountKey::from_bytes(a.secure.get("account_key").unwrap().unwrap().try_into().unwrap());
     let cert = |signer: &AccountKey, change: &dyn Fn(&mut PrincipalCert)| {
@@ -443,7 +407,7 @@ async fn rule_3_what_makes_an_account_state_count() {
             account: real.account.clone(),
             principal: id(),
             kind: PrincipalKind::Device,
-            name: "Extra".into(),
+            name: String::new(),
             sign_public: keys.sign_public(),
             kem_public: keys.kem_public(),
             grants: vec![],
@@ -501,32 +465,27 @@ async fn rule_3_what_makes_an_account_state_count() {
         ("reserved name", signed(&|s| s.certs.push(cert(&key(), &|c| c.principal = "account".into())), as_is), "certificate does not fit"),
         ("revocation not signed", signed(&|s| s.revocations = vec![revocation(&evil, &|_| {})], as_is), "revocation is not signed"),
         ("revocation in another account", signed(&|s| s.revocations = vec![revocation(&key(), &|r| r.account = id())], as_is), "revocation does not fit"),
-        ("second recovery key", signed(&|s| s.certs.push(cert(&key(), &|c| c.kind = PrincipalKind::Recovery)), as_is), "exactly one recovery key"),
-        ("no recovery key", signed(&|s| s.revocations.push(revocation(&key(), &|r| r.principal = recovery_of(&real))), as_is), "exactly one recovery key"),
-        ("recovery key replaced", signed(&|s| {
-            s.revocations.push(revocation(&key(), &|r| r.principal = recovery_of(&real)));
-            s.certs.push(cert(&key(), &|c| c.kind = PrincipalKind::Recovery));
-        }, as_is), "recovery key was replaced"),
         ("revocation of nobody", signed(&|s| s.revocations = vec![revocation(&key(), &|r| r.principal = id())], as_is), "revocation does not fit"),
-        ("key replaced", signed(&|_| {}, &|m| m.keys.get_mut("general").unwrap()[1] = CollectionKey::generate().key_id()), "key was replaced"),
-        ("key held back", signed(&|_| {}, &|m| m.keys.get_mut("general").unwrap().push(CollectionKey::generate().key_id())), "key was held back"),
-        ("key not listed", signed(&|_| {}, &|m| _ = m.keys.get_mut("general").unwrap().pop()), "not in the account's signed list"),
+        ("key replaced", signed(&|_| {}, &|m| m.keys.get_mut("general").unwrap()[1] = Some(CollectionKey::generate().key_id())), "are damaged"),
+        ("key held back", signed(&|_| {}, &|m| m.keys.get_mut("general").unwrap().push(Some(CollectionKey::generate().key_id()))), "are damaged"),
     ];
     for (name, state, why) in cases {
-        let device = Device::new(&server, "New").await;
+        let device = phone_of(&server, &a).await;
         // Not the answer to the update: this is about what the device signs on top of.
         device.proxy.lie(move |route, value| {
             if route == "GET /account" {
+                let wrap = value["prf_wrap"].take();
                 *value = serde_json::to_value(&state).unwrap();
+                value["prf_wrap"] = wrap;
             }
         });
-        let result = device.unlock_with_recovery(&account.recovery_words).await;
+        let result = sign_in(&device).await;
         let signed = device.proxy.sent_to("POST /account/update").len();
         if why.is_empty() {
             result.unwrap();
         } else {
             match result {
-                Err(ClientError::Integrity(m)) if m.contains(why) => {}
+                Err(ClientError::Integrity(m) | ClientError::OthersMustSignOut(m)) if m.contains(why) => {}
                 r => panic!("{name}: {r:?}"),
             }
             assert_eq!(signed, 0, "{name}: it signed on top of this state");
@@ -536,9 +495,6 @@ async fn rule_3_what_makes_an_account_state_count() {
 fn agent_of(state: &AccountState) -> String {
     principal_of(state, PrincipalKind::Agent)
 }
-fn recovery_of(state: &AccountState) -> String {
-    principal_of(state, PrincipalKind::Recovery)
-}
 fn principal_of(state: &AccountState, kind: PrincipalKind) -> String {
     let certs = state.certs.iter().map(|c| serde_json::from_str::<PrincipalCert>(&c.cert).unwrap());
     certs.into_iter().find(|c| c.kind == kind).unwrap().principal
@@ -547,8 +503,8 @@ fn principal_of(state: &AccountState, kind: PrincipalKind) -> String {
 #[tokio::test(flavor = "multi_thread")]
 async fn rules_7_and_8_records_that_disappear() {
     let server = TestServer::start().await;
-    let (a, ..) = sign_up(&server, "A", None).await;
-    let b = join(&server, &a, "B").await;
+    let a = sign_up(&server).await;
+    let b = join(&server, &a).await;
     let agent = connect(&server, &a, "Helper", &GENERAL).await;
     let fact = a.create(condition("Asthma")).unwrap();
     a.sync().await.unwrap();
@@ -566,12 +522,7 @@ async fn rules_7_and_8_records_that_disappear() {
     let for_other = crypto::sign_tombstone(account, "general", &id(), &device.principal, &device.secret);
     let real = crypto::sign_tombstone(account, "general", record, &device.principal, &device.secret);
     for (tombstone, why) in [(by_agent, "not signed by a device"), (for_other, "no device deleted"), (real, "")] {
-        let c = Device::new(&server, "C").await;
-        let code = c.begin_join().await.unwrap();
-        approve(&a, &code, &[]).await;
-        c.wait_for_approval().await.unwrap();
-        serve_log(&c.proxy, chained(vec![purged.clone(), LogItem::Deleted { tombstone }]));
-        let result = c.confirm_join().await;
+        let (_, result) = feed(&server, &a, chained(vec![purged.clone(), LogItem::Deleted { tombstone }])).await;
         if why.is_empty() { result.unwrap() } else { assert_tampering(result, why) }
     }
 }
@@ -579,9 +530,9 @@ async fn rules_7_and_8_records_that_disappear() {
 #[tokio::test(flavor = "multi_thread")]
 async fn rule_9_two_devices_shown_different_things() {
     let server = TestServer::start().await;
-    let (a, ..) = sign_up(&server, "A", None).await;
-    let b = join(&server, &a, "B").await;
-    let c = join(&server, &a, "C").await;
+    let a = sign_up(&server).await;
+    let b = join(&server, &a).await;
+    let c = join(&server, &a).await;
     b.sync().await.unwrap();
     a.create(condition("One")).unwrap();
     a.create(condition("Two")).unwrap();
@@ -595,7 +546,7 @@ async fn rule_9_two_devices_shown_different_things() {
     serve_log(&c.proxy, chained(vec![items[1].clone(), items[2].clone()]));
     c.sync().await.unwrap();
     assert_eq!(names(&c), ["Two"], "what B wrote does not count");
-    assert!(c.sync_status().problem.unwrap().contains("“B”"));
+    assert!(c.sync_status().problem.unwrap().contains("one of the user's phones"));
     // C now holds a log that the server cannot continue honestly.
     c.proxy.honest();
     assert_tampering(c.sync().await, "changed its log");
@@ -608,7 +559,7 @@ async fn rule_9_two_devices_shown_different_things() {
     b.sync().await.unwrap();
     assert_eq!(names(&b), ["One", "Three", "Two"]);
     assert!(b.problems().unwrap()[0].message.contains("newer account state"));
-    assert!(b.sync_status().problem.unwrap().contains("“A”"));
+    assert!(b.sync_status().problem.unwrap().contains("one of the user's phones"));
     assert!(b.proxy.sent_to("GET /account").len() > 2, "it asks again before it complains");
     b.proxy.honest();
     b.sync().await.unwrap();
@@ -649,12 +600,12 @@ async fn rule_9_two_devices_shown_different_things() {
 #[tokio::test(flavor = "multi_thread")]
 async fn rule_10_another_file() {
     let server = TestServer::start().await;
-    let (a, ..) = sign_up(&server, "A", None).await;
+    let a = sign_up(&server).await;
     let agent = connect(&server, &a, "Helper", &GENERAL).await;
     let file = FileData { name: "x".into(), media_type: "image/png".into(), data: b"the real one".to_vec() };
     let document = a.attach_document("Letter", "letter", Collection::General, vec![file]).unwrap();
     a.sync().await.unwrap();
-    let b = join(&server, &a, "B").await;
+    let b = join(&server, &a).await;
     let Body::Document { value } = &document.body else { panic!() };
     let rogue = Rogue::new(&server, &agent).await;
     // Sealed correctly under the right name, by an agent that holds the key.
@@ -674,25 +625,27 @@ async fn rule_10_another_file() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn rule_12_keys_held_back_at_the_recovery() {
+async fn rule_12_keys_held_back_from_a_new_phone() {
     let server = TestServer::start().await;
-    let (a, _, account) = sign_up(&server, "A", None).await;
+    let a = sign_up(&server).await;
     let agent = connect(&server, &a, "Helper", &GENERAL).await;
-    a.revoke(&agent.id()).await.unwrap();
+    a.end_agent_access(&agent.id()).await.unwrap();
     for purpose in ["collection:general:1", "collection:general:2", "collection:sensitive:1"] {
-        let c = Device::new(&server, "C").await;
+        let c = phone_of(&server, &a).await;
         lie_about_account(&c.proxy, move |state| state.wrapped_keys.retain(|w| w.principal != "account" || w.purpose != purpose));
-        assert_tampering(c.unlock_with_recovery(&account.recovery_words).await, "held back");
+        let result = sign_in(&c).await;
+        assert!(matches!(&result, Err(ClientError::OthersMustSignOut(m)) if m.contains("damaged")), "{result:?}");
+        assert_eq!((c.state(), c.proxy.sent_to("POST /account/update").len()), (State::NoAccount, 0));
     }
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn rule_13_a_broken_version_does_not_block_the_record() {
     let server = TestServer::start().await;
-    let (a, ..) = sign_up(&server, "A", None).await;
+    let a = sign_up(&server).await;
     let fact = a.create(condition("Asthma")).unwrap();
     a.sync().await.unwrap();
-    let b = join(&server, &a, "B").await;
+    let b = join(&server, &a).await;
     let agent = connect(&server, &a, "Helper", &GENERAL).await;
     let rogue = Rogue::new(&server, &agent).await;
     let id = fact.envelope.id.as_str();
@@ -736,7 +689,7 @@ async fn rule_13_a_broken_version_does_not_block_the_record() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_server_that_answers_nonsense() {
     let server = TestServer::start().await;
-    let (a, ..) = sign_up(&server, "A", None).await;
+    let a = sign_up(&server).await;
     a.create(condition("Asthma")).unwrap();
     // It claims to have stored the version. The version must stay in the queue.
     a.proxy.lie(|route, value| {
@@ -765,9 +718,9 @@ async fn a_server_that_answers_nonsense() {
 #[tokio::test(flavor = "multi_thread")]
 async fn rules_3_7_and_8_what_makes_a_log_count() {
     let server = TestServer::start().await;
-    let (a, ..) = sign_up(&server, "A", None).await;
-    let b = join(&server, &a, "B").await;
-    let lost = join(&server, &a, "Lost").await;
+    let a = sign_up(&server).await;
+    let b = join(&server, &a).await;
+    let lost = join(&server, &a).await;
     let fact = a.create(condition("One")).unwrap();
     a.create(condition("Two")).unwrap();
     a.sync().await.unwrap();
@@ -820,20 +773,22 @@ async fn rules_3_7_and_8_what_makes_a_log_count() {
     let (_, result) = feed(&server, &a, chained(vec![purged.clone(), items[1].clone(), deleted(&device), back])).await;
     assert_tampering(result, "came back");
     // A device whose access was taken away deletes nothing.
-    a.revoke(&lost.id()).await.unwrap();
-    let (_, result) = feed(&server, &a, chained(vec![purged, items[1].clone(), deleted(&revoked)])).await;
+    lost.sign_out(true).await.unwrap();
+    // One without its own entry in the log, and one that says so: the user hears that something is gone.
+    let (_, result) = feed(&server, &a, chained(vec![purged.clone(), items[1].clone()])).await;
     assert_tampering(result, "no device deleted");
+    let (told, result) = feed(&server, &a, chained(vec![purged, items[1].clone(), deleted(&revoked)])).await;
+    result.unwrap();
+    assert!(told.problems().unwrap()[0].message.starts_with("erased by a phone whose access had ended"));
     let (kept, result) = feed(&server, &a, with(vec![deleted(&revoked)])).await;
     result.unwrap();
-    assert_eq!(names(&kept), ["One", "Two"]);
+    assert_eq!((names(&kept), kept.problems().unwrap()), (vec!["One".to_owned(), "Two".to_owned()], vec![]));
 
     // A false log that comes in pages, on the way to the signed position, leaves nothing behind.
-    let c = Device::new(&server, "C").await;
-    let code = c.begin_join().await.unwrap();
-    approve(&a, &code, &[]).await;
-    c.wait_for_approval().await.unwrap();
+    let c = phone_of(&server, &a).await;
+    sign_in(&c).await.unwrap();
     serve_pages(&c.proxy, chained(vec![items[1].clone(), items[0].clone()]), 100);
-    assert_tampering(c.confirm_join().await, "not the one that the account signed");
+    assert_tampering(c.sync().await, "not the one that the account signed");
     serve_pages(&c.proxy, chained(vec![items[1].clone(), items[0].clone()]), 1);
     assert!(matches!(c.sync().await, Err(ClientError::Offline)));
     c.proxy.honest();
@@ -844,7 +799,7 @@ async fn rules_3_7_and_8_what_makes_a_log_count() {
 #[tokio::test(flavor = "multi_thread")]
 async fn rule_9_a_devices_claim_checked_by_an_agent() {
     let server = TestServer::start().await;
-    let (a, ..) = sign_up(&server, "A", None).await;
+    let a = sign_up(&server).await;
     let agent = connect(&server, &a, "Helper", &GENERAL).await;
     let device = Rogue::new(&server, &a).await;
     let record = device.record(condition("One"), None, RecordState::Confirmed);
@@ -856,13 +811,13 @@ async fn rule_9_a_devices_claim_checked_by_an_agent() {
     assert_eq!(names(&agent), ["One"]);
     assert!(agent.problems().unwrap()[0].message.contains("different log"));
     let problem = agent.sync_status().problem.unwrap();
-    assert!(problem.contains("a device") && !problem.contains("“A”"), "{problem}");
+    assert!(problem.contains("one of the user's phones"), "{problem}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_devices_own_version_comes_back_changed() {
     let server = TestServer::start().await;
-    let (a, ..) = sign_up(&server, "A", None).await;
+    let a = sign_up(&server).await;
     a.sync().await.unwrap();
     let mine = a.create(condition("Mine")).unwrap();
     // Only a copy of the device's own key can do this, for example from a stolen backup.
@@ -879,10 +834,10 @@ async fn a_devices_own_version_comes_back_changed() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_false_key_next_to_the_real_one_changes_nothing() {
     let server = TestServer::start().await;
-    let (a, ..) = sign_up(&server, "A", None).await;
-    let b = join(&server, &a, "B").await;
+    let a = sign_up(&server).await;
+    let b = join(&server, &a).await;
     let agent = connect(&server, &a, "Helper", &GENERAL).await;
-    a.revoke(&agent.id()).await.unwrap();
+    a.end_agent_access(&agent.id()).await.unwrap();
     a.create(condition("One")).unwrap();
     a.sync().await.unwrap();
     // In front of each key that came with the revocation, one that B cannot open.

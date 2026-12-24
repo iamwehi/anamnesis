@@ -3,12 +3,11 @@ use anamnesis_crypto::*;
 use anamnesis_protocol::*;
 use anamnesis_server::test_support::TestServer;
 
-fn request(new: &Principal, kind: PrincipalKind) -> PairingRequest {
+fn request(new: &Principal) -> PairingRequest {
     let (sign_public, kem_public) = (new.secret.sign_public(), new.secret.kem_public());
-    let code_prefix = pairing_prefix(&pairing_code(kind, &sign_public, &kem_public)).unwrap();
+    let code_prefix = pairing_prefix(&pairing_code(&sign_public, &kem_public)).unwrap();
     PairingRequest {
         code_prefix,
-        kind,
         name: "My agent".into(),
         sign_public,
         kem_public,
@@ -44,7 +43,7 @@ async fn an_agent_pairs_and_signs_in() {
     let account = Account::create(&server).await;
     let (http, token) = (&account.http, &account.device.token);
     let agent = Principal::new();
-    let sent = request(&agent, PrincipalKind::Agent);
+    let sent = request(&agent);
     let created: PairingCreated = http.post("/pairings", "", &sent).await.ok();
     assert_eq!(
         poll(http, &created.pairing, &created.poll_secret)
@@ -95,16 +94,9 @@ async fn an_agent_pairs_and_signs_in() {
     http.post(&path, token, &approval(&account, &other, vec![]))
         .await
         .fails(400, "wrong_keys");
-    let recovery = PrincipalCert {
-        kind: PrincipalKind::Recovery,
-        grants: vec![],
-        ..body.clone()
-    };
-    http.post(&path, token, &approval(&account, &recovery, vec![]))
-        .await
-        .fails(403, "recovery_fixed");
     let device = PrincipalCert {
         kind: PrincipalKind::Device,
+        name: String::new(),
         ..body.clone()
     };
     http.post(&path, token, &approval(&account, &device, vec![]))
@@ -182,7 +174,7 @@ async fn bad_requests_declines_and_expiry() {
     let account = Account::create(&server).await;
     let http = &account.http;
     let new = Principal::new();
-    let good = request(&new, PrincipalKind::Device);
+    let good = request(&new);
     let lower = PairingRequest {
         code_prefix: good.code_prefix.to_lowercase() + "x",
         ..good.clone()
@@ -197,20 +189,6 @@ async fn bad_requests_declines_and_expiry() {
     http.post("/pairings", "", &hyphen)
         .await
         .fails(400, "bad_code");
-    // The kind is part of the code.
-    http.post(
-        "/pairings",
-        "",
-        &PairingRequest {
-            kind: PrincipalKind::Agent,
-            ..good.clone()
-        },
-    )
-    .await
-    .fails(400, "bad_code");
-    http.post("/pairings", "", &request(&new, PrincipalKind::Recovery))
-        .await
-        .fails(400, "bad_kind");
     http.post(
         "/pairings",
         "",
@@ -249,7 +227,12 @@ async fn bad_requests_declines_and_expiry() {
             .ok::<PairingStatus>(),
         PairingStatus::Expired
     );
-    let body = cert(&account.id, &new, PrincipalKind::Device, vec![]);
+    let body = cert(
+        &account.id,
+        &new,
+        PrincipalKind::Agent,
+        vec![grant("general", Access::Read)],
+    );
     for pairing in [&declined.pairing, &expired.pairing] {
         let reply = http
             .post(

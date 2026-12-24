@@ -1,37 +1,27 @@
 //! The `Client`: shared state, secrets and sessions. Records are in `records.rs`.
-use crate::{db, http::*, keys::*, types::*};
+use crate::{account::{Creating, Fresh}, db, http::*, keys::*, replace::Held, types::*};
 use anamnesis_crypto::{AccountKey, PrincipalSecret};
 use anamnesis_protocol::{Access, Challenge, KeyLogin, PairingRequest, PrincipalCert, PrincipalKind, Session};
 use reqwest::Method;
-use rusqlite::{Connection, Transaction, TransactionBehavior};
+use rusqlite::{Connection, Transaction, TransactionBehavior, params};
 use serde::{Serialize, de::DeserializeOwned};
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, MutexGuard, PoisonError, RwLock,
-        atomic::{AtomicBool, AtomicU64, Ordering::SeqCst},
+        atomic::{AtomicU64, Ordering::SeqCst},
     },
 };
 use zeroize::Zeroizing;
 
 const DB_FILE: &str = "anamnesis.db";
 const DB_FILES: [&str; 3] = [DB_FILE, "anamnesis.db-wal", "anamnesis.db-shm"];
-const SECRETS: [&str; 9] = ["principal", "account_key", "principal2", "account_key2", "session", "join", "replace", "words", "db_key"];
-/// There is room for two accounts, for the time of a move. This file exists while the second one is in use.
-const SECOND: &str = "second";
-const IN_USE: &str = "second-in-use";
+const SECRETS: [&str; 7] = ["principal", "account_key", "principal2", "account_key2", "session", "join", "db_key"];
 type OnChange = Arc<dyn Fn() + Send + Sync>;
 
 /// One device or agent. Cheap to share; safe to call from any thread.
 pub struct Client {
-    pub(crate) base: PathBuf,
-    pub(crate) second: bool,
-    /// Set when the app moved to another account: nothing more may be written here.
-    pub(crate) moved: AtomicBool,
-    /// One step of a move at a time, and the account it goes to.
-    pub(crate) moving: tokio::sync::Mutex<()>,
-    pub(crate) next: Mutex<Option<Arc<Client>>>,
     dir: PathBuf,
     pub(crate) secure: Arc<dyn SecureStore>,
     db: Mutex<Option<Connection>>,
@@ -42,11 +32,13 @@ pub struct Client {
     pub(crate) ring: RwLock<Keyring>,
     /// One sync, revocation or deletion at a time.
     pub(crate) online: tokio::sync::Mutex<()>,
-    /// Requests whose keys matched the code. Approval uses exactly these keys.
     phase: RwLock<Phase>,
+    /// Requests whose keys matched the code. Approval uses exactly these keys.
     pub(crate) previews: Mutex<HashMap<String, PairingRequest>>,
-    /// Credential ID and PRF output of a sign-in that is not unlocked yet. Memory only.
-    pub(crate) prf: Mutex<Option<(String, Zeroizing<Vec<u8>>)>>,
+    pub(crate) fresh: Mutex<Option<Fresh>>,
+    /// The log as read during a hold, for the next step or the next session.
+    pub(crate) held: Mutex<Option<Held>>,
+    pub(crate) creating: Mutex<Option<Creating>>,
     on_change: RwLock<Option<OnChange>>,
     /// Grows with every stored change, and what it was when the app was last told.
     revision: AtomicU64,
@@ -90,7 +82,7 @@ pub(crate) fn clean_name(name: &str) -> String {
 pub(crate) fn shown_name(name: &str) -> String {
     Some(clean_name(name)).filter(|n| !n.is_empty()).unwrap_or_else(|| "Unnamed".into())
 }
-fn random_32() -> Result<Zeroizing<[u8; 32]>> {
+pub(crate) fn random_32() -> Result<Zeroizing<[u8; 32]>> {
     let mut out = Zeroizing::new([0; 32]);
     getrandom::fill(&mut *out).map_err(|_| ClientError::Other("no source of randomness".into()))?;
     Ok(out)
@@ -115,32 +107,15 @@ fn store_config(db: &Connection, url: &Option<String>, name: &Option<String>) ->
     Ok(())
 }
 
-fn place(base: &Path, second: bool) -> PathBuf {
-    if second { base.join(SECOND) } else { base.to_owned() }
-}
-fn secret_name(second: bool, name: &str) -> String {
-    if second { format!("second.{name}") } else { name.into() }
-}
 fn gone(path: &Path) -> bool {
     std::fs::remove_file(path).is_ok() || !path.exists()
 }
-/// Chooses the account that the next start opens. One file appears or disappears, so there is no state between.
-pub(crate) fn use_place(base: &Path, second: bool) -> Result<()> {
-    let marker = base.join(IN_USE);
-    let done = if second { std::fs::File::create(&marker).and_then(|f| f.sync_all()).is_ok() } else { gone(&marker) };
-    #[cfg(unix)]
-    let done = done && std::fs::File::open(base).and_then(|d| d.sync_all()).is_ok();
-    if done { Ok(()) } else { Err(ClientError::Storage("the account in use could not be changed".into())) }
-}
-
 /// Which of two sets this membership uses.
 fn secret_names(second: bool) -> [&'static str; 2] {
     if second { ["principal2", "account_key2"] } else { ["principal", "account_key"] }
 }
-pub(crate) fn info(me: &Me, c: PrincipalCert, active: &HashSet<String>) -> PrincipalInfo {
-    PrincipalInfo {
-        is_agent: c.kind == PrincipalKind::Agent,
-        is_this_device: c.principal == me.principal,
+pub(crate) fn info(c: PrincipalCert, active: &HashSet<String>) -> Agent {
+    Agent {
         ended: !active.contains(&c.principal),
         grants: c
             .grants
@@ -154,24 +129,17 @@ pub(crate) fn info(me: &Me, c: PrincipalCert, active: &HashSet<String>) -> Princ
     }
 }
 
+fn active_ids(db: &Connection) -> Result<HashSet<String>> {
+    Ok(db::active(db, now())?.into_iter().map(|c| c.principal).collect())
+}
+
 impl Client {
     pub fn open(config: Config, secure: Arc<dyn SecureStore>) -> Result<Arc<Client>> {
-        let second = config.data_dir.join(IN_USE).exists();
-        Self::open_place(config, secure, second)
-    }
-    pub(crate) fn open_place(config: Config, secure: Arc<dyn SecureStore>, second: bool) -> Result<Arc<Client>> {
-        let base = config.data_dir;
-        let dir = place(&base, second);
+        let dir = config.data_dir;
         std::fs::create_dir_all(&dir).map_err(|_| ClientError::Storage("its folder cannot be made".into()))?;
-        private(&base, 0o700);
         private(&dir, 0o700);
         let given = config.server_url.as_deref().map(check_url).transpose()?;
         let client = Client {
-            base,
-            second,
-            moved: AtomicBool::default(),
-            moving: tokio::sync::Mutex::default(),
-            next: Mutex::default(),
             dir,
             secure,
             db: Mutex::default(),
@@ -183,7 +151,9 @@ impl Client {
             online: tokio::sync::Mutex::default(),
             phase: RwLock::default(),
             previews: Mutex::default(),
-            prf: Mutex::default(),
+            fresh: Mutex::default(),
+            held: Mutex::default(),
+            creating: Mutex::default(),
             on_change: RwLock::default(),
             revision: AtomicU64::default(),
             told: AtomicU64::default(),
@@ -219,41 +189,26 @@ impl Client {
     /// Removes local data that can no longer be opened, such as a database restored from a backup
     /// without its key. The account on the server is not touched.
     pub fn erase_files(data_dir: &Path, secure: &dyn SecureStore) -> Result<()> {
-        let both = [false, true].map(|second| Self::erase_place(data_dir, secure, second));
-        use_place(data_dir, false)?;
-        both.into_iter().collect()
-    }
-    pub(crate) fn erase_place(base: &Path, secure: &dyn SecureStore, second: bool) -> Result<()> {
-        let dir = place(base, second);
         let mut failed = false;
         for file in DB_FILES {
-            failed |= !gone(&dir.join(file));
+            failed |= !gone(&data_dir.join(file));
         }
         for name in SECRETS {
-            failed |= secure.remove(&secret_name(second, name)).is_err();
-        }
-        if second {
-            let _ = std::fs::remove_dir(&dir);
+            failed |= secure.remove(name).is_err();
         }
         if failed { Err(ClientError::Storage("some local data could not be erased".into())) } else { Ok(()) }
     }
-    /// Everything on this device, also an account that this one was moved from or to.
     pub(crate) fn erase(&self) -> Result<()> {
-        *lock(&self.next) = None;
-        let other = Self::erase_place(&self.base, &*self.secure, !self.second);
-        self.erase_here().and(other)
-    }
-    pub(crate) fn erase_here(&self) -> Result<()> {
         let mut db = lock(&self.db);
         *db = None;
         write(&self.me, None);
         write(&self.phase, Phase::Open);
         write(&self.ring, Keyring::default());
         lock(&self.previews).clear();
-        *lock(&self.prf) = None;
-        let result = Self::erase_place(&self.base, &*self.secure, self.second);
-        // The folder must be there when this client is used again.
-        let _ = std::fs::create_dir_all(&self.dir);
+        *lock(&self.fresh) = None;
+        *lock(&self.held) = None;
+        *lock(&self.creating) = None;
+        let result = Self::erase_files(&self.dir, &*self.secure);
         drop(db);
         self.changed();
         result
@@ -282,13 +237,13 @@ impl Client {
     // ---- secrets and database ----
 
     pub(crate) fn secret(&self, name: &str) -> Result<Option<Zeroizing<Vec<u8>>>> {
-        Ok(self.secure.get(&secret_name(self.second, name)).map_err(secure_failed)?.map(Zeroizing::new))
+        Ok(self.secure.get(name).map_err(secure_failed)?.map(Zeroizing::new))
     }
     pub(crate) fn set_secret(&self, name: &str, value: &[u8]) -> Result<()> {
-        self.secure.set(&secret_name(self.second, name), value).map_err(secure_failed)
+        self.secure.set(name, value).map_err(secure_failed)
     }
     pub(crate) fn remove_secret(&self, name: &str) -> Result<()> {
-        self.secure.remove(&secret_name(self.second, name)).map_err(secure_failed)
+        self.secure.remove(name).map_err(secure_failed)
     }
     fn open_db(&self) -> Result<Connection> {
         let path = self.dir.join(DB_FILE);
@@ -361,10 +316,11 @@ impl Client {
     }
     /// Makes this client a member of an account. Secrets are stored first: a crash leaves an unused
     /// secret, never a membership without one.
-    pub(crate) fn become_member(&self, me: Me, state: impl FnOnce(&Transaction) -> Result<Keyring>) -> Result<()> {
+    pub(crate) fn become_member(&self, me: Me, ended_all: bool, state: impl FnOnce(&Transaction) -> Result<Keyring>) -> Result<()> {
         let old = self.member();
-        // Changes the server lost are as good as never sent. An agent sees too little to tell.
-        let lost = self.phase() == Phase::LogChanged && !me.is_agent();
+        if old.as_ref().is_some_and(|old| old.account != me.account) {
+            return Err(ClientError::NotAllowed("this device still holds the records of another account; sign out first".into()));
+        }
         // The old secrets stay until the new membership is stored, so a crash leaves one of the two whole.
         let second = old.is_some() && self.with_db(|db| Ok(db::meta(db, "second")?.is_none()))?;
         let [principal_name, key_name] = secret_names(second);
@@ -373,31 +329,33 @@ impl Client {
             self.set_secret(key_name, &*Zeroizing::new(k.to_bytes()))?;
         }
         let ring = self.transact(|tx| {
-            match old.filter(|old| old.account == me.account) {
+            match old {
                 Some(old) => {
-                    // What this device has not sent moves over. `bring_over` writes it again.
+                    // Everything this device can read stays, until the server is proven to hold it:
+                    // `bring_over` compares, and writes again what is missing. An agent may be granted less
+                    // than before, so it takes only what it has not sent.
                     tx.execute(
-                        "INSERT INTO carried (record, version_id, branch, previous, json)
-                         SELECT record, version_id, branch, json ->> '$.envelope.previous', json FROM versions
-                         WHERE (seq IS NULL OR (?1 AND problem IS NULL)) AND branch IN (0, 1) AND json IS NOT NULL ORDER BY n",
-                        [lost],
+                        "INSERT INTO carried (record, version_id, branch, previous, json, made, own)
+                         SELECT record, version_id, branch, json ->> '$.envelope.previous', json, made, ?2 OR author = ?3 FROM versions
+                         WHERE (seq IS NULL OR (?1 AND problem IS NULL)) AND branch IN (0, 1) AND json IS NOT NULL
+                           AND version_id NOT IN (SELECT version_id FROM carried) ORDER BY n",
+                        params![!me.is_agent(), ended_all, old.principal],
                     )?;
-                    let sql = if lost { "UPDATE blobs SET todo = 1 WHERE todo = 0" } else { "DELETE FROM blobs WHERE todo = 0" };
-                    tx.execute(sql, [])?;
-                    // The log must still hold what this device saw, unless the user was told that it does not.
-                    let (seq, hash) = db::head(tx)?;
-                    let seen = format!("{seq} {hash}");
-                    db::set_meta(tx, "seen", (!lost && !me.is_agent() && seq > 0).then_some(seen.as_str()))?;
-                    tx.execute("DELETE FROM meta WHERE k = 'former'", [])?;
-                    db::set_meta(tx, "former", Some(&old.principal))?;
+                    if me.is_agent() {
+                        tx.execute("DELETE FROM blobs WHERE todo = 0", [])?;
+                    }
+                    // Deleted for good stays deleted, whatever a restored server shows.
+                    tx.execute("INSERT OR IGNORE INTO deleted_before (record, collection, author) SELECT record, collection, author FROM tombstones", [])?;
+                    tx.execute("UPDATE deleted_before SET author = NULL WHERE ?1 OR author = ?2", params![ended_all, old.principal])?;
+                    tx.execute("DELETE FROM carried WHERE record IN (SELECT record FROM deleted_before)", [])?;
                 }
                 // Nothing from another account may remain.
-                None => tx.execute_batch("DELETE FROM carried; DELETE FROM blobs; DELETE FROM meta WHERE k IN ('former', 'seen');")?,
+                None => tx.execute_batch("DELETE FROM carried; DELETE FROM blobs; DELETE FROM import_skips; DELETE FROM deleted_before; DELETE FROM chat_seen; DELETE FROM chat_messages; DELETE FROM chats; DELETE FROM meta WHERE k = 'generation';")?,
             }
             tx.execute_batch(
                 "DELETE FROM certs; DELETE FROM revocations; DELETE FROM wraps; DELETE FROM versions; DELETE FROM records;
-                 DELETE FROM chain; DELETE FROM manifests; DELETE FROM tombstones; DELETE FROM purged;
-                 DELETE FROM meta WHERE k NOT IN ('server_url', 'name', 'former', 'seen', 'move', 'old_account');",
+                 DELETE FROM chain; DELETE FROM authors; DELETE FROM manifests; DELETE FROM tombstones; DELETE FROM erased; DELETE FROM purged;
+                 DELETE FROM meta WHERE k NOT IN ('server_url', 'name', 'generation');",
             )?;
             let kind = if me.is_agent() { "agent" } else { "device" };
             for (k, v) in [("account", me.account.as_str()), ("principal", &me.principal), ("account_sign_public", &me.account_sign_public), ("kind", kind)] {
@@ -435,17 +393,13 @@ impl Client {
     pub fn state(&self) -> State {
         match self.member() {
             // It connects again, and the user has not compared the words yet.
-            Some(me) if me.is_agent() && self.phase() != Phase::Open && self.has_approval() => return State::Unconfirmed,
-            Some(me) if me.confirmed => return State::Ready,
-            Some(_) => return State::Unconfirmed,
-            None => {}
-        }
-        match self.session() {
-            Ok(Some(s)) if s.principal.is_none() && s.expires_at > now() => State::SignedInLocked,
-            _ => State::NoAccount,
+            Some(me) if me.is_agent() && self.phase() != Phase::Open && self.has_approval() => State::Unconfirmed,
+            Some(me) if me.confirmed => State::Ready,
+            Some(_) => State::Unconfirmed,
+            None => State::NoAccount,
         }
     }
-    /// Whether the account is frozen, being deleted, or closed to this device, as last heard.
+    /// Whether the account is being deleted, or closed to this device, as last heard.
     pub fn phase(&self) -> Phase {
         read(&self.phase)
     }
@@ -471,7 +425,7 @@ impl Client {
                 }
                 Ok(value)
             }
-            Err(Refusal { error, phase }) => {
+            Err(Refusal { error, phase, .. }) => {
                 if let Some(phase) = phase {
                     self.set_phase(phase)?;
                 }
@@ -488,23 +442,18 @@ impl Client {
     }
     pub fn status(&self) -> Result<Status> {
         let ready = self.state() == State::Ready;
-        let me = if ready { self.principals()?.into_iter().find(|p| p.is_this_device) } else { None };
+        let me = self.member().filter(|_| ready).map(|me| self.with_db(|db| Ok(db::cert(db, &me.principal)?.map(|c| Ok::<_, ClientError>(info(c, &active_ids(db)?)))))).transpose()?.flatten().transpose()?;
         Ok(Status { state: self.state(), server_url: self.server_url(), name: read(&self.name), me, sync: self.sync_status() })
     }
-    /// Devices with access and all agents, also those whose access has ended, as last synced.
-    pub fn principals(&self) -> Result<Vec<PrincipalInfo>> {
-        let me = self.me()?;
-        let (certs, active) = self.members()?;
-        let listed = |c: &PrincipalCert| c.kind == PrincipalKind::Agent || (c.kind == PrincipalKind::Device && active.contains(&c.principal));
-        Ok(certs.into_iter().filter(listed).map(|c| info(&me, c, &active)).collect())
-    }
-    /// Every device and agent there ever was, oldest first, and the IDs of those with access.
-    pub(crate) fn members(&self) -> Result<(Vec<PrincipalCert>, HashSet<String>)> {
-        let (mut certs, active) = self.with_db(|db| Ok((db::certs(db)?, db::active(db, now())?)))?;
-        let active: HashSet<String> = active.into_iter().map(|c| c.principal).collect();
-        certs.retain(|c| c.kind != PrincipalKind::Recovery);
-        certs.sort_by_key(|c| c.issued_at);
-        Ok((certs, active))
+    /// Also those whose access has ended, as last synced. Oldest first.
+    pub fn agents(&self) -> Result<Vec<Agent>> {
+        self.reader(|db| {
+            let mut certs = db::certs(db)?;
+            certs.retain(|c| c.kind == PrincipalKind::Agent);
+            certs.sort_by_key(|c| c.issued_at);
+            let active = active_ids(db)?;
+            Ok(certs.into_iter().map(|c| info(c, &active)).collect())
+        })
     }
 
     // ---- sessions and requests ----
@@ -520,6 +469,16 @@ impl Client {
         self.set_secret("session", &json)
     }
     pub(crate) async fn key_login(&self, principal: &str, secret: &PrincipalSecret) -> std::result::Result<Session, Refusal> {
+        // A busy server has used up the challenge.
+        for wait in [500, 1500] {
+            match self.key_login_once(principal, secret).await {
+                Err(Refusal { busy: true, .. }) => tokio::time::sleep(std::time::Duration::from_millis(wait)).await,
+                r => return r,
+            }
+        }
+        self.key_login_once(principal, secret).await
+    }
+    async fn key_login_once(&self, principal: &str, secret: &PrincipalSecret) -> std::result::Result<Session, Refusal> {
         let api = self.api()?;
         let challenge: Challenge = api.json(Call::new(Method::POST, "/auth/challenge"), None::<&()>).await?;
         let signature = secret.sign_challenge(&challenge.challenge).map_err(|_| ClientError::Integrity("the sign-in challenge is malformed".into()))?;
@@ -585,5 +544,29 @@ mod tests {
         assert_eq!(clean_name("Clau\u{200b}de\u{202e}gpj\u{2066}\u{feff}\u{e0041}"), "Claudegpj");
         assert_eq!(shown_name("\u{200b}\u{3164}"), "Unnamed");
         assert!(clean_name(&"é".repeat(500)).len() <= 200);
+    }
+
+    /// Signing in checks it too. Here it protects what is on the device, whoever calls.
+    #[test]
+    fn a_device_never_moves_into_another_account() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = Config { data_dir: dir.path().into(), server_url: Some("https://x.example".into()), name: None };
+        let client = Client::open(config, Arc::new(crate::MemorySecureStore::default())).unwrap();
+        let join = |account: &str| {
+            let me = Me {
+                account: account.into(),
+                principal: new_id(),
+                kind: PrincipalKind::Device,
+                account_sign_public: "key".into(),
+                secret: anamnesis_crypto::PrincipalSecret::generate(),
+                account_key: Some(anamnesis_crypto::AccountKey::generate()),
+                confirmed: true,
+            };
+            client.become_member(me, false, |_| Ok(Keyring::default()))
+        };
+        join("one").unwrap();
+        assert!(matches!(join("two"), Err(ClientError::NotAllowed(_))));
+        assert_eq!(client.member().unwrap().account, "one");
+        join("one").unwrap();
     }
 }

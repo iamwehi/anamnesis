@@ -146,6 +146,8 @@ impl From<ClientError> for Failure {
         match e {
             ClientError::Offline => Failure::new(5, "offline", "the server cannot be reached").hint("reading still works from the local copy; run `anamnesis sync` when the connection is back"),
             ClientError::SignedOut => Failure::new(3, "not_connected", "this agent is not connected, or its access has ended").hint("ask the user whether to connect again with `anamnesis connect`"),
+            // The passkey kinds are for phones; an agent never gets them.
+            ClientError::PasskeyNeeded | ClientError::PasskeyUnsuitable | ClientError::OthersMustSignOut(_) | ClientError::ServerRestored => Failure::new(3, "not_allowed", "this is not allowed").hint("only the user can do this, in the app"),
             ClientError::NotAllowed(reason) => Failure::new(3, "not_allowed", "this is not allowed").reported(reason).hint("run `anamnesis status` to see what the user granted; only they can change it, in the app"),
             ClientError::Rules(violations) => {
                 let line = |v: &anamnesis_core::rules::Violation| {
@@ -174,14 +176,12 @@ type R<T> = Result<T, Failure>;
 fn closed(phase: Phase) -> Option<Failure> {
     Some(match phase {
         Phase::Open => return None,
-        Phase::AccessEnded => Failure::new(3, "access_ended", "this agent's access has ended. The local copy can still be read, and proposals that were not uploaded are kept")
+        Phase::AccessEnded => Failure::new(3, "access_ended", "this agent's access has ended: the user ended it, signed out everywhere else, or its time ran out. The local copy can still be read, and proposals that were not uploaded are kept")
             .hint("ask the user whether to connect again. If they agree, run `anamnesis connect --no-wait`; do not run `anamnesis disconnect`, because that erases the proposals"),
-        Phase::Frozen => Failure::new(3, "account_frozen", "the user's account is frozen, which stops all changes. The local copy can still be read, and proposals that were not uploaded are kept")
-            .hint("tell the user. If they did not freeze it themselves, they should open the app at once. Run `anamnesis sync` when they say that it is open again"),
         Phase::Closing { erase_at } => {
             let message = format!("the user's account is being deleted. The server will erase it at {}. The local copy stays readable", time(erase_at));
             Failure::new(3, "account_closing", message)
-                .hint("tell the user, with the date. If they did not ask for this, they can cancel it in the app with their recovery words until then. Run `anamnesis sync` after that")
+                .hint("tell the user, with the date. If they did not ask for this, they can sign in to the app with their passkey before that date and choose Keep my account. Run `anamnesis sync` after that")
         }
         Phase::LogChanged => Failure::new(1, "log_changed", "the server no longer shows the history that this agent saw before, so nothing new was accepted. The server may have been restored from a backup or tampered with")
             .hint("stop and tell the user. Do not connect again by yourself: only if the user has checked the app and asks for it, run `anamnesis connect --no-wait`. Proposals that were not uploaded are kept"),
@@ -193,7 +193,7 @@ fn failed(client: &Client, e: ClientError) -> Failure {
     let caused = match phase {
         Phase::Open => false,
         Phase::LogChanged => matches!(e, ClientError::Integrity(_)),
-        Phase::AccessEnded | Phase::Frozen | Phase::Closing { .. } => matches!(e, ClientError::SignedOut | ClientError::NotAllowed(_)),
+        Phase::AccessEnded | Phase::Closing { .. } => matches!(e, ClientError::SignedOut | ClientError::NotAllowed(_)),
     };
     closed(phase).filter(|_| caused).unwrap_or_else(|| e.into())
 }
@@ -257,7 +257,7 @@ fn ready(dir: Option<PathBuf>) -> R<Arc<Client>> {
     match client.state() {
         State::Ready => Ok(client),
         State::Unconfirmed => Err(Failure::new(3, "not_confirmed", "the connection is not confirmed yet").hint(ASK_WORDS)),
-        State::NoAccount | State::SignedInLocked => Err(not_connected()),
+        State::NoAccount => Err(not_connected()),
     }
 }
 
@@ -444,8 +444,8 @@ async fn connect(dir: Option<PathBuf>, args: ConnectArgs, as_json: bool) -> R<Ou
             return Err(closed(phase).unwrap_or_else(|| Failure::new(1, "already_connected", "this agent is already connected").hint("run `anamnesis sync`; if access has ended since, it says how to go on")));
         }
         (State::Unconfirmed, _) => return Err(Failure::new(3, "not_confirmed", "the user already approved this agent").hint(ASK_WORDS)),
-        (State::NoAccount | State::SignedInLocked, _) if url.is_none() && !args.resume => return Err(first_time()),
-        (State::NoAccount | State::SignedInLocked, _) => false,
+        (State::NoAccount, _) if url.is_none() && !args.resume => return Err(first_time()),
+        (State::NoAccount, _) => false,
     };
     let log_warning = (client.phase() == Phase::LogChanged).then_some(LOG_WARNING);
     if !args.resume {
@@ -488,7 +488,7 @@ async fn confirm(dir: Option<PathBuf>, words: &str) -> R<Output> {
     match client.state() {
         State::Unconfirmed => {}
         State::Ready => return Ok(Output::new("Already confirmed.").field("status", "connected")),
-        State::NoAccount | State::SignedInLocked => return Err(not_connected()),
+        State::NoAccount => return Err(not_connected()),
     }
     // The client's reasons are not passed on: nothing here may help to guess the words.
     client.confirm_connection(words).await.map_err(|e| match e {
@@ -522,7 +522,7 @@ fn status(dir: Option<PathBuf>) -> R<Output> {
             Some(f) => (f.name, format!("Attention: {}.\nnext: {}", f.message, f.hint.as_deref().unwrap_or(""))),
         },
         State::Unconfirmed => ("approved_not_confirmed", format!("Approved, but not confirmed. {ASK_WORDS}")),
-        State::NoAccount | State::SignedInLocked => ("not_connected", "Not connected.".to_string()),
+        State::NoAccount => ("not_connected", "Not connected.".to_string()),
     };
     let expires = s.me.as_ref().and_then(|m| m.expires_at).map(time);
     let synced = s.sync.last_synced.map(time);

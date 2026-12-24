@@ -3,7 +3,7 @@ use crate::config::{MAX_DOCUMENT_BYTES, MAX_FILE_BYTES, MAX_FILES, MAX_PAGES, PA
 use crate::extract::{self, *};
 use crate::model::{ChatRequest, Image, Model, Page, Task};
 use crate::text::{self, DayPart, Text, UNREADABLE, cited};
-use crate::{layer, AiError, DocumentInfo, DraftRecord, InputFile, Result, ScanResult, dates};
+use crate::{backing, whose, layer, AiError, DocumentInfo, DraftRecord, InputFile, Result, ScanResult, dates};
 use anamnesis_core::model::*;
 use anamnesis_core::rules::needs_exact_start;
 use futures_util::{StreamExt, TryStreamExt, stream};
@@ -249,6 +249,24 @@ impl Builder<'_> {
         })
     }
 
+    /// A mark on the line of the value: the next line can be a test that was not listed.
+    fn printed_flag_at(&self, mark: &str, within: &[Range<usize>], value: &Range<usize>) -> bool {
+        let line = self.line(value.start);
+        let spans: Vec<_> = within.iter().map(|w| w.start.max(line.start)..w.end.min(line.end)).filter(|w| w.start < w.end).collect();
+        let norm = self.text.norm();
+        let fits = |at: &Range<usize>| {
+            let before = norm[line.start..at.start].trim_end().rsplit(' ').next().unwrap_or("");
+            let after = norm[at.end..line.end].trim_start();
+            let single = at.len() == 1 && norm[at.clone()].starts_with(char::is_alphabetic);
+            // "a" can be an article, and "normal 3.5-5.1" is a range.
+            !(single && self.text.original(at).chars().any(char::is_lowercase))
+                && !matches!(before, "not" | "non" | "no" | "tidak" | "bukan" | "không")
+                && !after.starts_with(|c: char| c.is_ascii_digit() || matches!(c, ':' | '<' | '>' | '≤' | '≥'))
+                && !["range", "value", "limit"].iter().any(|w| after.starts_with(w))
+        };
+        self.printed_alone(mark, &spans) && spans.iter().flat_map(|w| self.text.find(mark, w)).all(|at| fits(&at))
+    }
+
     /// One exact amount. The words around it must not say that it is something else.
     fn amount(&mut self, quote: Option<&str>, within: &[Range<usize>], what: &str, role: Role, notes: &mut Vec<String>) -> Option<Quantity> {
         let place = self.place(quote, within, what)?;
@@ -361,7 +379,7 @@ fn build(document: &Document, x: Extraction) -> ScanResult {
 
     let mut notes = vec![];
     let visit = b.date(x.visit.as_ref(), "Date of the visit", &mut notes).map(|happened_at| {
-        let mode = if x.visit_was_hospital_stay { VisitMode::HospitalStay } else { VisitMode::InPerson };
+        let mode = if x.visit_was_hospital_stay && contains_any(text.norm(), HOSPITAL_STAY) { VisitMode::HospitalStay } else { VisitMode::InPerson };
         let provider = clinician.clone().or(clinic.clone());
         b.push(Body::Visit { value: Visit { happened_at, provider, mode, ended_at: None, reasons: vec![], summary: None, diagnoses: vec![] } }, notes)
     });
@@ -375,12 +393,31 @@ fn build(document: &Document, x: Extraction) -> ScanResult {
             continue;
         };
         let mut notes = disguise(&name);
-        if c.state != ConditionStatus::RuledOut && negated(&text, at.start) {
-            notes.push("The document may be saying that you do not have this. Check the wording.".to_string());
+        notes.extend(someone_else(&text, &at));
+        let status = if backing::condition(&text, &name, c.state) {
+            // Another sentence may take it back, and no rule finds every such page.
+            let said = match c.state {
+                ConditionStatus::RuledOut => Some("was ruled out"),
+                ConditionStatus::Resolved => Some("is over"),
+                ConditionStatus::InRemission => Some("is in remission"),
+                ConditionStatus::Active | ConditionStatus::Suspected | ConditionStatus::Unknown => None,
+            };
+            notes.extend(said.map(|s| format!("The document seems to say that this {s}. Check it on the page.")));
+            c.state
+        } else {
+            notes.push("The document does not clearly say that this is over or was ruled out. Its status is not known: set it yourself.".to_string());
+            ConditionStatus::Unknown
+        };
+        if matches!(c.state, ConditionStatus::Active | ConditionStatus::Suspected) {
+            if negated(&text, at.start) {
+                notes.push("The document may be saying that you do not have this. Check the wording.".to_string());
+            } else if backing::over(&text, &name) {
+                notes.push("The document may be saying that this is over or was ruled out. Check the wording.".to_string());
+            }
         }
         let name = b.term(name);
         let body_site = b.quote_term(c.body_site.as_deref(), &all, "Body site of a condition");
-        let value = Condition { name, status: c.state, began: None, ended: None, body_site, diagnosed_in: visit.clone() };
+        let value = Condition { name, status, began: None, ended: None, body_site, diagnosed_in: visit.clone() };
         let id = b.push(Body::Condition { value }, notes);
         conditions.push((Text::new(&c.name).norm().to_string(), id));
     }
@@ -399,6 +436,7 @@ fn build(document: &Document, x: Extraction) -> ScanResult {
             continue;
         };
         let mut notes = disguise(&name);
+        notes.extend(someone_else(&text, &at));
         if negated(&text, at.start) {
             notes.push("The document may be saying that this was not given. Check the wording.".to_string());
         }
@@ -414,6 +452,7 @@ fn build(document: &Document, x: Extraction) -> ScanResult {
             continue;
         };
         let mut notes = disguise(&name);
+        notes.extend(someone_else(&text, &at));
         if negated(&text, at.start) {
             notes.push("The document may be saying that this was not done. Check the wording.".to_string());
         }
@@ -427,7 +466,8 @@ fn build(document: &Document, x: Extraction) -> ScanResult {
         let Some(words) = b.quote_term(Some(&r.text), &all, "A recommendation") else { continue };
         let mut notes = vec![];
         let due = b.date(r.due.as_ref(), "Date of a recommendation", &mut notes);
-        recommendation(&mut b, r.kind, words, due, notes, &clinician, &visit);
+        let kind = if warns(&words.text) { RecommendationKind::ReturnIf } else { r.kind };
+        recommendation(&mut b, kind, words, due, notes, &clinician, &visit);
     }
 
     let kind = if KINDS.contains(&x.kind.as_str()) { x.kind } else { "other".into() };
@@ -444,6 +484,20 @@ fn build(document: &Document, x: Extraction) -> ScanResult {
     }
 }
 
+const HOSPITAL_STAY: &[&str] = &[
+    "admitted", "admission", "discharged", "discharge", "inpatient", "in-patient", "ward", "rawat inap", "opname", "bangsal", "nhập viện", "xuất viện", "nội trú", "hospitalización", "ingreso", "alta médica",
+];
+
+/// "Come back if ...": such words are shown word for word later, so they must not be filed as something else.
+fn warns(words: &str) -> bool {
+    let norm = Text::new(words).norm().to_string();
+    contains_any(&norm, &["if", "should", "jika", "bila", "apabila", "nếu", "khi", "si"])
+        && contains_any(&norm, &[
+            "return to hospital", "return to the hospital", "return to the clinic", "return immediately", "come back", "seek medical", "seek help", "seek urgent", "emergency", "call an ambulance", "segera kembali", "kembali ke",
+            "segera ke", "igd", "ugd", "quay lại", "đến bệnh viện", "cấp cứu", "tái khám ngay", "vuelva", "acuda", "urgencias",
+        ])
+}
+
 fn is_language(code: &str) -> bool {
     let mut parts = code.split('-');
     parts.next().is_some_and(|p| (2..=3).contains(&p.len()) && p.bytes().all(|b| b.is_ascii_alphabetic()))
@@ -452,6 +506,11 @@ fn is_language(code: &str) -> bool {
 
 fn missing(what: &str) -> String {
     format!("A {what} was suggested that is not in the document, so it was left out.")
+}
+
+/// Words about a relative can end up as the patient's own.
+fn someone_else(text: &Text, at: &Range<usize>) -> Option<String> {
+    whose::others(text, at).then(|| "The document may be writing about someone else here, such as a relative. Check the wording.".to_string())
 }
 
 /// Letters of two alphabets in one word: a different name that looks the same, or a poor reading.
@@ -476,8 +535,12 @@ fn negated(text: &Text, at: usize) -> bool {
     near.iter().any(|w| matches!(w.trim_matches(','), "no" | "not" | "denies" | "denied" | "without" | "negative" | "nil" | "excluded" | "tidak" | "tanpa" | "không" | "sin" | "niega" | "ไม่มี"))
 }
 
-const MENTIONS_ALLERGY: &[&str] = &["allerg", "alergi", "alérgi", "dị ứng", "แพ้", "nkda", "nka"];
-const DENIES: &[&str] = &["no", "not", "nil", "none", "denies", "denied", "without", "nkda", "nka", "tidak", "tanpa", "không", "sin", "niega", "ninguna", "wala", "ไม่"];
+const SEVERITY: &[(Severity, &[&str])] = &[
+    (Severity::Mild, &["mild", "ringan", "nhẹ", "leve"]),
+    (Severity::Moderate, &["moderate", "sedang", "vừa", "moderado", "moderada"]),
+    (Severity::Severe, &["severe", "serious", "berat", "nặng", "grave", "severo", "severa"]),
+    (Severity::LifeThreatening, &["life-threatening", "life threatening", "anaphylaxis", "anaphylactic", "anafilaksis", "anafilaxia", "phản vệ"]),
+];
 
 fn allergies(b: &mut Builder, x: &Extraction, issued: Option<&FuzzyDate>) {
     let all = b.all();
@@ -489,27 +552,28 @@ fn allergies(b: &mut Builder, x: &Extraction, issued: Option<&FuzzyDate>) {
             continue;
         };
         let mut notes = disguise(&name);
+        notes.extend(someone_else(b.text, &at));
         if negated(b.text, at.start) {
             notes.push("The document may be saying that you do not have this allergy. Check the wording.".to_string());
         }
         let reaction = b.quote_term(a.reaction.as_deref(), &within, "Reaction to an allergy");
         // The model may sort, but a word on the same line has to back it up. Otherwise the cautious value stays.
-        let says = |words: &[&str]| b.line_has(at.start, words);
-        let severity = match a.severity {
-            Severity::Mild if says(&["mild", "ringan", "nhẹ", "leve"]) => Severity::Mild,
-            Severity::Moderate if says(&["moderate", "sedang", "vừa", "moderado", "moderada"]) => Severity::Moderate,
-            Severity::Severe if says(&["severe", "serious", "berat", "nặng", "grave", "severo", "severa"]) => Severity::Severe,
-            Severity::LifeThreatening if says(&["life-threatening", "life threatening", "anaphylaxis", "anaphylactic", "anafilaksis", "anafilaxia", "phản vệ"]) => Severity::LifeThreatening,
-            _ => Severity::Unknown,
-        };
+        let line = b.line(at.start);
+        let region = within.iter().find(|w| w.start <= at.start && at.end <= w.end).unwrap_or(&line);
+        let span = region.start.max(line.start)..region.end.min(line.end);
+        let says = |words: &[&str]| backing::said_of_patient(b.text, &span, words, false);
+        let certain = |words: &[&str]| backing::said_of_patient(b.text, &span, words, true);
+        // Two degrees on one line: the other one may belong to a substance that was not listed.
+        let degrees: Vec<Severity> = SEVERITY.iter().filter(|(_, words)| b.line_has(at.start, words)).map(|(s, _)| *s).collect();
+        let severity = SEVERITY.iter().find(|(s, words)| *s == a.severity && degrees == [*s] && says(words)).map_or(Severity::Unknown, |(s, _)| *s);
         let kind = match a.kind {
             ReactionKind::Intolerance if says(&["intolerance", "intolerant", "intoleransi", "intolerancia"]) => ReactionKind::Intolerance,
             ReactionKind::SideEffect if says(&["side effect", "side effects", "adverse effect", "efek samping", "tác dụng phụ", "efecto secundario"]) => ReactionKind::SideEffect,
             _ => ReactionKind::Allergy,
         };
         let certainty = match a.certainty {
-            Stated::Confirmed if says(&["confirmed", "proven", "terbukti", "confirmado", "confirmada"]) => Certainty::Confirmed,
-            Stated::Suspected if says(&["suspected", "possible", "probable", "query", "diduga", "nghi ngờ", "sospecha"]) => Certainty::Suspected,
+            Stated::Confirmed if certain(&["confirmed", "proven", "terbukti", "confirmado", "confirmada"]) => Certainty::Confirmed,
+            Stated::Suspected if certain(&["suspected", "possible", "probable", "query", "diduga", "nghi ngờ", "sospecha"]) => Certainty::Suspected,
             _ => {
                 notes.push("The document does not say how certain this allergy is.".to_string());
                 Certainty::Unknown
@@ -523,12 +587,13 @@ fn allergies(b: &mut Builder, x: &Extraction, issued: Option<&FuzzyDate>) {
     {
         // "None known" is a strong claim, so the quotation itself must deny allergies.
         let norm = Text::new(&words).norm().to_string();
-        if !MENTIONS_ALLERGY.iter().any(|w| norm.contains(w)) || !contains_any(&norm, DENIES) {
+        let places = b.text.find(&words, &b.text.whole());
+        if places.is_empty() || !places.iter().all(|at| backing::no_allergies(b.text, at)) {
             b.unreadable.push("A statement about allergies was suggested, but the document's words do not say it, so it was left out.".into());
             return;
         }
         let mut notes = vec![format!("The document says {}.", cited(&words))];
-        let mentions = |text: &str| text.matches("allerg").count() + text.matches("alergi").count();
+        let mentions = |text: &str| text.matches("allerg").count() + text.matches("alergi").count() + text.matches("dị ứng").count();
         if mentions(b.text.norm()) > mentions(&norm) {
             notes.push("It mentions allergies elsewhere too. Read those parts before you accept this.".into());
         }
@@ -565,7 +630,7 @@ fn results(b: &mut Builder, x: &Extraction, issued: &Option<FuzzyDate>, lab: &Op
         let value = b.result_value(r.unit.as_deref(), &within, &name_at, &at, &format!("Unit of {}", cited(&test)), &mut notes);
         let reference_range = b.quote(r.reference_range.as_deref(), &within, &format!("Reference range of {}", cited(&test)));
         // Only a mark that the lab printed; never our own judgement.
-        let flag = r.flag.as_deref().filter(|f| b.printed_alone(f, &within)).and_then(printed_flag);
+        let flag = r.flag.as_deref().filter(|f| b.printed_flag_at(f, &within, &at)).and_then(printed_flag);
         let value = LabResult {
             test: b.term(test), value, reference_range, flag, taken_at: taken_at.clone(), reported_at: issued.clone(),
             lab: lab.clone(), method: None, panel: None, visit: None,
@@ -666,6 +731,11 @@ fn medicine(b: &mut Builder, m: &Medicine, within: &[Range<usize>], cx: &Context
         b.unreadable.push(format!("Instructions for {shown}: the reading did not match the document, so it was left out."));
     }
 
+    if m.action == Action::Stop && !backing::stops(b.text, &name) {
+        // Neither a stop nor a start is safe to suggest.
+        b.unreadable.push(format!("It is not clear whether the document says to stop {shown}, so nothing was added for it. Read that part yourself."));
+        return;
+    }
     if m.action == Action::Stop {
         // The course it ends is not in this document, so this cannot be a regimen.
         let Some(text) = instructions else {
@@ -678,8 +748,9 @@ fn medicine(b: &mut Builder, m: &Medicine, within: &[Range<usize>], cx: &Context
     }
 
     const AGAINST: &[&str] = &[
-        "stop", "stopped", "discontinue", "discontinued", "do not take", "don't take", "avoid", "hentikan", "jangan", "ngừng", "ngưng", "không dùng", "suspender", "no tomar", "หยุด",
+        "stop", "stopped", "discontinue", "discontinued", "do not take", "don't take", "avoid", "hentikan", "dihentikan", "berhenti", "jangan", "đừng", "dừng", "ngừng", "ngưng", "không dùng", "suspender", "no tomar", "หยุด",
     ];
+    notes.extend(someone_else(b.text, &(name_at..name_at + Text::new(&name).norm().len())));
     if negated(b.text, name_at) || b.line_has(name_at, AGAINST) {
         notes.push("The document may be telling you to stop or not take this medicine. Check the wording.".to_string());
     }
@@ -693,7 +764,7 @@ fn medicine(b: &mut Builder, m: &Medicine, within: &[Range<usize>], cx: &Context
     let product = Product {
         brand: brand.map(|t| b.term(t)),
         ingredients: ingredient.iter().map(|_| Ingredient { name: named.clone(), strength: strength.clone() }).collect(),
-        form: m.form, country: None, category: ProductCategory::Unknown,
+        form: form(b.text, m.form, within), country: None, category: ProductCategory::Unknown,
     };
     if ingredient.is_none()
         && let Some(s) = &strength
@@ -716,7 +787,7 @@ fn medicine(b: &mut Builder, m: &Medicine, within: &[Range<usize>], cx: &Context
             None
         }
         _ if m.dose.is_none() => {
-            b.unreadable.push(format!("{what}: not written in the document."));
+            b.unreadable.push(format!("{what}: none was found. Check the document."));
             None
         }
         _ => b.amount(m.dose.as_deref(), within, &what, Role::Dose, &mut notes),
@@ -742,6 +813,37 @@ fn medicine(b: &mut Builder, m: &Medicine, within: &[Range<usize>], cx: &Context
         notes.push("No start date is written; the date of the document is used.".to_string());
     }
     b.push(Body::Regimen { value: regimen }, notes);
+}
+
+/// Kept only if a word for it is there.
+fn form(text: &Text, form: ProductForm, within: &[Range<usize>]) -> ProductForm {
+    let words: &[&str] = match form {
+        ProductForm::Tablet => &["tablet", "tablets", "tab", "tabs", "caplet", "pill", "pills", "viên", "viên nén", "comprimido", "comprimidos", "เม็ด"],
+        ProductForm::Capsule => &["capsule", "capsules", "cap", "caps", "kapsul", "viên nang", "cápsula", "cápsulas"],
+        ProductForm::Liquid => &["liquid", "syrup", "solution", "suspension", "oral drops", "sirup", "sirop", "suspensi", "ml", "siro", "jarabe"],
+        ProductForm::Injection => &["injection", "injections", "injectable", "inj", "pen", "ampoule", "vial", "injeksi", "suntik", "suntikan", "tiêm", "inyección"],
+        ProductForm::Cream => &["cream", "ointment", "gel", "lotion", "krim", "salep", "kem", "thuốc mỡ", "crema", "pomada"],
+        ProductForm::Inhaler => &["inhaler", "puff", "puffs", "inhalation", "inhalasi", "hirup", "hít", "xịt", "inhalador"],
+        ProductForm::Drops => &["drop", "drops", "tetes", "giọt", "nhỏ mắt", "gotas"],
+        ProductForm::Patch => &["patch", "patches", "plester", "koyo", "miếng dán", "parche"],
+        ProductForm::Other => &[],
+    };
+    if within.iter().any(|w| words.iter().any(|x| !text.find(x, w).is_empty())) { form } else { ProductForm::Other }
+}
+
+const AS_NEEDED: &[&str] = &[
+    "as needed", "as required", "when needed", "when required", "if needed", "if required", "if necessary", "when necessary", "prn", "p.r.n", "sos", "bila perlu", "jika perlu", "kalau perlu", "bila diperlukan", "jika diperlukan",
+    "khi cần", "nếu cần", "khi đau", "si es necesario", "cuando sea necesario", "si precisa",
+];
+const ONE_DOSE: &[&str] = &["once", "one time", "one-time", "single dose", "one dose", "stat", "satu kali", "sekali", "dosis tunggal", "một lần", "liều duy nhất", "liều đơn", "una vez", "dosis única"];
+const EVERY: &[&str] = &["every", "each", "per", "tiap", "setiap", "mỗi", "cách", "cada", "bawat"];
+
+/// "every 8 hours", "q8h" or "8 hourly", but not "for 8 hours".
+fn repeats(before: &str, quote: &str) -> bool {
+    let words: Vec<&str> = std::iter::once(before).chain(quote.split_whitespace()).collect();
+    let number = |w: &str| w.starts_with(|c: char| c.is_ascii_digit()) || text::first_number(w).is_some();
+    words.windows(2).any(|w| (EVERY.contains(&w[0]) && number(w[1])) || (number(w[0]) && w[1] == "hourly"))
+        || words.iter().any(|w| w.ends_with("-hourly") || (w.starts_with('q') && w[1..].starts_with(|c: char| c.is_ascii_digit())) || w.contains("ทุก"))
 }
 
 const HOUR: &[&str] = &["h", "hr", "hrs", "hour", "hours", "hourly", "jam", "giờ", "hora", "horas", "oras"];
@@ -796,8 +898,9 @@ fn contradicted(text: &Text, at: &Range<usize>, schedule: Repeat) -> bool {
         return true;
     }
     match schedule {
-        Repeat::Once => has(&["daily", "a day", "per day", "every day", "each day", "sehari", "harian", "mỗi ngày", "al día", "diario"]),
-        Repeat::EveryHours => !has(&["every", "each", "hourly", "tiap", "setiap", "mỗi", "cada", "bawat"]) && !quote.starts_with('q') && !quote.contains("ทุก"),
+        Repeat::Once => !contains_any(quote, ONE_DOSE) || has(&["night", "nightly", "morning", "evening", "bedtime", "malam", "pagi", "tối", "sáng", "every", "each", "tiap", "setiap", "mỗi"]) || has(&["daily", "a day", "per day", "every day", "each day", "sehari", "harian", "mỗi ngày", "al día", "diario"]),
+        Repeat::EveryHours => !repeats(before.last().copied().unwrap_or(""), quote),
+        Repeat::EveryDays => !has(&["other", "alternate", "alternating"]) && !repeats(before.last().copied().unwrap_or(""), quote),
         Repeat::Daily => {
             let with_before = text::times_per_day(&format!("{} {quote}", before.join(" ")));
             let last = before.last().copied().unwrap_or("");
@@ -833,7 +936,7 @@ fn schedule(b: &mut Builder, m: &Medicine, within: &[Range<usize>], name: &str, 
     let what = format!("How often to take {name}");
     match m.schedule {
         Repeat::NotStated => {
-            b.unreadable.push(format!("{what}: not written in the document."));
+            b.unreadable.push(format!("{what}: nothing was found. Check the document."));
             return None;
         }
         Repeat::Unreadable => {
@@ -856,12 +959,22 @@ fn schedule(b: &mut Builder, m: &Medicine, within: &[Range<usize>], name: &str, 
         b.unreadable.push(format!("{what}: the document mentions a weekly dose. Check the wording and set it yourself."));
         return None;
     }
+    let line = |at: usize| b.text.line_start(at)..b.text.line_end(at);
+    let lines: Vec<_> = place.iter().map(|p| line(p.start)).chain(within.first().map(|w| w.start.max(line(w.start).start)..w.end.min(line(w.start).end))).filter(|l| l.start < l.end).collect();
+    let when_needed = lines.iter().any(|l| backing::said(b.text, l, AS_NEEDED));
+    if m.schedule == Repeat::AsNeeded && !when_needed {
+        b.unreadable.push(format!("{what}: the document does not clearly say \"only when needed\". Check the wording and set it yourself."));
+        return None;
+    }
+    if m.schedule != Repeat::AsNeeded && when_needed {
+        notes.push("The document may say to take this only when needed. Check the wording.".to_string());
+    }
     let span = words.clone().unwrap_or_default();
     let mut times = text::clock_times(&span);
     times.sort();
     times.dedup();
     let kind = match m.schedule {
-        Repeat::Once => Some(ScheduleKind::Once { time: times.first().cloned() }),
+        Repeat::Once if place.is_some() => Some(ScheduleKind::Once { time: times.first().cloned() }),
         Repeat::Daily => daily(&span, times, notes),
         Repeat::EveryHours => hours_in(&span).map(|every| ScheduleKind::IntervalHours { every }),
         Repeat::EveryDays if text::has_word(&span, &["other", "alternate"]) => Some(ScheduleKind::IntervalDays { every: 2, times }),
@@ -892,7 +1005,7 @@ fn schedule(b: &mut Builder, m: &Medicine, within: &[Range<usize>], name: &str, 
             }
             Some(ScheduleKind::AsNeeded { condition: condition.or(words).unwrap_or_else(|| "as needed".into()), minimum_gap_hours, daily_maximum })
         }
-        Repeat::NotStated | Repeat::Unreadable => None,
+        Repeat::Once | Repeat::NotStated | Repeat::Unreadable => None,
     };
     let Some(kind) = kind else {
         b.unreadable.push(format!("{what}: {} could not be turned into a schedule. Set it yourself.", if span.is_empty() { "the wording".into() } else { cited(&span) }));

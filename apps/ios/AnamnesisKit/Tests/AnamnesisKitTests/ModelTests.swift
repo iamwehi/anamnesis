@@ -97,24 +97,26 @@ struct WebAuthnTests {
 
         let signed = try object(WebAuthn.assertion(id: Data([1]), clientData: Data(), authenticatorData: Data([2]), signature: Data([3]), user: Data([4]), attachment: "platform", prf: nil))
         #expect((signed["response"] as? [String: String])?["userHandle"] == "BA")
+        #expect(!WebAuthn.isFromAnotherDevice(#"{"authenticatorAttachment":"platform"}"#) && !WebAuthn.isFromAnotherDevice(""))
+        #expect(WebAuthn.isFromAnotherDevice(try WebAuthn.assertion(id: Data([1]), clientData: Data(), authenticatorData: Data(), signature: Data(), user: nil, attachment: "cross-platform", prf: nil)))
         #expect((signed["clientExtensionResults"] as? [String: Any])?.isEmpty == true)
     }
 
-    private func object(_ json: String) throws -> [String: Any] { try #require(try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any]) }
-}
-
-struct RecoveryWordTests {
-    @Test func checksTheRightPlaces() {
-        let recovery = RecoveryWords("alpha bravo  charlie\ndelta echo", asking: 3)
-        #expect(recovery.words.count == 5)
-        #expect(Set(recovery.asked).count == 3)
-        var answers = Dictionary(uniqueKeysWithValues: recovery.asked.map { ($0, " " + recovery.words[$0].uppercased() + " ") })
-        #expect(recovery.matches(answers))
-        answers[recovery.asked[0]] = "wrong"
-        #expect(!recovery.matches(answers))
-        #expect(!recovery.matches([:]))
-        #expect(!RecoveryWords("", asking: 3).matches([:]))
+    @Test(arguments: [DebugPasskeys.Kind.atCreation, .atSignIn, .never]) @MainActor func theDebugPasskeyComesInThreeKinds(_ kind: DebugPasskeys.Kind) async throws {
+        let options = #"{"challenge":"AQ","rp":{"id":"localhost"},"rpId":"localhost","user":{"id":"Bw","name":"x"},"extensions":{"prf":{"eval":{"first":"AQ"}}}}"#
+        let folder = FileManager.default.temporaryDirectory.appending(path: "passkey-" + UUID().uuidString, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let passkey = try DebugPasskeys(seed: "test", kind: kind, server: URL(string: "http://localhost:1")!, folder: folder)
+        func prf(_ json: String) throws -> [String: Any]? { (try object(json)["clientExtensionResults"] as? [String: Any])?["prf"] as? [String: Any] }
+        func first(_ json: String) throws -> String? { (try prf(json)?["results"] as? [String: Any])?["first"] as? String }
+        let made = try await passkey.register(optionsJSON: options), used = try await passkey.signIn(optionsJSON: options)
+        #expect(try prf(made)?["enabled"] as? Bool == (kind != .never))
+        #expect(try (first(made) != nil) == (kind == .atCreation))
+        #expect(try (first(used) != nil) == (kind != .never))
+        if kind == .atCreation { #expect(try first(made) == first(used)) }
     }
+
+    private func object(_ json: String) throws -> [String: Any] { try #require(try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any]) }
 }
 
 struct WritingTests {
@@ -159,12 +161,12 @@ struct WritingTests {
         #expect(Writing.tidied(regimen).dose != nil)
     }
 
-    @Test func aDoseWithoutAProductCannotBeLogged() {
-        var dose = PlannedDose(course: "c", regimen: "r", product: nil, name: "M", plannedFor: 0, approximate: false, dose: quantity("5"), state: .upcoming, intake: nil)
-        #expect(Writing.intake(dose, status: .taken, amount: dose.dose, at: .now) == nil)
-        dose.product = "p"
-        #expect(Writing.intake(dose, status: .skipped, amount: dose.dose, at: .now)?.amount == nil)
-        #expect(Writing.intake(dose, status: .taken, amount: nil, at: .now)?.amount == nil)
+    @Test func anUnknownStatusIsShownAndIsNeverTheStart() async throws {
+        let record = try #require(try await DemoCore().list(kind: .condition).first { $0.title == "Condition V" })
+        #expect(record.subtitle?.contains("Status unknown") == true)
+        #expect(ConditionStatus.choices.contains(.unknown))
+        guard case .condition(let typed) = RecordBody.blank(.condition) else { Issue.record("no form"); return }
+        #expect(typed.status == .active)
     }
 
     @Test func bloodPressureSharesOneContext() {
@@ -195,71 +197,6 @@ struct SymptomTests {
     }
 }
 
-struct ReminderTests {
-    private let now = date("2026-03-02T10:00")
-    private func dose(_ hours: Double, _ name: String = "Medicine A", state: DoseState = .upcoming) -> PlannedDose {
-        PlannedDose(course: "c", regimen: name, product: nil, name: name, plannedFor: now.addingTimeInterval(hours * 3600).timestamp, approximate: false, dose: quantity("5"), state: state, intake: nil)
-    }
-
-    @Test func namesAreHiddenUnlessAllowed() {
-        let input = ReminderPlan.Input(doses: [dose(1)])
-        let hidden = ReminderPlan.make(input, choices: ReminderChoices(doses: true), now: now, zone: zone)
-        #expect(!hidden.contains { ($0.title + $0.body).contains("Medicine A") })
-        let shown = ReminderPlan.make(input, choices: ReminderChoices(doses: true, showNames: true), now: now, zone: zone)
-        #expect(shown[0].body.contains("Medicine A"))
-    }
-
-    @Test func aLoggedCheckInIsNotAskedAgain() {
-        func checkIn(_ hours: Double, logged: Bool) -> CheckIn { CheckIn(symptom: "s", name: "Dizziness", plannedFor: now.addingTimeInterval(hours * 3600).timestamp, approximate: false, logged: logged) }
-        let plan = ReminderPlan.make(.init(checkIns: [checkIn(1, logged: true), checkIn(2, logged: false), checkIn(-1, logged: false)]), choices: ReminderChoices(checkIns: true), now: now, zone: zone)
-        #expect(plan.filter { $0.id.hasPrefix("checkin") }.map(\.date) == [now.addingTimeInterval(7200)])
-        #expect(!plan.contains { $0.body.contains("Dizziness") })
-    }
-
-    @Test func oneReminderForDosesAtTheSameTime() {
-        let plan = ReminderPlan.make(.init(doses: [dose(1, "A"), dose(1, "B"), dose(2, "A"), dose(-1), dose(3, state: .taken)]), choices: ReminderChoices(doses: true), now: now, zone: zone)
-        #expect(plan.filter { $0.id.hasPrefix("dose") }.count == 2)
-    }
-
-    @Test func staysWithinTheSystemLimitAndEndsWithAPrompt() {
-        let plan = ReminderPlan.make(.init(doses: (1...200).map { dose(Double($0)) }), choices: ReminderChoices(doses: true), now: now, zone: zone)
-        #expect(plan.count == 64)
-        #expect(plan.last?.id == "renew")
-        #expect(plan.map(\.date) == plan.map(\.date).sorted())
-        #expect(Set(plan.map(\.id)).count == 64)
-    }
-
-    @Test func nothingIsPlannedWhenTurnedOff() {
-        #expect(ReminderPlan.make(.init(doses: [dose(1)]), choices: ReminderChoices(appointments: true), now: now, zone: zone).isEmpty)
-    }
-
-    @Test func aVagueAppointmentGetsNoReminder() {
-        func appointment(_ planned: FuzzyDate) -> Record {
-            DemoContent.record(.appointment(value: Appointment(provider: nil, kind: .test, plannedFor: planned, status: .booked, reasons: [], preparation: [], questions: [], visit: nil, replaces: nil)), at: now)
-        }
-        let vague = appointment(FuzzyDate(start: "2026-03", end: nil, precision: .month, timeZone: nil))
-        let exact = appointment(FuzzyDate(start: "2026-03-05T09:00", end: nil, precision: .minute, timeZone: zone.identifier))
-        let choices = ReminderChoices(appointments: true)
-        #expect(ReminderPlan.make(.init(appointments: [vague]), choices: choices, now: now, zone: zone).isEmpty)
-        #expect(ReminderPlan.make(.init(appointments: [exact]), choices: choices, now: now, zone: zone).map(\.date) == [date("2026-03-04T09:00"), date("2026-03-05T07:00")])
-    }
-}
-
-struct ProposalPlanTests {
-    @Test func groupsLinkedProposalsInASafeOrder() {
-        let plan = ProposalPlan(ids: ["regimen", "other", "course", "product"], needs: ["regimen": ["course", "product", "a fact"]])
-        #expect(plan.groups.count == 2)
-        #expect(plan.groups[0].last == "regimen")
-        #expect(plan.groups[1] == ["other"])
-        #expect(plan.order(["regimen"]) == nil)
-        #expect(plan.order(["regimen", "course"]) == nil)
-        #expect(plan.order(["course"]) == ["course"])
-        #expect(plan.order(["regimen", "course", "product"])?.last == "regimen")
-    }
-
-    @Test func aLoopDoesNotHang() { #expect(ProposalPlan(ids: ["a", "b"], needs: ["a": ["b"], "b": ["a"]]).order(["a", "b"])?.count == 2) }
-}
-
 struct OtherModelTests {
     @Test func comparesFieldsBothWays() {
         let old = RecordBody.condition(value: Condition(name: Term("X"), status: .active, began: .day(.now), ended: nil, bodySite: nil, diagnosedIn: nil))
@@ -273,12 +210,6 @@ struct OtherModelTests {
         let body = RecordBody.regimen(value: Regimen(course: "c", change: .start, effectiveFrom: .unknown, product: nil, dose: nil, route: nil, schedule: nil, instructions: nil, reason: nil, becauseOf: [], decidedBy: .unknown, decidedIn: nil))
         #expect(RecordText(body).fields.first { $0.label == "Dose" }?.value == "Not known")
     }
-
-    @Test(arguments: [("health.example.org", "https://health.example.org"), ("https://a.example/x/", "https://a.example/x"), ("http://localhost:8080", "http://localhost:8080")])
-    func acceptsServerAddresses(_ text: String, _ url: String) { #expect(ServerAddress.parse(text)?.absoluteString == url) }
-
-    @Test(arguments: ["http://example.org", "https://me:pw@example.org", "ftp://example.org", "", "https://", "https://example.org?x=1"])
-    func refusesUnsafeServerAddresses(_ text: String) { #expect(ServerAddress.parse(text) == nil) }
 
     @Test func anAgentStartsWithTheLeastAccess() {
         var consent = AgentConsent()

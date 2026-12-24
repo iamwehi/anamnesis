@@ -89,7 +89,7 @@ pub fn check_id(id: &str) -> AppResult<()> {
     }
 }
 /// Only these. Otherwise a stolen device could fill the account with collections that no client
-/// knows, and a key replacement would have to carry them all.
+/// knows, and signing it out would have to carry them all.
 pub const COLLECTIONS: [&str; 3] = ["general", "sensitive", "wearable_raw"];
 pub fn valid_collection(name: &str) -> bool {
     COLLECTIONS.contains(&name)

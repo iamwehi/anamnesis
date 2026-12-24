@@ -54,6 +54,11 @@ public enum WebAuthn {
         return try credential(id: id, attachment: attachment, prf: prf, response: response)
     }
 
+    /// True when the passkey came from another phone, through the system's code to scan.
+    static func isFromAnotherDevice(_ credential: String) -> Bool {
+        (try? JSONSerialization.jsonObject(with: Data(credential.utf8)) as? [String: Any])?["authenticatorAttachment"] as? String == "cross-platform"
+    }
+
     private static func credential(id: Data, attachment: String, prf: PRF?, response: [String: Any]) throws -> String {
         var extensions: [String: Any] = [:]
         if let prf {

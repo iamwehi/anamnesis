@@ -3,6 +3,7 @@ use anamnesis_crypto::*;
 use anamnesis_protocol::*;
 use anamnesis_server::test_support::TestServer;
 use futures_util::future::join_all;
+use reqwest::Method;
 
 fn sorted(keys: &[WrappedKey]) -> Vec<String> {
     let mut keys: Vec<_> = keys.iter().map(|k| format!("{k:?}")).collect();
@@ -23,6 +24,10 @@ async fn setup_happens_once_and_is_served_back() {
     assert_eq!(
         (state.certs, state.revocations),
         (setup.certs.clone(), vec![])
+    );
+    assert_eq!(
+        (state.prf_wrap.as_ref(), state.passkeys),
+        (Some(&setup.prf_wrap), 1)
     );
     assert_eq!(state.manifest, setup.manifest);
     assert_eq!(sorted(&state.wrapped_keys), sorted(&setup.wrapped_keys));
@@ -59,7 +64,7 @@ async fn setup_refuses_what_clients_would_refuse() {
     .await;
     try_with(&|s| s.manifest.manifest.push(' '), 400, "bad_manifest").await;
     // Signed, but not the state after this set-up.
-    let extra_key = CollectionKey::generate().key_id();
+    let extra_key = Some(CollectionKey::generate().key_id());
     try_with(
         &|s| s.manifest = sign(&|m| m.account = id()),
         400,
@@ -130,11 +135,23 @@ async fn setup_refuses_what_clients_would_refuse() {
         "unknown_principal",
     )
     .await;
-    let wrap = PrfWrap {
-        credential_id: "AAAA".into(),
-        sealed: "A".repeat(100),
-    };
-    try_with(&|s| s.prf_wraps.push(wrap.clone()), 400, "unknown_passkey").await;
+    // The way back in must be there, for this very passkey.
+    try_with(
+        &|s| s.prf_wrap.credential_id = "AAAA".into(),
+        400,
+        "wrong_passkey",
+    )
+    .await;
+    try_with(&|s| s.prf_wrap.sealed.clear(), 400, "bad_length").await;
+    try_with(&|s| s.prf_wrap.sealed.truncate(100), 400, "bad_length").await;
+    let mut without = serde_json::to_value(&good).unwrap();
+    without["prf_wrap"].take();
+    let token = &account.passkey_token;
+    account
+        .http
+        .send(Method::PUT, "/account", token, Some(&without))
+        .await
+        .fails(400, "bad_json");
     // Certificates.
     let device = |change: &dyn Fn(&mut PrincipalCert)| {
         let mut body = cert(&account.id, &account.device, PrincipalKind::Device, vec![]);
@@ -156,6 +173,16 @@ async fn setup_refuses_what_clients_would_refuse() {
             s.certs[0] = account
                 .key
                 .sign_cert(&device(&|c| c.kind = PrincipalKind::Agent))
+        },
+        400,
+        "bad_name",
+    )
+    .await;
+    try_with(
+        &|s| {
+            s.certs[0] = account
+                .key
+                .sign_cert(&device(&|c| c.name = "Pixel 9".into()))
         },
         400,
         "bad_cert",
@@ -193,7 +220,10 @@ async fn setup_needs_a_device() {
         .wrapped_keys
         .retain(|k| k.principal != account.device.id);
     setup.manifest = account.key.sign_manifest_v1(&account.next_manifest());
-    account.set_up(&setup).await.fails(400, "no_device");
+    account
+        .set_up(&setup)
+        .await
+        .fails(400, "one_device_required");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -227,7 +257,7 @@ async fn an_update_must_follow_the_current_manifest() {
         .await
         .fails(400, "bad_manifest");
     // Another key in the place of an old one.
-    let key_id = CollectionKey::generate().key_id();
+    let key_id = Some(CollectionKey::generate().key_id());
     account
         .send(&with(&|m| {
             m.keys.get_mut("general").unwrap()[0] = key_id.clone()
@@ -243,11 +273,12 @@ async fn an_update_must_follow_the_current_manifest() {
 async fn a_stale_update_stores_nothing() {
     let server = TestServer::start().await;
     let mut account = Account::create(&server).await;
-    let device = Principal::new();
+    let agent = Principal::new();
+    let grants = vec![grant("general", Access::Read)];
     let signed = account
         .key
-        .sign_cert(&cert(&account.id, &device, PrincipalKind::Device, vec![]));
-    let mut keys = account.wraps_for(&device, &["general"]);
+        .sign_cert(&cert(&account.id, &agent, PrincipalKind::Agent, grants));
+    let mut keys = account.wraps_for(&agent, &["general"]);
     keys.push(fake_key(ACCOUNT_PRINCIPAL, "collection:wearable_raw:1"));
     let stale = account.next_update(
         vec![signed],
@@ -273,7 +304,7 @@ async fn a_stale_update_stores_nothing() {
     );
     account
         .http
-        .login(&device.id, &device.secret)
+        .login(&agent.id, &agent.secret)
         .await
         .fails(401, "sign_in_failed");
 }
@@ -284,18 +315,19 @@ async fn of_updates_at_once_one_wins_and_nothing_mixes() {
     let mut account = Account::create(&server).await;
     let mut updates = Vec::new();
     for _ in 0..8 {
-        // Each adds a device and rotates the same collection.
+        // Each adds an agent and rotates the same collection.
         account
             .keys
             .get_mut("general")
             .unwrap()
             .push(CollectionKey::generate());
-        let device = Principal::new();
+        let agent = Principal::new();
+        let grants = vec![grant("general", Access::Read)];
         let signed =
             account
                 .key
-                .sign_cert(&cert(&account.id, &device, PrincipalKind::Device, vec![]));
-        let mut keys = account.wraps_for(&device, &["general"]);
+                .sign_cert(&cert(&account.id, &agent, PrincipalKind::Agent, grants));
+        let mut keys = account.wraps_for(&agent, &["general"]);
         keys.push(account.copy("general"));
         updates.push(account.next_update(vec![signed], vec![], keys));
         account.keys.get_mut("general").unwrap().pop();
@@ -319,7 +351,7 @@ async fn of_updates_at_once_one_wins_and_nothing_mixes() {
         .await
         .ok();
     assert_eq!(state.manifest, winners[0].manifest);
-    assert_eq!(state.certs.len(), 3);
+    assert_eq!(state.certs.len(), 2);
     let new: Vec<_> = state
         .wrapped_keys
         .into_iter()
@@ -412,7 +444,6 @@ async fn log_positions_must_be_in_the_log() {
             certs: vec![],
             revocations: vec![revocation],
             wrapped_keys: vec![],
-            prf_wraps: vec![],
             manifest,
         }
     };
@@ -434,7 +465,7 @@ async fn log_positions_must_be_in_the_log() {
     let state = account.apply(good.clone()).await;
     assert_eq!(state.revocations, good.revocations);
     // The revoked principal's cert stays, its keys go.
-    assert_eq!(state.certs.len(), 3);
+    assert_eq!(state.certs.len(), 2);
     assert!(state.wrapped_keys.iter().all(|k| k.principal != agent.id));
     // Later manifests still have to list that cert.
     let removed = account.certs.pop().unwrap();
@@ -468,12 +499,10 @@ async fn each_kind_sees_its_own_keys() {
         ),
         (&agent.id, "collection:general:1")
     );
-    for token in [
-        &account.passkey_token,
-        &account.recovery.token,
-        &account.device.token,
-    ] {
+    assert_eq!((&state.prf_wrap, state.passkeys), (&None, 0));
+    for (token, wraps) in [(&account.passkey_token, 1), (&account.device.token, 0)] {
         let state: AccountState = account.http.get("/account", token).await.ok();
+        assert_eq!((state.prf_wrap.iter().count(), state.passkeys), (wraps, 1));
         let copies: Vec<_> = state
             .wrapped_keys
             .iter()
@@ -495,57 +524,15 @@ async fn each_kind_sees_its_own_keys() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_passkey_session_can_only_add_a_device() {
-    let server = TestServer::start().await;
-    let account = Account::create(&server).await;
-    let token = server.passkey_login(&account.id).await.token;
-    let send =
-        async |update: AccountUpdate| account.http.post("/account/update", &token, &update).await;
-    send(account.next_update(vec![], vec![], vec![]))
-        .await
-        .fails(403, "device_cert_required");
-    // An old cert is no proof.
-    let mut again = account.next_update(vec![], vec![], vec![]);
-    again.certs.push(account.certs[0].clone());
-    send(again).await.fails(403, "device_cert_required");
-    let agent = cert(
-        &account.id,
-        &Principal::new(),
-        PrincipalKind::Agent,
-        vec![grant("general", Access::Read)],
-    );
-    send(account.next_update(vec![account.key.sign_cert(&agent)], vec![], vec![]))
-        .await
-        .fails(403, "device_cert_required");
-    let device = Principal::new();
-    let body = cert(&account.id, &device, PrincipalKind::Device, vec![]);
-    let forged = AccountKey::generate().sign_cert(&body);
-    send(account.next_update(vec![forged], vec![], vec![]))
-        .await
-        .fails(400, "bad_cert");
-    send(account.next_update(vec![account.key.sign_cert(&body)], vec![], vec![]))
-        .await
-        .ok::<AccountState>();
-    account
-        .http
-        .login(&device.id, &device.secret)
-        .await
-        .ok::<Session>();
-}
-
-#[tokio::test(flavor = "multi_thread")]
 async fn a_principal_id_belongs_to_one_cert() {
     let server = TestServer::start().await;
     let mut account = Account::create(&server).await;
     let other = Account::create(&server).await;
-    let taken = other.key.sign_cert(&cert(
-        &other.id,
-        &account.device,
-        PrincipalKind::Device,
-        vec![],
-    ));
+    let body = cert(&other.id, &account.device, PrincipalKind::Device, vec![]);
+    let update = other.next_update(vec![other.key.sign_cert(&body)], vec![], vec![]);
     other
-        .send(&other.next_update(vec![taken], vec![], vec![]))
+        .http
+        .post("/account/update", &other.passkey_token, &update)
         .await
         .fails(409, "principal_exists");
     let agent = account
@@ -561,77 +548,6 @@ async fn a_principal_id_belongs_to_one_cert() {
         .send(&account.next_update(vec![wider], vec![], vec![]))
         .await
         .fails(409, "principal_exists");
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn deleting_the_account_removes_everything() {
-    let server = TestServer::start().await;
-    let account = Account::create(&server).await;
-    let bystander = Account::create(&server).await;
-    let version = account.version(&account.device, "general", None);
-    account.http.push_one(&account.device.token, &version).await;
-    crate::blobs::put(
-        &account.http,
-        &account.device.token,
-        "b1",
-        "general",
-        vec![7; 100],
-    )
-    .await
-    .ok::<()>();
-    crate::blobs::put(
-        &bystander.http,
-        &bystander.device.token,
-        "b1",
-        "general",
-        vec![8; 100],
-    )
-    .await
-    .ok::<()>();
-    assert_eq!(crate::blobs::objects(&server), 2);
-    assert_eq!(
-        account
-            .http
-            .delete("/account?now=true", &account.recovery.token)
-            .await
-            .status,
-        204
-    );
-    assert_eq!(crate::blobs::objects(&server), 1);
-    account
-        .http
-        .get("/account", &account.device.token)
-        .await
-        .fails(401, "unauthorized");
-    account
-        .http
-        .login(&account.device.id, &account.device.secret)
-        .await
-        .fails(401, "sign_in_failed");
-    for table in [
-        "accounts",
-        "principals",
-        "wrapped_keys",
-        "account_keys",
-        "log",
-        "records",
-        "blobs",
-        "sessions",
-    ] {
-        let column = if table == "accounts" { "id" } else { "account" };
-        let sql = sqlx::AssertSqlSafe(format!("SELECT count(*) FROM {table} WHERE {column} = $1"));
-        let (count,): (i64,) = sqlx::query_as(sql)
-            .bind(&account.id)
-            .fetch_one(server.database())
-            .await
-            .unwrap();
-        assert_eq!(count, 0, "{table}");
-    }
-    bystander
-        .http
-        .get("/account", &bystander.device.token)
-        .await
-        .ok::<AccountState>();
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -655,9 +571,10 @@ async fn updates_have_no_duplicates_and_a_size_limit() {
         .await
         .fails(400, "duplicate_item");
     let agent = Principal::new();
+    let grants = vec![grant("general", Access::Read)];
     let cert = account
         .key
-        .sign_cert(&cert(&account.id, &agent, PrincipalKind::Device, vec![]));
+        .sign_cert(&cert(&account.id, &agent, PrincipalKind::Agent, grants));
     let twice = account.next_update(vec![cert.clone(), cert], vec![], vec![]);
     account.send(&twice).await.fails(400, "duplicate_item");
     let revocation = account.revocation(&account.device.id);
@@ -716,13 +633,14 @@ async fn updates_have_no_duplicates_and_a_size_limit() {
 async fn many_certs_and_revocations_in_one_update() {
     let server = TestServer::start().await;
     let mut account = Account::create(&server).await;
+    let grants = || vec![grant("general", Access::Read)];
     let devices: Vec<_> = (0..20).map(|_| Principal::new()).collect();
     let certs = devices
         .iter()
         .map(|d| {
             account
                 .key
-                .sign_cert(&cert(&account.id, d, PrincipalKind::Device, vec![]))
+                .sign_cert(&cert(&account.id, d, PrincipalKind::Agent, grants()))
         })
         .collect();
     let keys = devices
@@ -732,7 +650,7 @@ async fn many_certs_and_revocations_in_one_update() {
     let update = account.next_update(certs, vec![], keys);
     let state = account.apply(update.clone()).await;
     // In the order in which they were sent.
-    assert_eq!(state.certs[2..], update.certs);
+    assert_eq!(state.certs[1..], update.certs);
     // One unknown principal, and nothing of the update is kept.
     let mut revocations: Vec<_> = devices.iter().map(|d| account.revocation(&d.id)).collect();
     let mut bad = revocations.clone();
@@ -762,7 +680,10 @@ async fn account_changes_are_rate_limited_per_account() {
     let server = TestServer::start_with(|c| c.limits.account_changes = 3).await;
     let mut account = Account::create(&server).await;
     let other = Account::create(&server).await;
-    // Set-up was the first.
+    // Set-up counts for the passkey, which has an allowance of its own.
+    account
+        .apply(account.next_update(vec![], vec![], vec![]))
+        .await;
     account
         .apply(account.next_update(vec![], vec![], vec![]))
         .await;
@@ -773,9 +694,9 @@ async fn account_changes_are_rate_limited_per_account() {
     account.send(&next).await.fails(429, "rate_limited");
     account
         .http
-        .post("/passkey/add/start", &account.device.token, &())
+        .post("/passkey/add/start", &account.passkey_token, &())
         .await
-        .fails(429, "rate_limited");
+        .ok::<PasskeyStart>();
     other
         .send(&other.next_update(vec![], vec![], vec![]))
         .await
@@ -796,8 +717,8 @@ async fn names_with_hidden_characters_are_refused() {
         let mut body = cert(
             &account.id,
             &Principal::new(),
-            PrincipalKind::Device,
-            vec![],
+            PrincipalKind::Agent,
+            vec![grant("general", Access::Read)],
         );
         body.name = name.into();
         let update = account.next_update(vec![account.key.sign_cert(&body)], vec![], vec![]);
@@ -806,149 +727,17 @@ async fn names_with_hidden_characters_are_refused() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_passkey_alone_deletes_the_account_only_right_after_sign_in() {
-    let server = TestServer::start().await;
-    let account = Account::create(&server).await;
-    let other = Account::create(&server).await;
-    let token = server.passkey_login(&account.id).await.token;
-    let started = async |minutes_ago: i64| {
-        sqlx::query("UPDATE sessions SET created_at = (extract(epoch FROM now()) * 1000)::bigint - $2 WHERE token_hash = sha256(convert_to($1, 'UTF8'))")
-            .bind(&token).bind(minutes_ago * 60_000).execute(server.database()).await.unwrap();
-    };
-    for minutes in [5, 59] {
-        started(minutes).await;
-        account
-            .http
-            .delete("/account", &token)
-            .await
-            .fails(403, "recent_sign_in_required");
-    }
-    account
-        .http
-        .get("/account", &token)
-        .await
-        .ok::<AccountState>();
-    started(4).await;
-    let status: AccountStatus = account.http.delete("/account", &token).await.ok();
-    assert_eq!(status.state, AccountPhase::Closing);
-    account
-        .http
-        .get("/account", &account.device.token)
-        .await
-        .fails(423, "account_closing");
-    // An account that was never set up holds nothing and goes at once.
-    let empty = server.passkey_session().await.token;
-    assert_eq!(account.http.delete("/account", &empty).await.status, 204);
-    account
-        .http
-        .get("/account", &empty)
-        .await
-        .fails(401, "unauthorized");
-    other
-        .http
-        .get("/account", &other.device.token)
-        .await
-        .ok::<AccountState>();
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn setup_needs_exactly_one_recovery_key() {
-    let server = TestServer::start().await;
-    let (mut account, mut setup) = Account::prepare(&server).await;
-    let second = cert(
-        &account.id,
-        &Principal::new(),
-        PrincipalKind::Recovery,
-        vec![],
-    );
-    let first = account.certs.pop().unwrap();
-    let recovery = account.recovery.id.clone();
-    let mut without = setup.clone();
-    without.certs.pop();
-    without.wrapped_keys.retain(|k| k.principal != recovery);
-    without.manifest = account.key.sign_manifest_v1(&account.next_manifest());
-    account
-        .set_up(&without)
-        .await
-        .fails(400, "one_recovery_required");
-    account
-        .certs
-        .extend([first, account.key.sign_cert(&second)]);
-    setup.certs = account.certs.clone();
-    setup.manifest = account.key.sign_manifest_v1(&account.next_manifest());
-    account
-        .set_up(&setup)
-        .await
-        .fails(400, "one_recovery_required");
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_thief_with_the_account_key_cannot_touch_the_recovery_key() {
-    let server = TestServer::start().await;
-    let account = Account::create(&server).await;
-    let http = &account.http;
-    let before: AccountState = http.get("/account", &account.recovery.token).await.ok();
-    let thief = Principal::new();
-    let added = account
-        .key
-        .sign_cert(&cert(&account.id, &thief, PrincipalKind::Recovery, vec![]));
-    let device = account.key.sign_cert(&cert(
-        &account.id,
-        &Principal::new(),
-        PrincipalKind::Device,
-        vec![],
-    ));
-    let revoked = account.revocation(&account.recovery.id);
-    let updates = [
-        account.next_update(vec![], vec![revoked.clone()], vec![]),
-        account.next_update(vec![added.clone()], vec![], vec![]),
-        account.next_update(vec![added.clone()], vec![revoked.clone()], vec![]),
-        // Hidden among honest changes.
-        account.next_update(vec![device.clone(), added.clone()], vec![], vec![]),
-        account.next_update(vec![device.clone()], vec![revoked], vec![]),
-        // Even the same one again.
-        account.next_update(vec![device, account.certs[1].clone()], vec![], vec![]),
-    ];
-    let passkey = server.passkey_login(&account.id).await.token;
-    for token in [&account.device.token, &account.recovery.token, &passkey] {
-        for update in &updates {
-            http.post("/account/update", token, update)
-                .await
-                .fails(403, "recovery_fixed");
-        }
-    }
-    assert_eq!(
-        http.get("/account", &account.recovery.token)
-            .await
-            .ok::<AccountState>(),
-        before
-    );
-    http.login(&account.recovery.id, &account.recovery.secret)
-        .await
-        .ok::<Session>();
-    http.login(&thief.id, &thief.secret)
-        .await
-        .fails(401, "sign_in_failed");
-}
-
-#[tokio::test(flavor = "multi_thread")]
 async fn a_revocation_cannot_be_backdated() {
     let server = TestServer::start().await;
     let mut account = Account::create(&server).await;
-    let second = account.add(PrincipalKind::Device, vec![]).await;
+    let grants = vec![grant("general", Access::ReadAndPropose)];
+    let second = account.add(PrincipalKind::Agent, grants).await;
     let http = account.http.clone();
-    // Entries 1 to 3 by the second device, the third a deletion; entry 4 by the first.
+    // Entries 1 to 3 by the agent; entry 4 by the device.
     let kept = account.version(&second, "general", None);
-    let gone = account.version(&second, "general", None);
-    http.push(&second.token, vec![kept.clone(), gone.clone()])
+    let more = [(); 2].map(|()| account.version(&second, "general", None));
+    http.push(&second.token, [vec![kept], more.to_vec()].concat())
         .await;
-    http.post(
-        "/tombstones",
-        &second.token,
-        &account.tombstone(&second, &gone),
-    )
-    .await
-    .ok::<LogEntry>();
     http.push_one(
         &account.device.token,
         &account.version(&account.device, "general", None),
@@ -990,10 +779,282 @@ async fn a_revocation_cannot_be_backdated() {
             .ok::<AccountState>(),
         before
     );
-    // The device's own last entry is enough: what came later is not its work.
+    // The agent's own last entry is enough: what came later is not its work.
     let good = update(at(3));
     assert_eq!(
         account.apply(good.clone()).await.revocations,
         good.revocations
     );
+}
+
+/// Nobody can take a good copy away again, whatever a thief stores.
+#[tokio::test(flavor = "multi_thread")]
+async fn each_device_adds_its_own_copy_of_a_key() {
+    let server = TestServer::start().await;
+    let mut account = Account::create(&server).await;
+    let thief = account.add(PrincipalKind::Device, vec![]).await;
+    let grants = vec![grant("general", Access::Read)];
+    let agent = account.add(PrincipalKind::Agent, grants).await;
+    let http = account.http.clone();
+    let purpose = "collection:general:2";
+    // The thief changed the key and stored a false account copy.
+    account
+        .keys
+        .get_mut("general")
+        .unwrap()
+        .push(CollectionKey::generate());
+    let junk = |n: &str| WrappedKey {
+        sealed: n.repeat(108),
+        ..fake_key(ACCOUNT_PRINCIPAL, purpose)
+    };
+    account
+        .apply(account.next_update(vec![], vec![], vec![junk("A")]))
+        .await;
+
+    let add = async |token: &str, keys: Vec<WrappedKey>| {
+        http.post(
+            "/account/key-copies",
+            token,
+            &KeyCopies { wrapped_keys: keys },
+        )
+        .await
+    };
+    let copies = async |token: &str| -> Vec<String> {
+        let state: AccountState = http.get("/account", token).await.ok();
+        let keys = state.wrapped_keys.into_iter();
+        keys.filter(|k| k.principal == ACCOUNT_PRINCIPAL && k.purpose == purpose)
+            .map(|k| k.sealed)
+            .collect()
+    };
+    let good = account.copy("general");
+    for _ in 0..2 {
+        assert_eq!(
+            add(&account.device.token, vec![good.clone()]).await.status,
+            204
+        );
+    }
+    for n in ["C", "D"] {
+        assert_eq!(add(&thief.token, vec![junk(n)]).await.status, 204);
+    }
+    let found = copies(&account.passkey_token).await;
+    assert_eq!(found[0], junk("A").sealed, "the first copy comes first");
+    let mut rest = found[1..].to_vec();
+    rest.sort();
+    let mut expected = vec![good.sealed.clone(), junk("D").sealed];
+    expected.sort();
+    assert_eq!(rest, expected);
+    assert!(copies(&agent.token).await.is_empty());
+
+    // Only copies, only of keys that exist, all or none.
+    for (keys, code) in [
+        (
+            vec![
+                good.clone(),
+                fake_key(ACCOUNT_PRINCIPAL, "collection:general:3"),
+            ],
+            "bad_key_version",
+        ),
+        (vec![fake_key(ACCOUNT_PRINCIPAL, "account")], "bad_purpose"),
+        (vec![fake_key(&thief.id, purpose)], "bad_purpose"),
+        (vec![good.clone(), good.clone()], "duplicate_item"),
+    ] {
+        add(&thief.token, keys).await.fails(400, code);
+    }
+    assert_eq!(copies(&account.passkey_token).await, found);
+
+    // The good copy outlives the phone that added it.
+    let own = account.revocation(&account.device.id);
+    account
+        .apply(account.next_update(vec![], vec![own], vec![]))
+        .await;
+    assert_eq!(copies(&account.passkey_token).await, found);
+}
+
+/// With an unlocked phone a thief has a session and, with a changed app, the account key.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_device_session_can_not_touch_devices() {
+    let server = TestServer::start().await;
+    let mut account = Account::create(&server).await;
+    let second = account.add(PrincipalKind::Device, vec![]).await;
+    let agent = account
+        .add(PrincipalKind::Agent, vec![grant("general", Access::Read)])
+        .await;
+    let http = account.http.clone();
+    let before: AccountState = http.get("/account", &account.device.token).await.ok();
+    let sign = |principal: &Principal, kind, grants| {
+        let body = cert(&account.id, principal, kind, grants);
+        account.key.sign_cert(&body)
+    };
+    let thief = Principal::new();
+    let device = sign(&thief, PrincipalKind::Device, vec![]);
+    let helper = sign(
+        &Principal::new(),
+        PrincipalKind::Agent,
+        vec![grant("general", Access::Read)],
+    );
+    let (other, ends_agent) = (
+        account.revocation(&second.id),
+        account.revocation(&agent.id),
+    );
+    for update in [
+        account.next_update(vec![device.clone()], vec![], vec![]),
+        account.next_update(vec![], vec![other.clone()], vec![]),
+        // Hidden among what is allowed, or what is there already.
+        account.next_update(vec![helper.clone(), device], vec![], vec![]),
+        account.next_update(vec![account.certs[1].clone()], vec![], vec![]),
+        account.next_update(
+            vec![helper.clone()],
+            vec![ends_agent.clone(), other],
+            vec![],
+        ),
+    ] {
+        account.send(&update).await.fails(403, "passkey_needed");
+    }
+    let after: AccountState = http.get("/account", &account.device.token).await.ok();
+    assert_eq!(after, before);
+    http.login(&thief.id, &thief.secret)
+        .await
+        .fails(401, "sign_in_failed");
+
+    // Agents, and its own access when it signs out.
+    account
+        .apply(account.next_update(vec![helper], vec![ends_agent], vec![]))
+        .await;
+    let own = account.revocation(&account.device.id);
+    let update = account.next_update(vec![], vec![own], vec![]);
+    account.apply(update).await;
+    http.get("/account", &account.device.token)
+        .await
+        .fails(401, "principal_revoked");
+    http.get("/account", &second.token)
+        .await
+        .ok::<AccountState>();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_passkey_session_enrols_one_device_and_ends_after_five_minutes() {
+    let server = TestServer::start().await;
+    let mut account = Account::create(&server).await;
+    let agent = account
+        .add(PrincipalKind::Agent, vec![grant("general", Access::Read)])
+        .await;
+    let token = account.passkey_token.clone();
+    let send =
+        async |update: AccountUpdate| account.http.post("/account/update", &token, &update).await;
+    let sign = |principal: &Principal, kind, grants| {
+        let body = cert(&account.id, principal, kind, grants);
+        account.key.sign_cert(&body)
+    };
+    let (one, two) = (Principal::new(), Principal::new());
+    let [first, second] = [&one, &two].map(|d| sign(d, PrincipalKind::Device, vec![]));
+    let other_agent = sign(
+        &Principal::new(),
+        PrincipalKind::Agent,
+        vec![grant("general", Access::Read)],
+    );
+    let gone = account.revocation(&agent.id);
+    for (certs, revocations) in [
+        (vec![], vec![]),
+        (vec![other_agent], vec![]),
+        (vec![first.clone(), second], vec![]),
+        (vec![first.clone()], vec![gone]),
+    ] {
+        send(account.next_update(certs, revocations, vec![]))
+            .await
+            .fails(400, "one_device_required");
+    }
+    let body = cert(&account.id, &one, PrincipalKind::Device, vec![]);
+    let forged = AccountKey::generate().sign_cert(&body);
+    send(account.next_update(vec![forged], vec![], vec![]))
+        .await
+        .fails(400, "bad_cert");
+    // Nor a new key, nor keys for someone else.
+    let copy = fake_key(ACCOUNT_PRINCIPAL, "collection:general:2");
+    for extra in [copy, fake_key(&agent.id, "collection:general:1")] {
+        send(account.next_update(vec![first.clone()], vec![], vec![extra]))
+            .await
+            .fails(400, "one_device_required");
+    }
+    let keys = account.wraps_for(&one, &["general"]);
+    account
+        .enrol(account.next_update(vec![first], vec![], keys))
+        .await;
+    account
+        .http
+        .login(&one.id, &one.secret)
+        .await
+        .ok::<Session>();
+
+    server.advance_clock(std::time::Duration::from_secs(299));
+    account
+        .http
+        .get("/account", &token)
+        .await
+        .ok::<AccountState>();
+    server.advance_clock(std::time::Duration::from_secs(2));
+    account
+        .http
+        .get("/account", &token)
+        .await
+        .fails(401, "unauthorized");
+}
+
+/// The user can always make room, even where a thief filled the account with agents.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_full_account_says_so_when_a_device_joins() {
+    let server = TestServer::start().await;
+    let account = Account::create(&server).await;
+    sqlx::query(
+        "INSERT INTO principals (id, account, kind, sign_public, grants, cert, cert_signature)
+         SELECT $1 || n, $1, 'agent', '', '[]', '', '' FROM generate_series(1, 199) n",
+    )
+    .bind(&account.id)
+    .execute(server.database())
+    .await
+    .unwrap();
+    let body = cert(
+        &account.id,
+        &Principal::new(),
+        PrincipalKind::Device,
+        vec![],
+    );
+    let update = account.next_update(vec![account.key.sign_cert(&body)], vec![], vec![]);
+    account
+        .http
+        .post("/account/update", &account.passkey_token, &update)
+        .await
+        .fails(409, "too_many_installations");
+}
+
+/// While one account signs others out and so retires an ID, a thief adds the same ID to another.
+/// That must fail, or this other account could never sign anyone out: the ID would be there twice.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_id_that_is_being_retired_cannot_be_taken() {
+    let server = TestServer::start().await;
+    let mut own = Account::create(&server).await;
+    let grants = || vec![grant("general", Access::Read)];
+    let agent = own.add(PrincipalKind::Agent, grants()).await;
+    let victim = Account::create(&server).await;
+    let mut retiring = server.database().begin().await.unwrap();
+    for sql in [
+        "INSERT INTO retired_principals (id, account, sign_public) SELECT id, account, sign_public FROM principals WHERE id = $1",
+        "DELETE FROM principals WHERE id = $1",
+    ] {
+        sqlx::query(sql)
+            .bind(&agent.id)
+            .execute(&mut *retiring)
+            .await
+            .unwrap();
+    }
+    let body = cert(&victim.id, &agent, PrincipalKind::Agent, grants());
+    let update = victim.next_update(vec![victim.key.sign_cert(&body)], vec![], vec![]);
+    let adding = async {
+        let reply = victim.send(&update).await;
+        reply.fails(409, "principal_exists");
+    };
+    let committing = async {
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        retiring.commit().await.unwrap();
+    };
+    tokio::join!(adding, committing);
 }

@@ -12,6 +12,19 @@ pub enum ClientError {
     Offline,
     #[error("not connected to an account, or access has ended")]
     SignedOut,
+    /// Needs a passkey sign-in within the last 5 minutes. Ask for it, and do the same again.
+    #[error("confirm with your passkey")]
+    PasskeyNeeded,
+    /// It gives no PRF output, so it cannot protect the records. Nothing was made or added.
+    #[error("this passkey cannot protect the records; use another one")]
+    PasskeyUnsuitable,
+    /// The passkey counts, but this device can only get in by `sign_out_everywhere_else`.
+    #[error("this phone can only be used after signing out everywhere else: {0}")]
+    OthersMustSignOut(String),
+    /// The server is older than the last "Sign out everywhere else", as after a restored backup. The sign-in counts, but
+    /// only for `sign_out_everywhere_else`, which the user must choose.
+    #[error("the server went back to a time before the last sign-out everywhere else")]
+    ServerRestored,
     #[error("not allowed: {0}")]
     NotAllowed(String),
     #[error("breaks a rule")]
@@ -73,7 +86,7 @@ pub struct Config {
     pub data_dir: PathBuf,
     /// Needed the first time. `None` reuses the stored one, also that of a request that still waits for approval.
     pub server_url: Option<String>,
-    /// Shown to the user when this device or agent asks to connect. `None` reuses the stored one.
+    /// For agents: shown to the user when it asks to connect. `None` reuses the stored one.
     pub name: Option<String>,
 }
 
@@ -81,61 +94,21 @@ pub struct Config {
 #[serde(rename_all = "snake_case")]
 pub enum State {
     NoAccount,
-    /// Signed in with a passkey, but the account key is not available yet.
-    SignedInLocked,
     /// Approved, but unusable until the user confirms that the account's six words match.
     Unconfirmed,
     Ready,
 }
 
-/// Who has to connect again after the keys were replaced or the account was moved.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-pub struct Reconnect {
-    pub devices: Vec<PrincipalInfo>,
-    pub agents: Vec<PrincipalInfo>,
-}
-/// A key replacement that is not finished.
-#[derive(Debug, Clone, PartialEq)]
-pub struct PendingReplacement {
-    /// Show these again: the user may not have written them down.
-    pub new_words: String,
-    /// The server may have carried it out already, so it can only be finished, not cancelled.
-    pub sent: bool,
-}
-#[derive(Debug, Clone, PartialEq)]
-pub struct PendingMove {
-    /// Set until `run_move` starts: show them again, the user may not have written them down.
-    pub new_words: Option<String>,
-}
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct MoveProgress {
-    pub done: u32,
-    pub total: u32,
-}
-#[derive(Debug, Clone, PartialEq)]
-pub struct MoveResult {
-    pub reconnect: Reconnect,
-    /// Titles of documents with a file that could not be read in the old account either.
-    pub missing_files: Vec<String>,
-}
-/// Something that one device or agent did.
-#[derive(Debug, Clone, PartialEq)]
-pub struct ReviewItem {
+/// A record with something that no key opens, neither one from the server nor one on this device. After
+/// signing out everywhere else nobody can ever read it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UnreadableRecord {
     pub record: Id,
-    /// When the server says that it arrived. None when this device stored it before it kept that time.
+    pub collection: Collection,
+    /// When the newest of these versions arrived, by the server's word.
     pub at: Option<Timestamp>,
-    pub change: ReviewChange,
+    pub versions: u32,
 }
-#[derive(Debug, Clone, PartialEq)]
-#[allow(clippy::large_enum_variant)]
-pub enum ReviewChange {
-    /// `before` is what `restore_version` can bring back. None for a new record.
-    /// `current`: nothing newer was written since.
-    Wrote { version: Record, before: Option<Record>, current: bool },
-    /// Deleted for good. Nothing can bring it back.
-    Deleted,
-}
-
 /// What the server last said about the account. It is only the server's word, so nothing local is ever
 /// erased for it: the records stay readable in all of these.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -143,13 +116,11 @@ pub enum ReviewChange {
 pub enum Phase {
     #[default]
     Open,
-    /// This device or agent was removed, its keys were replaced, or the account is gone.
+    /// Another device signed out everywhere else, the user ended the access of this agent, or the account is gone.
     AccessEnded,
-    /// By someone with the recovery words, after a theft.
-    Frozen,
     Closing { erase_at: Timestamp },
     /// The server no longer shows the log that this device saw before. Nothing new is accepted. The way
-    /// out is to join again, which keeps the changes that were not sent.
+    /// out is to sign in again, which keeps the changes that were not sent.
     LogChanged,
 }
 
@@ -164,12 +135,75 @@ pub struct Draft {
     pub body: Body,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ImportMetric {
+    Steps,
+    Sleep,
+    RestingHeartRate,
+    Weight,
+}
+/// Where one metric comes from. `source` is the app the user chose, or the health store itself when it
+/// has already merged its apps.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ImportSource {
+    pub metric: ImportMetric,
+    pub source: String,
+}
+/// One finished day of one metric, from the phone's health store. A day without data is left out.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ImportedDay {
+    /// For sleep, the day on which it ends at 18:00.
+    pub day: LocalDate,
+    /// IANA name.
+    pub time_zone: String,
+    pub source: String,
+    pub value: ImportedValue,
+}
+#[derive(Debug, Clone, PartialEq)]
+pub enum ImportedValue {
+    Steps { total: Decimal },
+    Sleep { minutes: Decimal },
+    /// Beats per minute.
+    RestingHeartRate { average: Decimal, minimum: Decimal, maximum: Decimal },
+    /// The first reading of the day. `time` is local, "HH:MM".
+    Weight { kilograms: Decimal, time: String },
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ImportOutcome {
+    pub added: u32,
+    pub changed: u32,
+    /// Already stored with the same values.
+    pub unchanged: u32,
+    /// Left alone: the user edited it, removed it or accepted a correction, or it came from another source.
+    pub kept: u32,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Proposal {
     pub proposed: Record,
     pub current: Option<Record>,
-    pub author_name: String,
-    pub author_is_agent: bool,
+    /// None when it came from a device of the user, such as a scan.
+    pub agent_name: Option<String>,
+}
+
+/// Written after its author's access had ended, which only a server that was restored from a backup accepts. It may be the
+/// user's other phone, which knew nothing of it, or a thief. It never counts by itself.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct LateEntry {
+    pub entry: Record,
+    pub current: Option<Record>,
+    /// None when a phone wrote it.
+    pub agent_name: Option<String>,
+    /// By the server's word.
+    pub at: Option<Timestamp>,
+}
+/// Files on the server that only older or refused versions of a document name.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct OlderFiles {
+    pub document: Id,
+    pub title: Option<String>,
+    pub files: u32,
+    pub bytes: u64,
 }
 
 /// What the user looked at when they decided. Another version is never accepted in its place.
@@ -204,16 +238,20 @@ pub struct AgentGrant {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct PrincipalInfo {
+pub struct Agent {
     pub id: Id,
     pub name: String,
-    pub is_agent: bool,
-    pub is_this_device: bool,
     pub grants: Vec<AgentGrant>,
     pub issued_at: Timestamp,
     pub expires_at: Option<Timestamp>,
-    /// Revoked or expired. Only agents stay listed after that.
+    /// Its access was ended, or ran out.
     pub ended: bool,
+}
+/// The device that imports from a health store.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Importer {
+    pub id: Id,
+    pub is_this_device: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Default)]
@@ -231,37 +269,29 @@ pub struct Status {
     pub state: State,
     pub server_url: Option<String>,
     pub name: Option<String>,
-    /// This device or agent.
-    pub me: Option<PrincipalInfo>,
+    /// This agent, or this device, which has no name.
+    pub me: Option<Agent>,
     pub sync: SyncStatus,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct PasskeyInfo {
-    pub id: Id,
-    pub name: String,
-    pub created_at: Timestamp,
-    /// The last sign-in.
-    pub last_used_at: Option<Timestamp>,
-    /// Whether it can open the account on a new device, or only sign in.
-    pub unlocks: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct PairingPreview {
     pub pairing: Id,
-    pub is_agent: bool,
     pub name: String,
     pub code: String,
 }
 
+#[derive(Debug, Clone, PartialEq)]
 pub struct PasskeyRequest {
     pub ceremony: String,
     pub options_json: String,
 }
-pub struct NewAccount {
-    pub recovery_words: String,
-    pub fingerprint: String,
+#[derive(Debug, Clone, PartialEq)]
+pub enum PasskeyStep {
+    Done,
+    /// Some passkeys show only at a sign-in whether they can protect the records. Show the platform's sign-in
+    /// sheet with these options at once, and call the same function again with the answer.
+    Confirm(PasskeyRequest),
 }
 pub struct FileData {
     pub name: String,

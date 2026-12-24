@@ -1,3 +1,4 @@
+import AnamnesisCore
 @preconcurrency import EventKit
 import Foundation
 
@@ -120,6 +121,50 @@ public final class EventKitStore: CalendarStoring, @unchecked Sendable {
         }
     }
 
+    public func findList() -> String? {
+        store.calendars(for: .reminder).first { $0.title == "Anamnesis" && $0.allowsContentModifications }?.calendarIdentifier
+    }
+
+    public func reminders(in list: String) async -> [StoredReminder] {
+        guard let calendar = store.calendar(withIdentifier: list) else { return [] }
+        let predicate = store.predicateForIncompleteReminders(withDueDateStarting: nil, ending: nil, calendars: [calendar])
+        return await withCheckedContinuation { continuation in
+            store.fetchReminders(matching: predicate) { found in
+                continuation.resume(returning: (found ?? []).map { StoredReminder(id: $0.calendarItemIdentifier, title: $0.title ?? "", notes: $0.notes ?? "", shared: $0.calendarItemExternalIdentifier ?? $0.calendarItemIdentifier, day: $0.dueDateComponents.flatMap { Calendar(identifier: .gregorian).date(from: $0) }.map { Day.string($0) }) })
+            }
+        }
+    }
+
+    public func move(_ id: String, to day: String) throws {
+        let date = day.split(separator: "-").compactMap { Int($0) }
+        guard let reminder = store.calendarItem(withIdentifier: id) as? EKReminder, var due = reminder.dueDateComponents, date.count == 3 else { return }
+        due.calendar = Calendar(identifier: .gregorian)
+        (due.year, due.month, due.day) = (date[0], date[1], date[2])
+        reminder.dueDateComponents = due
+        try store.save(reminder, commit: true)
+    }
+
+    public func save(_ item: MedicineReminder, notes: String, day: String, id: String?, in list: String) throws {
+        guard let calendar = store.calendar(withIdentifier: list) else { throw Failure.noPlace }
+        let date = day.split(separator: "-").compactMap { Int($0) }, time = item.time.split(separator: ":").compactMap { Int($0) }
+        guard date.count == 3, time.count == 2 else { throw Failure.noDate }
+        let reminder = id.flatMap { store.calendarItem(withIdentifier: $0) as? EKReminder } ?? EKReminder(eventStore: store)
+        reminder.calendar = calendar
+        reminder.title = item.title
+        reminder.notes = notes
+        // No time zone: eight o'clock stays eight o'clock on a journey.
+        reminder.timeZone = nil
+        reminder.dueDateComponents = DateComponents(calendar: Calendar(identifier: .gregorian), year: date[0], month: date[1], day: date[2], hour: time[0], minute: time[1])
+        reminder.alarms = [EKAlarm(relativeOffset: 0)]
+        let end = item.last.flatMap { Day.date($0) }.map { EKRecurrenceEnd(end: $0.addingTimeInterval(86399)) }
+        reminder.recurrenceRules = switch item.rule {
+        case .once: nil
+        case .days(let every): [EKRecurrenceRule(recurrenceWith: .daily, interval: every, end: end)]
+        case .weekly(let days): [EKRecurrenceRule(recurrenceWith: .weekly, interval: 1, daysOfTheWeek: days.map { EKRecurrenceDayOfWeek($0.eventKit) }, daysOfTheMonth: nil, monthsOfTheYear: nil, weeksOfTheYear: nil, daysOfTheYear: nil, setPositions: nil, end: end)]
+        }
+        try store.save(reminder, commit: true)
+    }
+
     public func remove(_ id: String, _ kind: CalendarKind) throws {
         switch store.calendarItem(withIdentifier: id) {
         case let event as EKEvent: try store.remove(event, span: .futureEvents, commit: true)
@@ -145,4 +190,18 @@ public final class EventKitStore: CalendarStoring, @unchecked Sendable {
     }
 
     enum Failure: Error { case noPlace, noDate }
+}
+
+private extension Weekday {
+    var eventKit: EKWeekday {
+        switch self {
+        case .monday: .monday
+        case .tuesday: .tuesday
+        case .wednesday: .wednesday
+        case .thursday: .thursday
+        case .friday: .friday
+        case .saturday: .saturday
+        case .sunday: .sunday
+        }
+    }
 }

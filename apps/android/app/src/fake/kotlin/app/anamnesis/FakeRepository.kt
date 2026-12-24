@@ -1,11 +1,16 @@
 package app.anamnesis
 
-import uniffi.anamnesis_ffi.ReviewItem
-import uniffi.anamnesis_ffi.Reconnect
-import uniffi.anamnesis_ffi.PendingReplacement
-import uniffi.anamnesis_ffi.PendingMove
-import uniffi.anamnesis_ffi.MoveResult
-import uniffi.anamnesis_ffi.PasskeyInfo
+import app.anamnesis.data.Losses
+import uniffi.anamnesis_ffi.LateEntry
+import uniffi.anamnesis_ffi.OlderFiles
+import uniffi.anamnesis_ffi.PasskeyStep
+import uniffi.anamnesis_ffi.ApprovalItem
+import uniffi.anamnesis_ffi.ChatTurn
+import uniffi.anamnesis_ffi.ChatProgress
+import uniffi.anamnesis_ffi.ChatMessage
+import uniffi.anamnesis_ffi.ChatInfo
+import uniffi.anamnesis_ffi.ApprovalScope
+import uniffi.anamnesis_ffi.ApprovalRequest
 import app.anamnesis.data.HealthRepository
 import app.anamnesis.data.dayOrNull
 import app.anamnesis.data.id
@@ -26,10 +31,9 @@ import uniffi.anamnesis_ffi.AgentGrant
 import uniffi.anamnesis_ffi.Answer
 import uniffi.anamnesis_ffi.AppException
 import uniffi.anamnesis_ffi.Draft
-import uniffi.anamnesis_ffi.NewAccount
 import uniffi.anamnesis_ffi.PairingPreview
 import uniffi.anamnesis_ffi.PasskeyRequest
-import uniffi.anamnesis_ffi.Principal
+import uniffi.anamnesis_ffi.Agent
 import uniffi.anamnesis_ffi.Proposal
 import uniffi.anamnesis_ffi.RecordConflict
 import uniffi.anamnesis_ffi.RecordProblem
@@ -52,7 +56,7 @@ class FakeRepository(var session: SessionState = SessionState.READY, private val
     val versions = linkedMapOf<String, MutableList<Record>>()
     val waiting = mutableListOf<Proposal>()
     val clashes = mutableListOf<RecordConflict>()
-    val devices = mutableListOf<Principal>()
+    val agents = mutableListOf<Agent>()
     val files = mutableMapOf<String, List<ScanFile>>()
     var status = SyncStatus(now().minusSeconds(240).toEpochMilli(), 0u, 0u, null)
     /** Set to make the next calls fail, for tests. */
@@ -66,135 +70,104 @@ class FakeRepository(var session: SessionState = SessionState.READY, private val
     override suspend fun useServer(url: String) { serverUrl = url; changed() }
     override suspend fun state() : SessionState { failure?.let { throw it }; return session }
     override suspend fun beginSignUp() = slow().let { PasskeyRequest("demo", "{}") }
-    override suspend fun finishSignUp(ceremony: String, credentialJson: String): NewAccount {
+    /** When the passkey gives the secret that opens the records. Password managers differ. */
+    enum class Secret { AT_CREATION, AT_USE, NEVER }
+    var secret = Secret.AT_CREATION
+    private fun made(ceremony: String, finish: () -> Unit): PasskeyStep = when {
+        secret == Secret.NEVER -> throw AppException.PasskeyUnsuitable()
+        secret == Secret.AT_USE && ceremony != CONFIRM -> PasskeyStep.Confirm(PasskeyRequest(CONFIRM, "{}"))
+        else -> { finish(); PasskeyStep.Done }
+    }
+    var passkeys = 1
+    /** Whether the passkey was used just before. The real server checks this. */
+    var proved = false
+    private fun needPasskey() { if (!proved) throw AppException.PasskeyNeeded() }
+
+    override suspend fun finishSignUp(ceremony: String, credentialJson: String): PasskeyStep {
         slow()
-        session = SessionState.READY
-        changed()
-        return NewAccount(WORDS, FINGERPRINT)
+        return made(ceremony) { session = SessionState.READY; proved = true; changed() }
     }
     override suspend fun beginSignIn() = slow().let { PasskeyRequest("demo", "{}") }
-    var signInResult = SessionState.SIGNED_IN_LOCKED
-    override suspend fun finishSignIn(ceremony: String, credentialJson: String): SessionState { slow(); session = signInResult; changed(); return session }
-    override suspend fun unlockWithRecovery(words: String) {
+    override suspend fun finishSignIn(ceremony: String, credentialJson: String): SessionState {
         slow()
-        if (words != WORDS) throw AppException.Refused("those are not the recovery words")
-        session = SessionState.READY
+        proved = true
+        if (full) throw AppException.OthersMustSignOut("too many phones")
+        if (restored) throw AppException.ServerRestored()
+        if (session != SessionState.CLOSING) session = SessionState.READY
+        changed()
+        return session
+    }
+    override suspend fun fingerprint(): String? = FINGERPRINT.takeIf { session != SessionState.NO_ACCOUNT }
+    /** Changes that never reached the server. */
+    var unsent = false
+    override suspend fun signOut(loseUnsent: Boolean) { if (unsent && !loseUnsent) throw AppException.Refused("some changes are only on this phone"); unsent = false; session = SessionState.NO_ACCOUNT; proved = false; changed() }
+    override suspend fun eraseUnreadableData() { failure = null; session = SessionState.NO_ACCOUNT; changed() }
+
+    override suspend fun beginAddPasskey() = slow().let { needPasskey(); PasskeyRequest("demo", "{}") }
+    override suspend fun finishAddPasskey(ceremony: String, credentialJson: String): PasskeyStep { slow(); needPasskey(); if (restored) throw AppException.ServerRestored(); return made(ceremony) { passkeys++ } }
+    var unreadable = 0
+    var unreadableFiles = 0
+    /** Too many phones use the account, so a sign-in first asks to sign out the others. */
+    var full = false
+    /** The server was set back to before the last "Sign out everywhere else". */
+    var restored = false
+    /** The other phones cannot send anything. */
+    var held = false
+    var lost = emptyList<String>()
+    val late = mutableListOf<LateEntry>()
+    val older = mutableListOf<OlderFiles>()
+    override suspend fun unreadableRecords() = slow().let { held = true; Losses(unreadable, unreadableFiles) }
+    override suspend fun cancelSignOutElsewhere() { held = false }
+    override suspend fun lostRecords() = lost
+    override suspend fun lateEntries() = late.toList()
+    override suspend fun lateEntryFile(versionId: String, index: Int) = documentFile(late.first { it.entry.envelope.versionId == versionId }.entry.id, index)
+    override suspend fun keepLateEntry(versionId: String) {
+        slow()
+        val entry = late.first { it.entry.envelope.versionId == versionId }.entry
+        put(entry.id, entry.body, entry.envelope.collection)
+        late.removeAll { it.entry.id == entry.id }
         changed()
     }
-    override suspend fun fingerprint(): String? = FINGERPRINT.takeIf { session != SessionState.NO_ACCOUNT && session != SessionState.SIGNED_IN_LOCKED }
-    override suspend fun signOutAndErase() { joining = false; session = SessionState.NO_ACCOUNT; changed() }
-    var eraseAt: Long? = null
+    override suspend fun discardLateEntry(versionId: String) { slow(); late.removeAll { it.entry.envelope.versionId == versionId }; changed() }
+    override suspend fun olderFiles() = slow().let { older.toList() }
+    override suspend fun deleteOlderFiles(document: String) { slow(); older.removeAll { it.document == document } }
+    override suspend fun signOutElsewhere() {
+        slow(); needPasskey()
+        agents.replaceAll { it.copy(ended = true) }
+        passkeys = 1
+        full = false
+        restored = false
+        held = false
+        if (session != SessionState.CLOSING) session = SessionState.READY
+        changed()
+    }
+    private var eraseAt: Long? = null
     override suspend fun deleteAccount(): Long {
-        slow()
+        slow(); needPasskey()
         session = SessionState.CLOSING
         return now().plusSeconds(7 * 86_400L).toEpochMilli().also { eraseAt = it; changed() }
     }
+    override suspend fun keepAccount() { slow(); needPasskey(); session = SessionState.READY; changed() }
     override suspend fun closingDate() = eraseAt.takeIf { session == SessionState.CLOSING }
-    private fun needWords(words: String) { if (words != WORDS) throw AppException.Refused("those are not the recovery words") }
-    override suspend fun cancelDeletion(words: String) { slow(); needWords(words); session = SessionState.READY; changed() }
-    override suspend fun deleteAccountNow(words: String) { slow(); needWords(words); versions.clear(); waiting.clear(); clashes.clear(); session = SessionState.NO_ACCOUNT; changed() }
 
-    var replacing: PendingReplacement? = null
-    /** Lets a test step in before the keys are replaced. */
-    var beforeReplace: () -> Unit = {}
-    var reconnect: Reconnect? = null
-    override suspend fun beginKeyReplacement(oldWords: String): String {
-        slow(); needWords(oldWords)
-        session = SessionState.FROZEN; replacing = PendingReplacement(NEW_WORDS, false); changed()
-        return NEW_WORDS
-    }
-    override suspend fun pendingKeyReplacement() = replacing
-    override suspend fun finishKeyReplacement(): Reconnect {
-        beforeReplace()
-        replacing = replacing?.copy(sent = true)
-        slow()
-        val (agents, others) = devices.filter { !it.isThisDevice && !it.ended }.partition { it.isAgent }
-        devices.removeAll { !it.isThisDevice }; keys.clear()
-        removed += others
-        session = SessionState.READY; replacing = null
-        return Reconnect(others, agents).also { reconnect = it; changed() }
-    }
-    override suspend fun cancelKeyReplacement() { slow(); if (replacing?.sent == true) throw AppException.Refused("it was already sent"); replacing = null; session = SessionState.READY; changed() }
-    override suspend fun toReconnect() = reconnect
-    override suspend fun reconnectDone() { slow(); reconnect = null; changed() }
-    val removed = mutableListOf<Principal>()
-    val changes = mutableMapOf<String, List<ReviewItem>>()
-    override suspend fun removedDevices() = removed.toList()
-    override suspend fun changesBy(principal: String, since: Long) = changes[principal].orEmpty().filter { (it.at ?: Long.MAX_VALUE) >= since }
-    override suspend fun restoreVersion(record: String, versionId: String, baseVersionId: String): Record {
-        slow()
-        val all = versions.getValue(record)
-        if (all.last().envelope.versionId != baseVersionId) throw AppException.Conflict()
-        val old = all.first { it.envelope.versionId == versionId }
-        return put(record, old.body, old.envelope.collection, old.envelope.source, old.envelope.documents, old.envelope.note).also { changed() }
-    }
-
-    var moving: PendingMove? = null
-    var oldAccount = false
-    var missingFiles = emptyList<String>()
-    override suspend fun beginMove() = slow().let { PasskeyRequest("demo", "{}") }
-    override suspend fun finishMoveSignUp(ceremony: String, credentialJson: String) = slow().let { moving = PendingMove(NEW_WORDS); NewAccount(NEW_WORDS, FINGERPRINT) }
-    override suspend fun pendingMove() = moving
-    override suspend fun runMove(progress: (Int, Int) -> Unit): MoveResult {
-        moving = PendingMove(null)
-        for (i in 1..4) { slow(); progress(i * 10, 40) }
-        val (agents, others) = devices.filter { !it.isThisDevice && !it.ended }.partition { it.isAgent }
-        moving = null; oldAccount = true
-        return MoveResult(Reconnect(others, agents).also { reconnect = it }, missingFiles).also { changed() }
-    }
-    override suspend fun abandonMove() { slow(); moving = null; changed() }
-    override suspend fun hasOldAccount() = oldAccount
-    override suspend fun deleteOldAccount(): Long { slow(); oldAccount = false; changed(); return now().plusSeconds(7 * 86_400L).toEpochMilli() }
-    override suspend fun forgetOldAccount() { slow(); oldAccount = false; changed() }
-
-    var wordsDue = false
-    override suspend fun wordsCheckDue(now: Long) = wordsDue
-    override suspend fun checkWords(words: String): Boolean { slow(); return (words == WORDS).also { if (it) { wordsDue = false; changed() } } }
-    override suspend fun snoozeWordsCheck(now: Long) { wordsDue = false; changed() }
-
-    var passkeyUnlocks = true
-    val keys = mutableListOf(PasskeyInfo("key-1", "My phone", now().minusSeconds(30 * 86_400L).toEpochMilli(), now().toEpochMilli(), true))
-    override suspend fun passkeys() = slow().let { keys.toList() }
-    override suspend fun removePasskey(id: String) { slow(); keys.removeAll { it.id == id } }
-    override suspend fun beginAddPasskey() = slow().let { PasskeyRequest("demo", "{}") }
-    override suspend fun finishAddPasskey(ceremony: String, credentialJson: String) = slow().let { keys += PasskeyInfo(newId(), "New passkey", now().toEpochMilli(), null, passkeyUnlocks); passkeyUnlocks }
-    override suspend fun eraseUnreadableData() { failure = null; session = SessionState.NO_ACCOUNT; changed() }
-
-    var joining = false
-    override suspend fun joinToConfirm() = FINGERPRINT.takeIf { joining }
-    override suspend fun beginJoin() = slow().let { "7Q4K-2MXD-9TRA-HW3P" }
-    /** Set for a request that was waiting when the app was closed. */
-    var pending: String? = null
-    /** Set to keep the other device from answering. */
-    var answer = kotlinx.coroutines.CompletableDeferred(true)
-    override suspend fun pendingJoin(): String? { failure?.let { throw it }; return pending }
-    override suspend fun cancelJoin() { pending = null; if (joining && session == SessionState.SIGNED_IN_LOCKED) session = SessionState.NO_ACCOUNT; joining = false; answer.complete(false); changed() }
-    override suspend fun waitForJoin() {
-        if (!answer.await()) throw AppException.Refused("cancelled")
-        pending = null
-        slow()
-        delay(if (pause > 0) 6_000 else 0)
-        if (session == SessionState.NO_ACCOUNT) session = SessionState.SIGNED_IN_LOCKED
-        joining = true
-        changed()
-    }
-    override suspend fun confirmJoin() { slow(); joining = false; session = SessionState.READY; changed() }
     override suspend fun previewPairing(code: String): PairingPreview {
         slow()
-        return if (code.startsWith("D", ignoreCase = true)) PairingPreview("pair-2", false, "Kitchen tablet", "D7Q4-2MXD") else PairingPreview("pair-1", true, "Desk assistant", "7Q4K-2MXD")
+        return PairingPreview("pair-1", "Desk assistant", "7Q4K-2MXD")
     }
     override suspend fun approvePairing(pairing: String, grants: List<AgentGrant>, expiresAt: Long?) {
         slow()
+        if (full) throw AppException.OthersMustSignOut("too many phones")
         approved = Triple(pairing, grants, expiresAt)
-        devices += Principal(newId(), if (pairing == "pair-1") "Desk assistant" else "Kitchen tablet", pairing == "pair-1", false, grants, now().toEpochMilli(), expiresAt, false)
+        agents += Agent(newId(), "Desk assistant", grants, now().toEpochMilli(), expiresAt, false)
         changed()
     }
     override suspend fun declinePairing(pairing: String) = slow()
-    override suspend fun principals() = devices.toList()
-    override suspend fun agentName(principal: String) = devices.firstOrNull { it.id == principal && it.isAgent }?.name
-    override suspend fun revoke(principal: String) { slow(); devices.replaceAll { if (it.id == principal && it.isAgent) it.copy(ended = true) else it }; devices.removeAll { it.id == principal && !it.isAgent }; changed() }
+    override suspend fun agents() = agents.toList()
+    override suspend fun agentName(principal: String) = agents.firstOrNull { it.id == principal }?.name
+    override suspend fun endAccess(agent: String) { slow(); agents.replaceAll { if (it.id == agent) it.copy(ended = true) else it }; changed() }
 
-    override suspend fun sync(): SyncStatus { slow(); status = SyncStatus(now().toEpochMilli(), 0u, clashes.size.toUInt(), null); return status }
+    var syncs = 0
+    override suspend fun sync(): SyncStatus { slow(); syncs++; status = SyncStatus(now().toEpochMilli(), 0u, clashes.size.toUInt(), status.problem); return status }
     override suspend fun syncStatus() = SyncStatus(status.lastSynced, status.waiting, clashes.size.toUInt(), status.problem)
 
     private fun fact(id: String): Record? = versions[id]?.lastOrNull()?.takeIf { it.envelope.state == RecordState.CONFIRMED }
@@ -236,7 +209,7 @@ class FakeRepository(var session: SessionState = SessionState.READY, private val
         return put(id, draft.body, draft.collection, draft.source, draft.documents, draft.note).also { changed() }
     }
     override suspend fun markError(id: String, versionId: String) { slow(); if (versions[id]?.last()?.envelope?.versionId != versionId) throw AppException.Conflict(); fact(id)?.let { put(id, it.body, state = RecordState.ENTERED_IN_ERROR) }; changed() }
-    override suspend fun deleteForever(id: String) { slow(); versions.remove(id); changed() }
+    override suspend fun deleteForever(id: String) { slow(); versions.remove(id); talks.values.forEach { talk -> talk.messages.removeAll { id in it.cites } }; changed() }
 
     override suspend fun proposals() = waiting.toList()
     override suspend fun accept(reviewed: Reviewed): Record {
@@ -301,6 +274,12 @@ class FakeRepository(var session: SessionState = SessionState.READY, private val
         return courses(day).filter { it.status == CourseStatus.ACTIVE }.flatMap { view ->
             val record = view.current ?: return@flatMap emptyList()
             val regimen = (record.body as Body.Regimen).value
+            val last = when (val end = regimen.schedule?.end) {
+                is ScheduleEnd.On -> LocalDate.parse(end.date)
+                is ScheduleEnd.AfterDays -> regimen.effectiveFrom.dayOrNull()?.plusDays(end.days.toLong() - 1)
+                else -> null
+            }
+            if (last != null && date > last) return@flatMap emptyList()
             val kind = regimen.schedule?.kind
             val times: List<Pair<LocalTime, Boolean>> = when (kind) {
                 is ScheduleKind.Daily -> kind.times.map { LocalTime.parse(it) to false } + kind.meals.map { MEALS.getValue(it) to true }
@@ -320,16 +299,6 @@ class FakeRepository(var session: SessionState = SessionState.READY, private val
                 PlannedDose(view.course.id, record.id, regimen.product, name, at, about, regimen.dose, state, intake?.id)
             }
         }.sortedBy { it.plannedFor }
-    }
-
-    override suspend fun checkInsForDay(day: String, timeZone: String, now: Long): List<CheckIn> {
-        val date = LocalDate.parse(day)
-        val entries = facts().mapNotNull { (it.body as? Body.SymptomEntry)?.value }.filter { it.happenedAt.dayOrNull() == date }
-        return facts().flatMap { record ->
-            val symptom = (record.body as? Body.Symptom)?.value?.takeIf { it.ended == null } ?: return@flatMap emptyList()
-            val times = (symptom.checkIn?.kind as? ScheduleKind.Daily)?.times.orEmpty()
-            times.map { CheckIn(record.id, symptom.name.text, date.atTime(LocalTime.parse(it)).atZone(ZoneId.of(timeZone)).toInstant().toEpochMilli(), false, entries.any { e -> e.symptom == record.id }) }
-        }
     }
 
     override suspend fun symptomStats(symptom: String, from: String, to: String): SymptomStats {
@@ -368,22 +337,83 @@ class FakeRepository(var session: SessionState = SessionState.READY, private val
         changed()
         return ScanOutcome(document, ids, listOf("The number of tablets in the pack"))
     }
-    override suspend fun ask(question: String, includeSensitive: Boolean): Answer {
-        slow()
-        if (question.contains("weather", ignoreCase = true)) return Answer("Your records do not say.", emptyList(), true, false)
+    // The chat, with written answers. It asks before it uses the sensitive records.
+
+    private class Talk(var info: ChatInfo, val messages: MutableList<ChatMessage> = mutableListOf(), val allowed: MutableSet<String> = mutableSetOf(), var stopped: Boolean = false)
+    private val talks = linkedMapOf<String, Talk>()
+    private val questions = mutableMapOf<String, ApprovalRequest>()
+    /** Thrown by the next answers, as the network or the service would. */
+    var chatFailure: AppException? = null
+    var lastAllowed: List<String>? = null
+    var closed = mutableListOf<String>()
+
+    override suspend fun chats() = talks.values.map { it.info }.sortedByDescending { it.usedAt }
+    override suspend fun startChat(): String = newId().also { id -> now().toEpochMilli().let { talks[id] = Talk(ChatInfo(id, null, it, it)) }; changed() }
+    override suspend fun renameChat(chat: String, name: String) { talks.getValue(chat).run { info = info.copy(name = name.trim().ifEmpty { null }) }; changed() }
+    override suspend fun deleteChat(chat: String) { talks -= chat; questions -= chat; changed() }
+    override suspend fun deleteAllChats() { talks.clear(); questions.clear(); changed() }
+    override suspend fun chatMessages(chat: String) = talks[chat]?.messages.orEmpty().toList()
+    override suspend fun pendingApproval(chat: String) = questions[chat]
+    override fun stopMessage(chat: String) { talks[chat]?.stopped = true }
+    override fun closeChat(chat: String) { closed += chat; questions -= chat; talks[chat]?.run { stopped = true; allowed.clear() } }
+    override fun emergencyNote(message: String) = "If this may be an emergency, call your local emergency number now.".takeIf { "chest pain" in message.lowercase() }
+
+    override suspend fun sendMessage(chat: String, text: String, progress: (ChatProgress) -> Unit): ChatTurn {
+        val at = now().toEpochMilli()
+        talks.getValue(chat).run {
+            messages += ChatMessage(newId(), true, text, emptyList(), true, false, false, at)
+            info = info.copy(usedAt = at)
+        }
+        return answer(chat, null, progress)
+    }
+    override suspend fun retryMessage(chat: String, progress: (ChatProgress) -> Unit) = answer(chat, null, progress)
+    override suspend fun answerApproval(request: String, allowed: List<String>, scope: ApprovalScope): ChatTurn {
+        val chat = questions.entries.firstOrNull { it.value.id == request }?.key ?: throw AppException.Conflict()
+        lastAllowed = allowed
+        questions -= chat
+        if (scope == ApprovalScope.THIS_CHAT) talks.getValue(chat).allowed += allowed
+        return answer(chat, allowed) {}
+    }
+
+    private suspend fun answer(chat: String, allowed: List<String>?, progress: (ChatProgress) -> Unit): ChatTurn {
+        val talk = talks.getValue(chat)
+        val asked = talk.messages.last { it.fromUser }.text.lowercase()
+        talk.stopped = false
+        val private = facts().filter { it.envelope.collection == Collection.SENSITIVE }.takeIf { listOf("mood", "sensitive", "private").any(asked::contains) }.orEmpty()
+        progress(ChatProgress.Thinking); slow()
+        progress(ChatProgress.Searching(if (private.isEmpty()) listOf(RecordKind.REGIMEN, RecordKind.SYMPTOM) else listOf(RecordKind.CONDITION))); slow()
+        chatFailure?.let { throw it }
+        val open = private.filter { it.envelope.versionId !in talk.allowed && allowed == null }
+        if (open.isNotEmpty()) {
+            val items = open.map { ApprovalItem(it.id, it.envelope.versionId, (it.body as? Body.Condition)?.value?.name?.text.orEmpty(), it.body.kind(), (it.body as? Body.Condition)?.value?.began?.start, false) }
+            return ChatTurn.NeedsApproval(ApprovalRequest(newId(), items).also { questions[chat] = it })
+        }
+        progress(ChatProgress.CheckingAnswer); slow()
+        if (talk.stopped) return ChatTurn.Stopped
+        val shared = private.filter { it.envelope.versionId in talk.allowed || it.envelope.versionId in allowed.orEmpty() }
         val change = facts().firstOrNull { (it.body as? Body.Regimen)?.value?.change == RegimenChange.DECREASE }
         val symptom = facts().firstOrNull { it.body is Body.Symptom }
-        return Answer("Your **Examplol** dose went from 20 mg to 10 mg because of dizziness, which began a few days after you started. Dr Example decided this at a phone visit.", listOfNotNull(change?.id, symptom?.id), true, true)
+        fun said(text: String, cites: List<String> = emptyList(), complete: Boolean = true, withheld: Boolean = false, sensitive: Boolean = false) =
+            ChatMessage(newId(), false, text, cites, complete, withheld, sensitive, now().toEpochMilli())
+        val message = when {
+            shared.isNotEmpty() -> said("You recorded **low mood** from spring 2021. It was over in 2022.", shared.map { it.id }, sensitive = true)
+            private.isNotEmpty() -> said("The records I can see do not mention this.", withheld = true)
+            "weather" in asked -> said("Your records do not say.")
+            "allerg" in asked -> facts().filter { it.body is Body.Allergy }.let { all -> said("Your records list these allergies and bad reactions:\n- **Samplicillin**: hives\n- **Latex**: itchy skin, suspected", all.map { it.id }, complete = false) }
+            else -> said("Your **Examplol** dose went from 20 mg to 10 mg because of dizziness, which began a few days after you started. Dr Example decided this at a phone visit.", listOfNotNull(change?.id, symptom?.id))
+        }
+        talk.messages += message
+        return ChatTurn.Answer(message)
     }
+
     override suspend fun visitSummary(appointment: String?, includeSensitive: Boolean) =
         slow().let { Answer("# Since the last visit\n- Examplol was lowered to 10 mg.\n- Dizziness was logged on most days and has eased.\n\n# Questions you wrote down\n- Do I still need this medicine?", facts().filter { it.body is Body.Symptom || it.body is Body.Course }.take(3).map { it.id }, true, true) }
 
     companion object {
+        const val CONFIRM = "confirm"
         fun newId() = UUID.randomUUID().toString()
-        const val WORDS = "amber basket candle dolphin eagle feather garden harbor island jacket kettle lantern"
-        const val NEW_WORDS = "meadow needle orchard pepper quartz ribbon saddle timber umbrella velvet walnut zipper"
         const val FINGERPRINT = "maple orbit cactus velvet river tango"
         private val MEALS = mapOf(Meal.BREAKFAST to LocalTime.of(8, 0), Meal.LUNCH to LocalTime.of(12, 0), Meal.DINNER to LocalTime.of(18, 0), Meal.BEDTIME to LocalTime.of(22, 0))
-        private const val SUMMARY = "# Health summary\n\n## Allergies and bad reactions\n- **Samplicillin**: allergy, hives, moderate\n- **Latex**: intolerance, itchy skin, mild, suspected\n\n## Medicines now\n- **Examplol** 10 mg, every day at 08:00, for high blood pressure\n- **Demozine**, dose unknown, with dinner\n\n## Conditions\n- High blood pressure, active\n\n## Vaccinations\n- Unknown: never asked\n\n## Procedures\n- None known"
+        private const val SUMMARY = "# Health summary\n\n## Allergies and bad reactions\n- **Samplicillin**: allergy, hives, moderate\n- **Latex**: intolerance, itchy skin, mild, suspected\n\n## Medicines now\n- **Examplol** 10 mg, every day at 08:00, for high blood pressure\n- **Demozine**, dose unknown, with dinner\n\n## Conditions\n- High blood pressure, active\n\n## Symptoms in the last 30 days\n- **Dizziness**: noted on 17 days, strongest 7 of 10, last 0 of 10\n- **Headache**: noted on 9 days, strongest 6 of 10, last 4 of 10\n\n## Vaccinations\n- Unknown: never asked\n\n## Procedures\n- None known"
     }
 }

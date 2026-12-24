@@ -8,6 +8,7 @@ generate_immutable_records = true
 # A field called `message` clashes with Throwable.message in Kotlin.
 [crates.anamnesis_ffi.bindings.kotlin.rename]
 "AppError.Refused.message" = "detail"
+"AppError.OthersMustSignOut.message" = "detail"
 "AppError.Attestation.message" = "detail"
 "AppError.StorageUnavailable.message" = "detail"
 "AppError.LocalDataLost.message" = "detail"

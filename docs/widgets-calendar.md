@@ -1,5 +1,7 @@
 # Widgets, reminders and calendar events (2026-12-23)
 
+> **Changed on 2026-12-24:** no dose tracking in the app, and one widget. [simple-app.md](simple-app.md) wins where this document disagrees.
+
 Requested by the user: app widgets, and reminders and events in the phone's own calendar, with no cloud service. App-side only: no server or core change. The record in Anamnesis is always the truth.
 
 ## Calendar and reminders

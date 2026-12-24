@@ -3,47 +3,55 @@ use crate::support::*;
 use anamnesis_client::*;
 use anamnesis_core::model::*;
 use anamnesis_server::test_support::TestServer;
-use std::time::Duration;
-
-const PRF: [u8; 32] = [42; 32];
+use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD};
 
 #[tokio::test(flavor = "multi_thread")]
-async fn two_devices_an_agent_and_a_recovery() {
+async fn three_phones_and_an_agent() {
     let server = TestServer::start().await;
-    let (a, _, account) = sign_up(&server, "Phone", None).await;
-    assert_eq!(account.recovery_words.split(' ').count(), 24);
-    assert_eq!(Some(&account.fingerprint), a.fingerprint().as_ref());
+    let a = sign_up(&server).await;
     a.create(condition("Asthma")).unwrap();
     a.create(sensitive("Depression")).unwrap();
     a.sync().await.unwrap();
 
-    let b = join(&server, &a, "Tablet").await;
+    let b = join(&server, &a).await;
     assert_eq!(names(&b), ["Asthma", "Depression"]);
-
     let agent = connect(&server, &b, "Helper", &GENERAL).await;
     assert_eq!(names(&agent), ["Asthma"], "an agent sees only what it was granted");
     assert_eq!(agent.fingerprint(), None, "an agent must not repeat the words by itself");
 
-    let c = Device::new(&server, "New phone").await;
-    c.unlock_with_recovery(&account.recovery_words).await.unwrap();
-    assert_eq!(c.state(), State::Ready);
+    // After every key was replaced, the passkey still opens all of it.
+    b.end_agent_access(&agent.id()).await.unwrap();
+    b.create(condition("After the rotation")).unwrap();
+    b.sync().await.unwrap();
+    let c = join(&server, &a).await;
+    c.create(condition("From C")).unwrap();
     c.sync().await.unwrap();
-    assert_eq!(names(&c), ["Asthma", "Depression"]);
-    assert_eq!(c.fingerprint(), a.fingerprint());
+    for device in [&a, &b, &c] {
+        device.sync().await.unwrap();
+        assert_eq!(names(device), ["After the rotation", "Asthma", "Depression", "From C"]);
+        assert_eq!((device.sync_status().problem, device.fingerprint()), (None, a.fingerprint()));
+        let agents: Vec<_> = device.agents().unwrap().into_iter().map(|p| (p.name, p.ended)).collect();
+        assert_eq!(agents, [("Helper".to_owned(), true)]);
+    }
 
-    a.sync().await.unwrap();
-    let list: Vec<_> = a.principals().unwrap().into_iter().map(|p| (p.name, p.is_agent, p.is_this_device)).collect();
-    let expected = [("Phone", false, true), ("Tablet", false, false), ("Helper", true, false), ("New phone", false, false)];
-    assert_eq!(list, expected.map(|(n, x, y)| (n.to_owned(), x, y)));
+    // Nothing that opens the account was ever sent.
+    let output = BASE64_URL_SAFE_NO_PAD.encode(a.passkey.as_ref().unwrap().output);
+    for device in [&a, &b, &c] {
+        for request in device.proxy.sent.lock().unwrap().iter() {
+            for secret in [output.as_str(), "Asthma", "rotation"] {
+                assert!(!request.contains(secret), "{secret} was sent");
+            }
+        }
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn offline_edits_conflict_and_the_user_picks() {
     let server = TestServer::start().await;
-    let (a, ..) = sign_up(&server, "A", None).await;
+    let a = sign_up(&server).await;
     let first = a.create(condition("Asthma")).unwrap();
     a.sync().await.unwrap();
-    let b = join(&server, &a, "B").await;
+    let b = join(&server, &a).await;
     let id = first.envelope.id.as_str();
 
     a.offline(true);
@@ -102,7 +110,7 @@ async fn offline_edits_conflict_and_the_user_picks() {
 #[tokio::test(flavor = "multi_thread")]
 async fn agents_only_propose() {
     let server = TestServer::start().await;
-    let (a, ..) = sign_up(&server, "A", None).await;
+    let a = sign_up(&server).await;
     let fact = a.create(condition("Asthma")).unwrap();
     let id = fact.envelope.id.as_str();
     a.sync().await.unwrap();
@@ -125,7 +133,7 @@ async fn agents_only_propose() {
     assert_eq!(names(&a), ["Asthma"], "a proposal is not a fact");
     let waiting = a.proposals().unwrap();
     assert_eq!(waiting.iter().map(|p| name_of(&p.proposed)).collect::<Vec<_>>(), ["Gout", "Flu", "Severe asthma"]);
-    assert!(waiting.iter().all(|p| p.author_is_agent && p.author_name == "Helper"));
+    assert!(waiting.iter().all(|p| p.agent_name.as_deref() == Some("Helper")));
     assert_eq!(waiting[2].current.as_ref().map(name_of), Some("Asthma"));
 
     let edited = condition("Gout, left foot").body;
@@ -143,7 +151,7 @@ async fn agents_only_propose() {
 #[tokio::test(flavor = "multi_thread")]
 async fn proposals_that_need_each_other() {
     let server = TestServer::start().await;
-    let (a, ..) = sign_up(&server, "A", None).await;
+    let a = sign_up(&server).await;
     let agent = connect(&server, &a, "Helper", &GENERAL).await;
     let made = agent.propose_all(vec![course(None), start("@0")]).unwrap();
     assert!(agent.propose_all(vec![start("@0")]).is_err(), "nothing earlier to refer to");
@@ -171,7 +179,7 @@ async fn proposals_that_need_each_other() {
 #[tokio::test(flavor = "multi_thread")]
 async fn drafts_are_all_or_nothing() {
     let server = TestServer::start().await;
-    let (a, ..) = sign_up(&server, "A", None).await;
+    let a = sign_up(&server).await;
     let made = a.create_all(vec![condition("Pain"), course(Some("@0")), start("@1")]).unwrap();
     let Body::Course { value } = &made[1].body else { panic!() };
     assert_eq!(value.reasons, [made[0].envelope.id.clone()]);
@@ -186,8 +194,8 @@ async fn drafts_are_all_or_nothing() {
 #[tokio::test(flavor = "multi_thread")]
 async fn revoking_replaces_the_keys() {
     let server = TestServer::start().await;
-    let (a, _, account) = sign_up(&server, "A", None).await;
-    let b = join(&server, &a, "B").await;
+    let a = sign_up(&server).await;
+    let b = join(&server, &a).await;
     let agent = connect(&server, &a, "Helper", &GENERAL).await;
     a.create(condition("Old")).unwrap();
     a.sync().await.unwrap();
@@ -195,9 +203,8 @@ async fn revoking_replaces_the_keys() {
 
     // B wrote this before the keys changed and has not uploaded it (security rule 14).
     b.create(condition("Written before")).unwrap();
-    a.revoke(&agent.id()).await.unwrap();
-    let ended: Vec<_> = a.principals().unwrap().into_iter().map(|p| (p.name, p.ended)).collect();
-    assert_eq!(ended, [("A", false), ("B", false), ("Helper", true)].map(|(n, e)| (n.to_owned(), e)));
+    a.end_agent_access(&agent.id()).await.unwrap();
+    assert!(a.agents().unwrap()[0].ended);
     a.create(condition("New")).unwrap();
     a.sync().await.unwrap();
     b.sync().await.unwrap();
@@ -215,82 +222,21 @@ async fn revoking_replaces_the_keys() {
     // Only what the agent could read was replaced.
     let manifest: anamnesis_protocol::Manifest = serde_json::from_str(&rogue.state.manifest.manifest).unwrap();
     assert_eq!([manifest.keys["general"].len(), manifest.keys["sensitive"].len()], [2, 1]);
-    assert!(!rogue.state.wrapped_keys.iter().any(|w| w.purpose == "collection:general:2" && w.principal == agent_id(&agent)));
+    assert!(!rogue.state.wrapped_keys.iter().any(|w| w.purpose == "collection:general:2" && w.principal == agent.id()));
 
-    a.revoke(&b.id()).await.unwrap();
-    assert!(matches!(a.revoke(&a.id()).await, Err(ClientError::NotAllowed(_))));
-    let c = Device::new(&server, "C").await;
-    c.unlock_with_recovery(&account.recovery_words).await.unwrap();
-    c.sync().await.unwrap();
-    assert_eq!(names(&c), ["New", "Old", "Written before"]);
-}
-fn agent_id(agent: &Device) -> String {
-    agent.id()
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_passkey_with_prf_opens_the_account_on_a_fresh_device() {
-    let server = TestServer::start().await;
-    let (a, passkey, account) = sign_up(&server, "A", Some(PRF)).await;
-    a.create(condition("Asthma")).unwrap();
-    a.sync().await.unwrap();
-
-    let b = Device::new(&server, "B").await;
-    assert_eq!(sign_in(&b, &passkey).await.unwrap(), State::Ready);
-    b.sync().await.unwrap();
-    assert_eq!(names(&b), ["Asthma"]);
-
-    // After every key was replaced, a third device still gets them all.
-    a.revoke(&b.id()).await.unwrap();
-    a.create(condition("After the rotation")).unwrap();
-    a.sync().await.unwrap();
-    let c = Device::new(&server, "C").await;
-    assert_eq!(sign_in(&c, &passkey).await.unwrap(), State::Ready);
-    c.create(condition("From C")).unwrap();
-    c.sync().await.unwrap();
-    a.sync().await.unwrap();
-    assert_eq!(names(&c), ["After the rotation", "Asthma", "From C"]);
-    assert_eq!(names(&a), names(&c));
-
-    // Another PRF output does not open it, and the recovery key does.
-    let wrong = Passkey { key: passkey.key, prf: Some([1; 32]) };
-    let d = Device::new(&server, "D").await;
-    assert_eq!(sign_in(&d, &wrong).await.unwrap(), State::SignedInLocked);
-    assert!(matches!(d.list(RecordKind::Condition), Err(ClientError::SignedOut)));
-    d.unlock_with_recovery(&account.recovery_words).await.unwrap();
-    assert_eq!(d.state(), State::Ready);
-
-    // Nothing that opens the account was ever sent.
-    use base64::Engine;
-    let encoded = base64::prelude::BASE64_URL_SAFE_NO_PAD.encode(PRF);
-    for device in [&a, &b, &c, &d] {
-        for request in device.proxy.sent.lock().unwrap().iter() {
-            for secret in [encoded.as_str(), "Asthma", "rotation", &account.recovery_words] {
-                assert!(!request.contains(secret), "{} was sent", secret);
-            }
-        }
+    // A phone is no agent, and none ends the access of another one.
+    for id in [a.id(), b.id()] {
+        assert!(matches!(a.end_agent_access(&id).await, Err(ClientError::NotFound)));
     }
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_passkey_without_prf_learns_it_at_the_recovery() {
-    let server = TestServer::start().await;
-    let (_a, mut passkey, account) = sign_up(&server, "A", None).await;
-    passkey.prf = Some(PRF);
-    let b = Device::new(&server, "B").await;
-    assert_eq!(sign_in(&b, &passkey).await.unwrap(), State::SignedInLocked);
-    assert!(matches!(b.unlock_with_recovery("not the words").await, Err(ClientError::Input(_))));
-    b.unlock_with_recovery(&account.recovery_words).await.unwrap();
-    // The next device needs no words.
-    let c = Device::new(&server, "C").await;
-    assert_eq!(sign_in(&c, &passkey).await.unwrap(), State::Ready);
+    let c = join(&server, &a).await;
+    assert_eq!(names(&c), ["New", "Old", "Written before"]);
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn nothing_is_lost_or_doubled_in_a_crash() {
     let server = TestServer::start().await;
-    let (mut a, ..) = sign_up(&server, "A", None).await;
-    let b = join(&server, &a, "B").await;
+    let mut a = sign_up(&server).await;
+    let b = join(&server, &a).await;
     // Written, never sent.
     let one = a.create(condition("One")).unwrap();
     a.restart();
@@ -312,12 +258,9 @@ async fn nothing_is_lost_or_doubled_in_a_crash() {
 #[tokio::test(flavor = "multi_thread")]
 async fn an_answer_lost_at_sign_up() {
     let server = TestServer::start().await;
-    let device = Device::new(&server, "A").await;
+    let device = Device::new(&server).await;
     device.proxy.lose_answer("PUT /account");
-    let request = device.begin_sign_up().await.unwrap();
-    let start = anamnesis_protocol::PasskeyStart { ceremony: request.ceremony.clone(), options: serde_json::from_str(&request.options_json).unwrap() };
-    let (_, credential) = anamnesis_server::test_support::SoftPasskey::register(&start, &server.url);
-    device.finish_sign_up(&request.ceremony, &credential.to_string()).await.unwrap();
+    try_sign_up(&server, &device, Prf::AtCreation).await.unwrap();
     device.create(condition("Asthma")).unwrap();
     device.sync().await.unwrap();
 }
@@ -325,16 +268,16 @@ async fn an_answer_lost_at_sign_up() {
 #[tokio::test(flavor = "multi_thread")]
 async fn two_devices_change_the_account_at_once() {
     let server = TestServer::start().await;
-    let (a, ..) = sign_up(&server, "A", None).await;
-    let b = join(&server, &a, "B").await;
+    let a = sign_up(&server).await;
+    let b = join(&server, &a).await;
     let one = connect(&server, &a, "One", &GENERAL).await;
     let two = connect(&server, &a, "Two", &GENERAL).await;
     // A's change waits on the way while B's gets through.
     let (reached, open) = a.proxy.hold("POST /account/update");
     let (client, gone) = (a.client.clone(), one.id());
-    let revoke = tokio::spawn(async move { client.revoke(&gone).await });
+    let revoke = tokio::spawn(async move { client.end_agent_access(&gone).await });
     reached.notified().await;
-    b.revoke(&two.id()).await.unwrap();
+    b.end_agent_access(&two.id()).await.unwrap();
     open.notify_one();
     revoke.await.unwrap().unwrap();
 
@@ -342,7 +285,7 @@ async fn two_devices_change_the_account_at_once() {
     a.sync().await.unwrap();
     b.sync().await.unwrap();
     assert_eq!(names(&b), ["After both"]);
-    assert_eq!(b.principals().unwrap().iter().filter(|p| p.ended).count(), 2);
+    assert_eq!(b.agents().unwrap().iter().filter(|p| p.ended).count(), 2);
     // Security rule 3: nothing from the refused try was sent again.
     let sent = a.proxy.sent_to("POST /account/update");
     assert_eq!(sent.len(), 2);
@@ -358,15 +301,15 @@ async fn two_devices_change_the_account_at_once() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_key_replaced_during_an_upload() {
     let server = TestServer::start().await;
-    let (a, ..) = sign_up(&server, "A", None).await;
-    let b = join(&server, &a, "B").await;
+    let a = sign_up(&server).await;
+    let b = join(&server, &a).await;
     let agent = connect(&server, &a, "Helper", &GENERAL).await;
     b.create(condition("On the way")).unwrap();
     let (reached, open) = b.proxy.hold("POST /versions");
     let client = b.client.clone();
     let sync = tokio::spawn(async move { client.sync().await });
     reached.notified().await;
-    a.revoke(&agent.id()).await.unwrap();
+    a.end_agent_access(&agent.id()).await.unwrap();
     open.notify_one();
     let status = sync.await.unwrap().unwrap();
     assert_eq!((status.waiting, status.problem), (0, None));
@@ -378,8 +321,8 @@ async fn a_key_replaced_during_an_upload() {
 #[tokio::test(flavor = "multi_thread")]
 async fn deleting_for_ever() {
     let server = TestServer::start().await;
-    let (a, ..) = sign_up(&server, "A", None).await;
-    let b = join(&server, &a, "B").await;
+    let a = sign_up(&server).await;
+    let b = join(&server, &a).await;
     let agent = connect(&server, &a, "Helper", &GENERAL).await;
     let file = FileData { name: "scan.png".into(), media_type: "image/png".into(), data: b"a picture".to_vec() };
     let document = a.attach_document("Letter", "letter", Collection::General, vec![file]).unwrap();
@@ -405,7 +348,7 @@ async fn deleting_for_ever() {
         assert_eq!(names(device), ["Kept"]);
     }
     // A device that comes later sees a log with holes and accepts them.
-    let c = join(&server, &a, "C").await;
+    let c = join(&server, &a).await;
     assert_eq!(names(&c), ["Kept"]);
     assert_eq!(c.sync_status().problem, None);
 
@@ -420,7 +363,7 @@ async fn deleting_for_ever() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_scan_is_a_proposal() {
     let server = TestServer::start().await;
-    let (a, ..) = sign_up(&server, "A", None).await;
+    let a = sign_up(&server).await;
     let file = || FileData { name: "scan.pdf".into(), media_type: "application/pdf".into(), data: b"%PDF".to_vec() };
     let details = |title: &str| Document {
         kind: "letter".into(),
@@ -445,7 +388,7 @@ async fn a_scan_is_a_proposal() {
     let all: Vec<_> = proposals.iter().map(reviewed).collect();
     a.accept_all(&all).unwrap();
     a.sync().await.unwrap();
-    let b = join(&server, &a, "B").await;
+    let b = join(&server, &a).await;
     assert_eq!(b.sync_status().problem, None);
     let course = &b.list(RecordKind::Course).unwrap()[0];
     assert_eq!((course.envelope.source.kind, &course.envelope.documents), (SourceKind::AiScan, &vec![id.clone()]));
@@ -462,7 +405,7 @@ async fn a_scan_is_a_proposal() {
 #[tokio::test(flavor = "multi_thread")]
 async fn the_database_is_encrypted_and_its_key_is_never_replaced() {
     let server = TestServer::start().await;
-    let (a, ..) = sign_up(&server, "A", None).await;
+    let a = sign_up(&server).await;
     a.create(condition("Asthma")).unwrap();
     let bytes = a.database();
     assert!(bytes.len() > 4096 && !bytes.starts_with(b"SQLite format 3"));
@@ -486,64 +429,6 @@ async fn the_database_is_encrypted_and_its_key_is_never_replaced() {
     }
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn deleting_the_account() {
-    let server = TestServer::start().await;
-    let (a, passkey, account) = sign_up(&server, "A", Some(PRF)).await;
-    let b = join(&server, &a, "B").await;
-    a.create(condition("Asthma")).unwrap();
-    a.sync().await.unwrap();
-    b.sync().await.unwrap();
-    let date = a.delete_account().await.unwrap();
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis();
-    let days = (date as f64 - now as f64) / 86_400_000.0;
-    assert!((6.9..7.1).contains(&days), "{days}");
-    assert_eq!(a.delete_account().await.unwrap(), date, "asking again does not move it");
-    // Both keep their records and know the date, also after a restart. Nobody else gets in.
-    let sync = b.sync().await;
-    assert!(matches!(&sync, Err(ClientError::NotAllowed(m)) if m.contains("being deleted")), "{sync:?}");
-    let mut b = b;
-    b.restart();
-    for device in [&a, &b] {
-        assert_eq!((device.phase(), device.state()), (Phase::Closing { erase_at: date }, State::Ready));
-        assert_eq!(names(device), ["Asthma"]);
-    }
-    let c = Device::new(&server, "C").await;
-    assert!(sign_in(&c, &passkey).await.is_err());
-    assert_eq!(c.phase(), Phase::Closing { erase_at: date });
-    assert!(matches!(c.unlock_with_recovery(&account.recovery_words).await, Err(ClientError::NotAllowed(_))));
-
-    // Only the right words cancel it.
-    let (_other, _, stranger) = sign_up(&server, "Other", None).await;
-    assert!(matches!(b.cancel_deletion("no words").await, Err(ClientError::Input(_))));
-    assert!(matches!(b.cancel_deletion(&stranger.recovery_words).await, Err(ClientError::NotAllowed(_))));
-    c.cancel_deletion(&account.recovery_words).await.unwrap();
-    assert_eq!(b.phase(), Phase::Closing { erase_at: date }, "B has not heard");
-    b.sync().await.unwrap();
-    assert_eq!(b.phase(), Phase::Open);
-
-    // The second time nobody cancels it.
-    b.delete_account().await.unwrap();
-    server.advance_clock(Duration::from_secs(7 * 86_400 + 60));
-    server.clean_up().await;
-    assert!(matches!(a.sync().await, Err(ClientError::SignedOut)));
-    assert_eq!((a.phase(), names(&a)), (Phase::AccessEnded, vec!["Asthma".to_owned()]));
-    assert!(c.unlock_with_recovery(&account.recovery_words).await.is_err());
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn deleting_the_account_at_once() {
-    let server = TestServer::start().await;
-    let (a, _, account) = sign_up(&server, "A", None).await;
-    let (other, _, stranger) = sign_up(&server, "Other", None).await;
-    assert!(matches!(a.delete_account_now(&stranger.recovery_words).await, Err(ClientError::NotAllowed(_))));
-    other.sync().await.unwrap();
-    a.delete_account().await.unwrap();
-    a.delete_account_now(&account.recovery_words).await.unwrap();
-    assert_eq!((a.state(), a.phase()), (State::NoAccount, Phase::Open));
-    assert!(Device::new(&server, "B").await.unlock_with_recovery(&account.recovery_words).await.is_err());
-}
-
 /// Counts notifications since the last call.
 fn count_changes(client: &Client) -> impl Fn() -> usize {
     use std::sync::{Arc, atomic::{AtomicUsize, Ordering::SeqCst}};
@@ -558,8 +443,8 @@ fn count_changes(client: &Client) -> impl Fn() -> usize {
 #[tokio::test(flavor = "multi_thread")]
 async fn only_real_changes_are_announced() {
     let server = TestServer::start().await;
-    let (a, ..) = sign_up(&server, "A", None).await;
-    let b = join(&server, &a, "B").await;
+    let a = sign_up(&server).await;
+    let b = join(&server, &a).await;
     let agent = connect(&server, &a, "Helper", &GENERAL).await;
     let one = a.create(condition("One")).unwrap();
     a.sync().await.unwrap();
@@ -585,7 +470,7 @@ async fn only_real_changes_are_announced() {
     agent.sync().await.unwrap();
     b.sync().await.unwrap();
     assert_eq!(changes(), 1);
-    a.revoke(&agent.id()).await.unwrap();
+    a.end_agent_access(&agent.id()).await.unwrap();
     b.sync().await.unwrap();
     assert_eq!(changes(), 1);
     quiet("after changes").await;
@@ -631,14 +516,14 @@ async fn only_real_changes_are_announced() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn cancelling_a_join() {
+async fn cancelling_a_connection() {
     let server = TestServer::start().await;
-    let (a, ..) = sign_up(&server, "A", None).await;
-    let b = Device::new(&server, "B").await;
-    let code = b.begin_join().await.unwrap();
+    let a = sign_up(&server).await;
+    let b = Device::agent(&server, "Helper").await;
+    let code = b.begin_connect().await.unwrap();
     // While it waits between two questions, and while a question is on the way.
     for on_the_way in [false, true] {
-        let code = if on_the_way { b.begin_join().await.unwrap() } else { code.clone() };
+        let code = if on_the_way { b.begin_connect().await.unwrap() } else { code.clone() };
         let pairing = a.preview_pairing(&code).await.unwrap().pairing;
         let (reached, _open) = if on_the_way { b.proxy.hold(&format!("GET /pairings/{pairing}")) } else { Default::default() };
         let client = b.client.clone();
@@ -656,13 +541,13 @@ async fn cancelling_a_join() {
     b.cancel_join().unwrap();
     assert!(matches!(b.wait_for_approval().await, Err(ClientError::Pairing(_))));
 
-    // Approved but not confirmed: gone too. Confirmed: it is no longer a join.
-    let code = b.begin_join().await.unwrap();
-    approve(&a, &code, &[]).await;
+    // Approved but not confirmed: gone too. Confirmed: nothing is left to cancel.
+    let code = b.begin_connect().await.unwrap();
+    approve(&a, &code, &GENERAL).await;
     b.wait_for_approval().await.unwrap();
     b.cancel_join().unwrap();
-    assert_eq!((b.state(), b.fingerprint()), (State::NoAccount, None));
-    let c = join(&server, &a, "C").await;
+    assert_eq!(b.state(), State::NoAccount);
+    let c = connect(&server, &a, "Helper", &GENERAL).await;
     c.cancel_join().unwrap();
     assert_eq!(c.state(), State::Ready);
 }
@@ -670,32 +555,32 @@ async fn cancelling_a_join() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_restart_while_waiting_for_approval() {
     let server = TestServer::start().await;
-    let (a, ..) = sign_up(&server, "A", None).await;
-    let mut b = Device::new(&server, "B").await;
+    let a = sign_up(&server).await;
+    let mut b = Device::agent(&server, "Helper").await;
     assert_eq!(b.pending_join().unwrap(), None);
-    let code = b.begin_join().await.unwrap();
+    let code = b.begin_connect().await.unwrap();
     b.restart_bare();
     assert_eq!(b.pending_join().unwrap(), Some(code.clone()));
-    approve(&a, &code, &[]).await;
+    approve(&a, &code, &GENERAL).await;
     b.restart_bare();
     b.wait_for_approval().await.unwrap();
     assert_eq!(b.pending_join().unwrap(), None);
     b.restart_bare();
     assert_eq!(b.state(), State::Unconfirmed);
-    b.confirm_join().await.unwrap();
-    assert_eq!(b.status().unwrap().me.unwrap().name, "B");
+    b.confirm_connection(&a.fingerprint().unwrap()).await.unwrap();
+    assert_eq!(b.status().unwrap().me.unwrap().name, "Helper");
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn pairing_that_does_not_end_in_approval() {
     let server = TestServer::start().await;
-    let (a, ..) = sign_up(&server, "A", None).await;
-    let mut agent = Device::new(&server, "Helper").await;
+    let a = sign_up(&server).await;
+    let mut agent = Device::agent(&server, "Helper").await;
     let code = agent.begin_connect().await.unwrap();
     // The wait survives a restart.
     agent.restart();
     let preview = a.preview_pairing(&code.to_lowercase().replace('-', " ")).await.unwrap();
-    assert_eq!((preview.is_agent, preview.name.as_str(), &preview.code), (true, "Helper", &code));
+    assert_eq!((preview.name.as_str(), &preview.code), ("Helper", &code));
     let twice = [GENERAL[0].clone(), GENERAL[0].clone()];
     for (grants, until) in [(&[][..], None), (&twice[..], None), (&GENERAL[..], Some(1))] {
         assert!(matches!(a.approve_pairing(&preview.pairing, grants, until).await, Err(ClientError::Input(_))));
@@ -706,57 +591,3 @@ async fn pairing_that_does_not_end_in_approval() {
     assert!(matches!(a.preview_pairing("ABC").await, Err(ClientError::Input(_))));
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn adding_a_passkey() {
-    let server = TestServer::start().await;
-    let (a, ..) = sign_up(&server, "A", None).await;
-    a.create(condition("Asthma")).unwrap();
-    a.sync().await.unwrap();
-    // With a PRF result at once, with one that is lost on the way, and without one.
-    for (prf, lost, unlocks) in [(Some(PRF), false, true), (Some([9; 32]), true, false), (None, false, false)] {
-        let request = a.begin_add_passkey().await.unwrap();
-        let (mut passkey, answer) = new_passkey(&server, &request, prf);
-        if lost {
-            a.proxy.lose_answer("POST /account/update");
-        }
-        assert_eq!(a.finish_add_passkey(&request.ceremony, &answer).await.unwrap(), unlocks);
-        let state = if unlocks || lost { State::Ready } else { State::SignedInLocked };
-        let b = Device::new(&server, "B").await;
-        assert_eq!(sign_in(&b, &passkey).await.unwrap(), state);
-        if state == State::SignedInLocked {
-            // Signing in with it on this device teaches it.
-            passkey.prf = Some([5; 32]);
-            assert_eq!(sign_in(&a, &passkey).await.unwrap(), State::Ready);
-            let c = Device::new(&server, "C").await;
-            assert_eq!(sign_in(&c, &passkey).await.unwrap(), State::Ready);
-            c.sync().await.unwrap();
-            assert_eq!(names(&c), ["Asthma"]);
-        }
-        assert!(matches!(a.finish_add_passkey(&request.ceremony, &answer).await, Err(ClientError::NotAllowed(_))), "used up");
-    }
-    let agent = connect(&server, &a, "Helper", &GENERAL).await;
-    assert!(matches!(agent.begin_add_passkey().await, Err(ClientError::NotAllowed(_))));
-    assert!(matches!(Device::new(&server, "New").await.begin_add_passkey().await, Err(ClientError::SignedOut)));
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn deleting_the_account_with_only_a_passkey() {
-    let server = TestServer::start().await;
-    let (a, passkey, _) = sign_up(&server, "A", None).await;
-    // The phone is gone, and so are the words.
-    let b = Device::new(&server, "B").await;
-    assert!(matches!(b.delete_account().await, Err(ClientError::SignedOut)));
-    assert_eq!(sign_in(&b, &passkey).await.unwrap(), State::SignedInLocked);
-    server.advance_clock(Duration::from_secs(301));
-    match b.delete_account().await {
-        Err(ClientError::NotAllowed(m)) => assert!(m.contains("sign in with your passkey again"), "{m}"),
-        r => panic!("{r:?}"),
-    }
-    assert_eq!(b.state(), State::SignedInLocked, "nothing was erased");
-    a.sync().await.unwrap();
-    sign_in(&b, &passkey).await.unwrap();
-    let erase_at = b.delete_account().await.unwrap();
-    assert!(a.sync().await.is_err());
-    assert_eq!((a.phase(), b.phase()), (Phase::Closing { erase_at }, Phase::Closing { erase_at }));
-    assert!(sign_in(&b, &passkey).await.is_err());
-}

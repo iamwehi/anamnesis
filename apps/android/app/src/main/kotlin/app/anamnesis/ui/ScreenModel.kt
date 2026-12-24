@@ -24,15 +24,11 @@ import kotlinx.coroutines.launch
 val LocalBackend = staticCompositionLocalOf<Backend> { error("no backend") }
 val LocalSettings = staticCompositionLocalOf<AppSettings> { error("no settings") }
 
-/** The state of the account, and the ways out of the main screens into the flows that change it. */
+/** The state of the account, and the way to the page that explains it. */
 class AccountDoor(
     val session: SessionState = SessionState.READY,
-    /** Explains a session that has ended, or goes on with something unfinished. */
+    /** Explains a session that has ended. */
     val open: () -> Unit = {},
-    val stolen: () -> Unit = {},
-    val move: () -> Unit = {},
-    /** Reconnecting devices, after a key replacement or a move. */
-    val reconnect: () -> Unit = {},
 )
 
 val LocalAccount = staticCompositionLocalOf { AccountDoor() }

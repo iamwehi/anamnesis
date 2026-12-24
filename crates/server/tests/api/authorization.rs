@@ -9,7 +9,7 @@ struct Route {
     method: Method,
     path: String,
     body: Value,
-    /// Kinds that may call it, of "passkey", "device", "agent" and "recovery".
+    /// Kinds that may call it, of "passkey", "device" and "agent".
     allowed: &'static [&'static str],
 }
 
@@ -19,7 +19,7 @@ async fn every_route_checks_the_kind_of_caller() {
     let mut account = Account::create(&server).await;
     let grants = || vec![grant("general", Access::ReadAndPropose)];
     let agent = account.add(PrincipalKind::Agent, grants()).await;
-    let revoked = account.add(PrincipalKind::Device, vec![]).await;
+    let revoked = account.add(PrincipalKind::Agent, grants()).await;
     account.revoke(&revoked.id).await;
     let expired = account.add(PrincipalKind::Agent, grants()).await;
     sqlx::query("UPDATE principals SET expires_at = 1 WHERE id = $1")
@@ -32,7 +32,7 @@ async fn every_route_checks_the_kind_of_caller() {
         .bind(&account.id).bind(&old.token).execute(server.database()).await.unwrap();
 
     let update = account.next_update(vec![], vec![], vec![]);
-    let setup = json!({ "account_sign_public": account.key.sign_public(), "certs": [], "wrapped_keys": [], "prf_wraps": [], "manifest": update.manifest });
+    let setup = json!({ "account_sign_public": account.key.sign_public(), "certs": [], "wrapped_keys": [], "prf_wrap": { "credential_id": "", "sealed": "" }, "manifest": update.manifest });
     let approval = json!({ "account_sign_public": account.key.sign_public(), "cert": account.certs[0], "wrapped_keys": [], "manifest": update.manifest });
     let tombstone = account.tombstone(
         &account.device,
@@ -53,13 +53,13 @@ async fn every_route_checks_the_kind_of_caller() {
             Method::GET,
             "/account",
             none.clone(),
-            &["passkey", "device", "agent", "recovery"],
+            &["passkey", "device", "agent"],
         ),
         route(
             Method::POST,
             "/account/update",
             json!(stale),
-            &["passkey", "device", "recovery"],
+            &["passkey", "device"],
         ),
         route(
             Method::POST,
@@ -71,12 +71,12 @@ async fn every_route_checks_the_kind_of_caller() {
             Method::GET,
             "/versions?after=0",
             none.clone(),
-            &["device", "agent", "recovery"],
+            &["passkey", "device", "agent"],
         ),
         route(Method::POST, "/tombstones", json!(tombstone), &["device"]),
         route(
             Method::PUT,
-            "/blobs/x?collection=general",
+            "/blobs/x?collection=general&key_version=1",
             json!("data"),
             &["device"],
         ),
@@ -84,7 +84,7 @@ async fn every_route_checks_the_kind_of_caller() {
             Method::GET,
             "/blobs/x?collection=general",
             none.clone(),
-            &["device", "agent"],
+            &["passkey", "device", "agent"],
         ),
         route(
             Method::DELETE,
@@ -115,61 +115,54 @@ async fn every_route_checks_the_kind_of_caller() {
             Method::POST,
             "/passkey/add/start",
             none.clone(),
-            &["device"],
+            &["passkey"],
         ),
         route(
             Method::POST,
             "/passkey/add/finish",
-            json!({ "ceremony": "x", "credential": {} }),
-            &["device"],
+            json!({ "ceremony": "x", "credential": {}, "prf_wrap": { "credential_id": "", "sealed": "" } }),
+            &["passkey"],
         ),
-        route(Method::GET, "/passkeys", Value::Null, &["device"]),
-        route(Method::DELETE, "/passkeys/AAAA", Value::Null, &["device"]),
+        route(Method::GET, "/blobs", Value::Null, &["passkey", "device"]),
         route(
             Method::GET,
-            "/account/status",
+            "/blobs/deleted",
             Value::Null,
-            &["passkey", "device", "agent", "recovery"],
+            &["passkey", "device"],
         ),
-        // Nothing to undo yet, so these change nothing.
+        route(
+            Method::POST,
+            "/blobs/y/restore",
+            Value::Null,
+            &["passkey", "device"],
+        ),
+        // Nothing to undo yet, so this changes nothing.
         route(
             Method::DELETE,
             "/account/deletion",
             Value::Null,
-            &["recovery"],
-        ),
-        route(
-            Method::DELETE,
-            "/account/freeze",
-            Value::Null,
-            &["recovery"],
+            &["passkey"],
         ),
         route(
             Method::POST,
-            "/account/replace-key",
+            "/account/sign-out-others",
             Value::Null,
-            &["recovery"],
+            &["passkey"],
         ),
-        // These would end the sessions, so only the refusals are tried here.
-        route(Method::POST, "/account/freeze", Value::Null, &["recovery"]),
+        route(Method::POST, "/account/hold", Value::Null, &["passkey"]),
+        route(Method::DELETE, "/account/hold", Value::Null, &["passkey"]),
         route(
-            Method::DELETE,
-            "/account?now=true",
-            Value::Null,
-            &["recovery"],
+            Method::POST,
+            "/account/key-copies",
+            json!({ "wrapped_keys": [] }),
+            &["device"],
         ),
         // Last, because it closes the account.
-        route(
-            Method::DELETE,
-            "/account",
-            none,
-            &["recovery", "device", "passkey"],
-        ),
+        route(Method::DELETE, "/account", none, &["passkey"]),
     ];
     let callers = [
         ("agent", agent.token.as_str()),
         ("passkey", account.passkey_token.as_str()),
-        ("recovery", account.recovery.token.as_str()),
         ("device", account.device.token.as_str()),
     ];
     let strangers = [
@@ -205,28 +198,30 @@ async fn every_route_checks_the_kind_of_caller() {
                 "{method} {path}"
             );
         }
-        // Those who may not first: an allowed DELETE /account ends the other sessions.
         for (kind, token) in callers.iter().filter(|(kind, _)| !allowed.contains(kind)) {
             let reply = call(token).await;
+            let code = match allowed {
+                ["passkey"] => "passkey_needed",
+                _ if *kind == "agent" && allowed.contains(&"passkey") => "passkey_needed",
+                _ => "not_allowed",
+            };
             assert_eq!(
                 (reply.status.as_u16(), reply.body["code"].as_str()),
-                (403, Some("not_allowed")),
+                (403, Some(code)),
                 "{kind} {method} {path}"
             );
         }
-        if path == "/account?now=true" || (method == Method::POST && path == "/account/freeze") {
-            continue;
-        }
-        let ends = method == Method::DELETE && path == "/account";
         for (kind, token) in callers.iter().filter(|(kind, _)| allowed.contains(kind)) {
             let reply = call(token).await;
             assert!(
                 !matches!(reply.status.as_u16(), 401 | 403 | 405 | 500),
                 "{kind} {method} {path}: {reply:?}"
             );
-            if ends {
-                break;
-            }
+        }
+        if path == "/account/hold" {
+            // Or the next refusals would all be "busy".
+            let token = &account.passkey_token;
+            assert_eq!(account.http.delete(&path, token).await.status, 204);
         }
     }
 }
@@ -256,7 +251,7 @@ async fn key_login_is_single_use_and_uniform() {
         signature,
     };
     let wrong = KeyLogin {
-        principal: account.recovery.id.clone(),
+        principal: id(),
         ..good.clone()
     };
     http.post("/auth/key", "", &wrong)

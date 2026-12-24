@@ -3,9 +3,11 @@ use crate::{
     auth::{Caller, LockedAccount, Principal},
     error::{AppError, AppResult},
     gate::Lane,
+    maintenance,
+    routes::deleted_blobs,
     state::AppState,
     util::{
-        ApiJson, ApiQuery, b64_decode, b64_encode, check_collection, check_id, now_ms,
+        ApiJson, ApiQuery, DAY, b64_decode, b64_encode, check_collection, check_id, now_ms,
         valid_collection, valid_id,
     },
 };
@@ -112,6 +114,7 @@ pub async fn push(
             .fetch_all(&mut *tx)
             .await?;
     let current_keys = current_keys.into_iter().collect();
+    let mut today = Today::load(&mut tx, &state, &caller).await?;
     let mut results = Vec::with_capacity(checked.len());
     for (version_id, version) in checked {
         let outcome = match version {
@@ -122,6 +125,7 @@ pub async fn push(
                     &current_keys,
                     version,
                     state.config.account_storage_bytes,
+                    &mut today,
                 )
                 .await?
             }
@@ -133,8 +137,77 @@ pub async fn push(
         });
     }
     save_position(&mut tx, &caller.account, &account).await?;
+    today.save(&mut tx, &caller.account).await?;
     tx.commit().await?;
     Ok(Json(PushResponse { results }))
+}
+
+/// What the caller may still add to the log today (UTC). A device has its own allowance. All agents
+/// share one, because a stolen device can connect any number of them.
+///
+/// Permanent deletions do not count: there is at most one for each record, and the owner needs them
+/// to clear up.
+struct Today {
+    whose: String,
+    start: i64,
+    left: (i64, i64),
+    used: (i64, i64),
+}
+impl Today {
+    async fn load(db: &mut PgConnection, state: &AppState, caller: &Caller) -> AppResult<Self> {
+        let whose = match caller.device() {
+            Ok(device) => device.id.clone(),
+            Err(_) => "agents".to_owned(),
+        };
+        let now = now_ms();
+        let start = now - now.rem_euclid(DAY);
+        let (entries, bytes): (i64, i64) = sqlx::query_as(
+            "SELECT coalesce(max(count) FILTER (WHERE kind = 'log_entries:' || $3), 0),
+                    coalesce(max(count) FILTER (WHERE kind = 'log_bytes:' || $3), 0)
+             FROM usage WHERE account = $1 AND window_start = $2",
+        )
+        .bind(&caller.account)
+        .bind(start)
+        .bind(&whose)
+        .fetch_one(db)
+        .await?;
+        let limits = &state.config.limits;
+        Ok(Self {
+            whose,
+            start,
+            left: (
+                i64::from(limits.log_entries_per_day) - entries,
+                i64::from(limits.log_bytes_per_day) - bytes,
+            ),
+            used: (0, 0),
+        })
+    }
+    fn take(&mut self, bytes: i64) -> bool {
+        let fits = self.used.0 < self.left.0 && self.used.1 + bytes <= self.left.1;
+        if fits {
+            self.used.0 += 1;
+            self.used.1 += bytes;
+        }
+        fits
+    }
+    async fn save(self, db: &mut PgConnection, account: &str) -> AppResult<()> {
+        if self.used.0 == 0 {
+            return Ok(());
+        }
+        sqlx::query(
+            "INSERT INTO usage (account, kind, window_start, count)
+             VALUES ($1, 'log_entries:' || $3, $2, $4), ($1, 'log_bytes:' || $3, $2, $5)
+             ON CONFLICT (account, kind, window_start) DO UPDATE SET count = usage.count + excluded.count",
+        )
+        .bind(account)
+        .bind(self.start)
+        .bind(self.whose)
+        .bind(self.used.0)
+        .bind(self.used.1)
+        .execute(db)
+        .await?;
+        Ok(())
+    }
 }
 
 fn refused(reason: &str) -> PushOutcome {
@@ -153,6 +226,7 @@ async fn append_version(
     current_keys: &HashMap<String, i64>,
     version: Checked,
     storage_limit: i64,
+    today: &mut Today,
 ) -> AppResult<PushOutcome> {
     let Checked {
         sealed,
@@ -201,6 +275,9 @@ async fn append_version(
     let size = i64::try_from(ciphertext.len()).map_err(|_| AppError::internal())?;
     if account.stored_bytes + size > storage_limit {
         return Ok(refused("storage_full"));
+    }
+    if !today.take(size) {
+        return Ok(refused("daily_limit"));
     }
     account.stored_bytes += size;
     let (seq, hash) = next_position(account, &digest)?;
@@ -337,13 +414,11 @@ pub async fn pull(
     caller: Caller,
     ApiQuery(query): ApiQuery<PullQuery>,
 ) -> AppResult<Json<PullResponse>> {
-    // The recovery key checks the whole log before it replaces the account key.
-    let any = [
-        PrincipalKind::Device,
-        PrincipalKind::Agent,
-        PrincipalKind::Recovery,
-    ];
-    let collections = caller.require(&any)?.readable_collections();
+    // A passkey session checks the whole log before it signs everyone else out.
+    let collections = match caller.passkey() {
+        Ok(_) => None,
+        Err(_) => caller.device_or_agent()?.readable_collections(),
+    };
     let after = i64::try_from(query.after).unwrap_or(i64::MAX);
     let limit = i64::from(query.limit.unwrap_or(500)).clamp(1, MAX_PULL_ENTRIES);
 
@@ -396,7 +471,7 @@ pub async fn pull(
     }))
 }
 
-/// Permanent deletion: every version's ciphertext goes, the chain stays checkable.
+/// Permanent deletion: every version's ciphertext and every file goes, the chain stays checkable.
 pub async fn delete_record(
     State(state): State<AppState>,
     caller: Caller,
@@ -417,7 +492,7 @@ pub async fn delete_record(
     verify_tombstone(&tombstone, &author.sign_public)
         .map_err(|_| bad("the signature is not valid"))?;
 
-    let (_slot, mut tx, mut account) = caller.write(&state).await?;
+    let (slot, mut tx, mut account) = caller.write(&state).await?;
     let (deleted,): (bool,) = sqlx::query_as(
         "SELECT deleted FROM records WHERE account = $1 AND record = $2 AND collection = $3",
     )
@@ -437,7 +512,7 @@ pub async fn delete_record(
         .await?;
         sqlx::query(
             "UPDATE log SET kind = 'purged', ciphertext_sha256 = sha256(ciphertext), ciphertext = NULL
-             WHERE account = $1 AND record = $2",
+             WHERE account = $1 AND record = $2 AND kind = 'version'",
         )
         .bind(&caller.account)
         .bind(&tombstone.record)
@@ -448,7 +523,9 @@ pub async fn delete_record(
             .bind(&tombstone.record)
             .execute(&mut *tx)
             .await?;
-        account.stored_bytes -= freed;
+        let files =
+            deleted_blobs::erase_record(&mut tx, &caller.account, &tombstone.record).await?;
+        account.stored_bytes -= freed + files;
         let digest = item_digest(&LogItem::Deleted {
             tombstone: tombstone.clone(),
         })
@@ -471,11 +548,12 @@ pub async fn delete_record(
         .await?;
         save_position(&mut tx, &caller.account, &account).await?;
     }
-    // A repeated deletion, even from another device, returns the first tombstone.
+    // A repeated deletion, even from another device, returns the tombstone that counts. Earlier ones
+    // became void at a sign-out.
     let row: LogRow = sqlx::query_as(
         "SELECT account, seq, hash, uploaded_at, kind, collection, record, version_id, version, previous,
                 key_version, author, ciphertext, ciphertext_sha256, signature
-         FROM log WHERE account = $1 AND record = $2 AND kind = 'deleted'",
+         FROM log WHERE account = $1 AND record = $2 AND kind = 'deleted' ORDER BY seq DESC LIMIT 1",
     )
     .bind(&caller.account)
     .bind(&tombstone.record)
@@ -483,5 +561,7 @@ pub async fn delete_record(
     .await?;
     let entry = row.into_entry().ok_or_else(AppError::internal)?;
     tx.commit().await?;
+    drop(slot);
+    maintenance::collect_garbage(&state).await;
     Ok(Json(entry))
 }

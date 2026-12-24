@@ -2,37 +2,6 @@ import AnamnesisCore
 import SwiftUI
 import UniformTypeIdentifiers
 
-struct AskScreen: View {
-    @Environment(AppModel.self) private var model
-    @State private var question = ""
-    @State private var includesSensitive = false
-    @State private var asked = ""
-    @State private var answer: Answer?
-
-    var body: some View {
-        List {
-            Section {
-                TextField("For example: why was my dose lowered?", text: $question, axis: .vertical).lineLimit(2...6)
-                Toggle("Include sensitive records", isOn: $includesSensitive)
-                AsyncButton {
-                    let text = question.trimmingCharacters(in: .whitespacesAndNewlines)
-                    answer = nil
-                    answer = try await model.core.ask(question: text, includeSensitive: includesSensitive)
-                    asked = text
-                    Platform.announce(String(localized: "The answer is ready"))
-                } label: { Label("Ask", systemImage: "sparkles") }
-                .disabled(question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            } footer: {
-                Text("A private AI answers from your record in a sealed computer that neither we nor its operator can look into. It does not give medical advice.")
-            }
-            if let answer { AnswerView(title: asked, answer: answer) }
-        }
-        .insetGroups()
-        .navigationTitle("Ask")
-        .inlineTitle()
-    }
-}
-
 /// The text with the records it relies on, so every statement can be checked.
 struct AnswerView: View {
     let title: String
@@ -82,7 +51,7 @@ struct VisitSummarySheet: View {
                         answer = try await model.core.visitSummary(appointment: appointment, includeSensitive: includesSensitive)
                     } label: { Label("Write the summary", systemImage: "sparkles") }
                 } footer: {
-                    Text("A private AI writes a short text for this appointment from your record. Read it before you share it.")
+                    Text("The records needed for the summary go encrypted to an AI in a sealed computer of the company Tinfoil, which neither we nor Tinfoil can look into. It can be wrong. Read it before you share it.")
                 }
                 if let answer {
                     AnswerView(title: String(localized: "Summary"), answer: answer)
@@ -147,11 +116,11 @@ struct SummaryScreen: View {
             ActionPage {
                 MarkdownText(text: text).textSelection(.enabled).padding().frame(maxWidth: 700, alignment: .leading).frame(maxWidth: .infinity)
             } actions: {
-                Text("What you share leaves the encryption of this app. Send it only to people you trust.").font(.footnote).foregroundStyle(.secondary)
+                Text("Once you share it, Anamnesis can no longer protect it. Send it only to people you trust.").font(.footnote).foregroundStyle(.secondary)
             }
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
-                    Menu("Share", systemImage: "square.and.arrow.up") {
+                    Menu("Share") {
                         ShareLink(item: text) { Label("Share as text", systemImage: "text.alignleft") }
                         Button("Export for a hospital system", systemImage: "curlybraces") { isExporting = true }
                     }
@@ -206,7 +175,7 @@ private struct ExportSheet: View {
                     Text("An International Patient Summary (FHIR). It leaves out symptoms, measurements, imaging, implants and medicines taken once.")
                 }
             }
-            .formStyle(.grouped)
+            .formStyle(.grouped).scrollDismissesKeyboard(.interactively)
             .navigationTitle("Export")
             .inlineTitle()
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }

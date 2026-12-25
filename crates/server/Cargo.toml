@@ -27,6 +27,8 @@ hex = "0.4"
 object_store = { version = "0.14", features = ["aws", "fs"] }
 rand = "0.10"
 reqwest = { version = "0.13", default-features = false, features = ["http2", "rustls", "stream", "system-proxy"] }
+# The version that webauthn-rs reads attestation objects with.
+serde_cbor_2 = "0.13"
 sha2 = "0.11"
 # Not the features json, macros or migrate of `sqlx` itself: they make Cargo resolve its SQLite driver,
 # which conflicts with the client's. The two crates below provide json and migrate.

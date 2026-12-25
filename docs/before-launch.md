@@ -15,7 +15,7 @@ Known and accepted for a first test with a few people. Each needs a decision or 
 
 ## Never tested
 
-- Real passkeys on real phones, and the providers' support for PRF at sign-up.
+- Real passkeys on real phones, and the providers' support for PRF: Google Password Manager, Samsung Pass and KeePassDX first ([accounts.md](accounts.md), Password managers).
 - The live Tinfoil service and a real model, in scans and chat.
 - Docker, S3 storage, a real domain, and a restore of a real backup.
 

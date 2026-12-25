@@ -5,7 +5,7 @@ use crate::{
     gate::Lane,
     routes::account::store_prf_wrap,
     state::AppState,
-    util::{ApiJson, MINUTE, b64_encode, now_ms, random_id},
+    util::{ApiJson, MINUTE, b64_decode, b64_encode, now_ms, random_id},
 };
 use anamnesis_protocol::{AddPasskey, PasskeyFinish, PasskeyStart, Session};
 use axum::{Json, extract::State, http::StatusCode};
@@ -124,7 +124,34 @@ fn passkey_refused() -> AppError {
     AppError::bad_request("passkey_refused", "the passkey could not be registered")
 }
 
-fn check_registration(state: &AppState, credential: Value, ceremony: Value) -> AppResult<Passkey> {
+/// Drops what a provider says of its maker, which nobody asked for. It would be checked otherwise, and
+/// one with a broken certificate (seen from Samsung Pass) would be refused. The new key is as trusted as
+/// with no attestation at all, which is always accepted.
+fn without_attestation(credential: &mut Value) {
+    use serde_cbor_2::Value as Cbor;
+    let Some(Value::String(object)) = credential.pointer_mut("/response/attestationObject") else {
+        return;
+    };
+    let read = b64_decode(object.trim_end_matches('='))
+        .ok()
+        .and_then(|bytes| serde_cbor_2::from_slice(&bytes).ok());
+    // What cannot be read is refused by the check that follows.
+    let Some(Cbor::Map(mut fields)) = read else {
+        return;
+    };
+    fields.insert(Cbor::Text("fmt".into()), Cbor::Text("none".into()));
+    fields.insert(Cbor::Text("attStmt".into()), Cbor::Map([].into()));
+    if let Ok(bytes) = serde_cbor_2::to_vec(&Cbor::Map(fields)) {
+        *object = b64_encode(&bytes);
+    }
+}
+
+fn check_registration(
+    state: &AppState,
+    mut credential: Value,
+    ceremony: Value,
+) -> AppResult<Passkey> {
+    without_attestation(&mut credential);
     let credential: RegisterPublicKeyCredential =
         serde_json::from_value(credential).map_err(|_| passkey_refused())?;
     if credential.extensions.cred_props.as_ref().and_then(|p| p.rk) == Some(false) {

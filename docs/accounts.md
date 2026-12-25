@@ -31,6 +31,15 @@ One plain sentence at sign-up, without a checkbox or a test: "Your passkey is th
 - Passkeys have no names, dates or list. The app may show how many there are.
 - Agents are different: the user gives them access, so their name, collections, rights and expiry stay, as does ending their access. Their pairing (code and six words) stays unchanged.
 
+### Password managers
+
+The Android app offers whatever password managers the user has turned on (Android 14 and later), and names none of them. What we know, from their issues and others' tests on 2026-12-25, **not from a phone of ours**:
+
+- **Google Password Manager:** gives a PRF result.
+- **Samsung Pass:** gives it only when the passkey is used, not when it is made. The app then asks to confirm once more ("Confirm" in `finish_sign_up`). It may also send a maker's certificate nobody asked for, sometimes a broken one; the server ignores it.
+- **KeePassDX:** needs a version with PRF; ask testers for 4.6.0 or later. Version 4.5.9 fixed the result, so a passkey used with us before that may no longer open the records.
+- **KeePassXC** may compute another PRF result than KeePassDX for the same passkey. So a passkey in a shared KeePass file may not open the records from the other program. This does no harm, but the user needs the first program or a second passkey.
+
 ## Sign out everywhere else
 
 One request, all or nothing, from a passkey session under 5 minutes old. It replaces `replace-key`; no freeze, no second set of words.

@@ -69,6 +69,39 @@ async fn sign_up_and_sign_in_without_a_user_name() {
         .fails(401, "sign_in_failed");
 }
 
+/// As Samsung Pass may do: a "packed" attestation although none was asked for, with a certificate that
+/// cannot be read.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_attestation_nobody_asked_for_is_ignored() {
+    use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD as B64};
+    use serde_cbor_2::Value as Cbor;
+    let server = TestServer::start().await;
+    let http = Http::new(&server);
+    let options = start(&http, "register").await;
+    let (passkey, mut credential) = SoftPasskey::register(&options, &server.url);
+    let object = &mut credential["response"]["attestationObject"];
+    let bytes = B64.decode(object.as_str().unwrap()).unwrap();
+    let Cbor::Map(mut fields) = serde_cbor_2::from_slice(&bytes).unwrap() else {
+        panic!()
+    };
+    let text = |t: &str| Cbor::Text(t.into());
+    let statement = [
+        (text("alg"), Cbor::Integer(-7)),
+        (text("sig"), Cbor::Bytes(vec![1; 70])),
+        (text("x5c"), Cbor::Array(vec![Cbor::Bytes(vec![0x30, 1])])),
+    ];
+    fields.insert(text("fmt"), text("packed"));
+    fields.insert(text("attStmt"), Cbor::Map(statement.into()));
+    *object = json!(B64.encode(serde_cbor_2::to_vec(&Cbor::Map(fields)).unwrap()));
+    let session: Session = finish(&http, "register", &options, credential).await.ok();
+
+    let options = start(&http, "login").await;
+    let again: Session = finish(&http, "login", &options, passkey.login(&options))
+        .await
+        .ok();
+    assert_eq!(again.account, session.account);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn weak_or_foreign_credentials_are_refused() {
     let server = TestServer::start().await;

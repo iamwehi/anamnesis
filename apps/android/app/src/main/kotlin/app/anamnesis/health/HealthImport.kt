@@ -37,7 +37,7 @@ class HealthImport(
     private val now: () -> Instant = Instant::now,
     private val here: () -> ZoneId = ZoneId::systemDefault,
 ) {
-    enum class Problem { NEEDS_APP, NO_ACCESS, OTHER_PHONE, /** This phone signed in again, so nobody imports now. */ ASK_AGAIN }
+    enum class Problem { NEEDS_APP, NO_ACCESS, OTHER_PHONE, /** This phone signed in again, so nobody imports now. */ ASK_AGAIN, /** All was read, and no finished day has a value. */ NOTHING_YET }
     data class Status(val lastDone: Long? = null, val problem: Problem? = null)
 
     private val _status = MutableStateFlow(Status())
@@ -133,7 +133,7 @@ class HealthImport(
         }
         if (complete) saved = saved.copy(done = now().toEpochMilli())
         write(saved)
-        _status.value = Status(saved.done)
+        _status.value = Status(saved.done, if (complete && saved.last.isEmpty()) Problem.NOTHING_YET else null)
         if (wrote) quietly { repo().sync() }
     }
 

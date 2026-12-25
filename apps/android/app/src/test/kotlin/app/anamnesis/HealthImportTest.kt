@@ -1,6 +1,7 @@
 package app.anamnesis
 
 import android.app.Application
+import android.content.Intent
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.hasScrollToNodeAction
@@ -22,6 +23,7 @@ import app.anamnesis.data.AppSettings
 import app.anamnesis.data.Box
 import app.anamnesis.data.Daily
 import app.anamnesis.data.daily
+import app.anamnesis.health.HealthApp
 import app.anamnesis.health.HealthImport
 import app.anamnesis.health.HealthImport.Problem
 import app.anamnesis.health.HealthStore
@@ -52,6 +54,7 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import uniffi.anamnesis_core.Body
@@ -229,9 +232,9 @@ class HealthImportTest {
         repo.importer = Importer("other", false)
         health.start()
         assertEquals("other", repo.importer?.id)
-        assertNull(health.status.value.problem)
+        assertEquals("nothing came, and that is said", Problem.NOTHING_YET, health.status.value.problem)
         store.steps[ago(1)] = 4000
-        import().update()
+        import().run { update(); assertNull(status.value.problem) }
         assertEquals("the choice was kept", true, repo.importer?.isThisDevice)
         assertEquals(1, values(Daily.STEPS).size)
     }
@@ -338,6 +341,21 @@ class HealthScreensTest {
         tap("Continue")
         waitFor("Nothing is shared yet")
         assertFalse(settings.health.value)
+    }
+
+    @Test fun `an empty import says so and shows how to share from the apps on this phone`() {
+        store.steps.clear(); store.sleep.clear(); store.pulse.clear(); store.weight.clear()
+        store.given += ImportMetric.entries
+        store.installed = mapOf(HealthApp.SAMSUNG to Intent("samsung.example"))
+        kotlinx.coroutines.runBlocking { health.start() }
+        open("daily")
+        waitFor("no finished day with values yet")
+        tap("Show how")
+        waitFor("open Settings, then Health Connect")
+        picture("health-samsung")
+        ui.onNodeWithText("Google Health", substring = true).assertDoesNotExist()
+        tap("Open Samsung Health")
+        assertEquals("samsung.example", shadowOf(ui.activity).nextStartedActivity.action)
     }
 
     @Test fun `another phone is named before it is replaced`() {

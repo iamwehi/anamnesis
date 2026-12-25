@@ -16,7 +16,7 @@ Known and accepted for a first test with a few people. Each needs a decision or 
 ## Never tested
 
 - Real passkeys on real phones, and the providers' support for PRF: Google Password Manager, Samsung Pass and KeePassDX first ([accounts.md](accounts.md), Password managers).
-- The Health Connect import on a real phone with a real watch, and on Android 13 with the separate app. On an Android 15 emulator it works.
+- The Health Connect import on a real phone with a real watch, and on Android 13 with the separate app. On an Android 15 emulator it works. Also with Samsung Health and Google Health themselves: whether the menu names in our help are right, and whether past days arrive.
 - The live Tinfoil service and a real model, in scans and chat.
 - Docker, S3 storage, a real domain, and a restore of a real backup.
 

@@ -3,6 +3,7 @@ package app.anamnesis
 import android.content.Context
 import android.content.Intent
 import androidx.activity.result.contract.ActivityResultContract
+import app.anamnesis.health.HealthApp
 import app.anamnesis.health.HealthStore
 import app.anamnesis.health.Reading
 import java.time.LocalDate
@@ -36,6 +37,8 @@ class FakeHealthStore : HealthStore {
     }
     override suspend fun allowed() = given.toSet()
     override fun settings(): Intent? = null
+    var installed = emptyMap<HealthApp, Intent>()
+    override fun apps() = installed
 
     private fun read(metric: ImportMetric, days: ClosedRange<LocalDate>) {
         reads += metric to days

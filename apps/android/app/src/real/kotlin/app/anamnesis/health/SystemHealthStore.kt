@@ -42,6 +42,8 @@ class SystemHealthStore(private val context: Context, private val connect: () ->
         HealthStore.Presence.NONE -> null
     }
 
+    override fun apps(): Map<HealthApp, Intent> = APPS.mapNotNull { (app, name) -> context.packageManager.getLaunchIntentForPackage(name)?.let { app to it } }.toMap()
+
     // Not limited to one app: the store merges these by the order that the person set there.
     override suspend fun steps(from: LocalDate, to: LocalDate): Map<LocalDate, Long> =
         client.aggregateGroupByPeriod(AggregateGroupByPeriodRequest(setOf(StepsRecord.COUNT_TOTAL), TimeRangeFilter.between(from.atStartOfDay(), to.plusDays(1).atStartOfDay()), DAY))
@@ -70,6 +72,8 @@ class SystemHealthStore(private val context: Context, private val connect: () ->
     private companion object {
         /** The app of Health Connect, up to Android 13. */
         const val PROVIDER = "com.google.android.apps.healthdata"
+        /** Also under `queries` in the manifest, or they are never found. */
+        val APPS = mapOf(HealthApp.SAMSUNG to "com.sec.android.app.shealth", HealthApp.GOOGLE to "com.fitbit.FitbitMobile")
         val DAY: Period = Period.ofDays(1)
         val PERMISSIONS = mapOf(
             ImportMetric.STEPS to HealthPermission.getReadPermission(StepsRecord::class),

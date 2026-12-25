@@ -1,6 +1,7 @@
 package app.anamnesis.ui.screens
 
 import android.content.ActivityNotFoundException
+import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -10,6 +11,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.DirectionsWalk
 import androidx.compose.material.icons.rounded.SmartToy
 import androidx.compose.material.icons.rounded.Warning
+import androidx.compose.material.icons.rounded.Watch
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -32,6 +34,7 @@ import app.anamnesis.data.Daily
 import app.anamnesis.data.DayValue
 import app.anamnesis.data.HealthRepository
 import app.anamnesis.data.daily
+import app.anamnesis.health.HealthApp
 import app.anamnesis.health.HealthImport
 import app.anamnesis.health.HealthImport.Problem
 import app.anamnesis.health.HealthStore
@@ -102,6 +105,7 @@ private fun HealthProblem(health: HealthImport, modifier: Modifier = Modifier) {
         Problem.NO_ACCESS -> R.string.health_no_access to R.string.health_allow
         Problem.OTHER_PHONE -> R.string.health_other_phone to R.string.health_import_here
         Problem.ASK_AGAIN -> R.string.health_again to R.string.health_import_here
+        Problem.NOTHING_YET -> R.string.health_nothing_yet to R.string.health_show_how
     }
     val here = status.problem == Problem.OTHER_PHONE || status.problem == Problem.ASK_AGAIN
     Notice(stringResource(text), Icons.Rounded.Warning, modifier, action = stringResource(action), onAction = { if (here) model.start() else nav.to("health") })
@@ -153,9 +157,18 @@ fun HealthScreen() {
         onPauseOrDispose {}
     }
     val ask = rememberLauncherForActivityResult(health.store.ask) { model.answered(nav::back) }
-    fun open() { try { health.store.settings()?.let(context::startActivity) } catch (_: ActivityNotFoundException) {} }
+    fun open(page: Intent?) { try { page?.let(context::startActivity) } catch (_: ActivityNotFoundException) {} }
+    fun open() = open(health.store.settings())
+    val apps = remember(presence) { health.store.apps() }
     ListPage(stringResource(R.string.health_connect), nav::back, state, model) { data ->
         item(key = "about") { HealthExplained(listOf(R.string.health_explained, R.string.health_explained_more, R.string.health_explained_choose)) }
+        apps.forEach { (app, page) ->
+            val (how, name) = when (app) {
+                HealthApp.SAMSUNG -> R.string.health_from_samsung to R.string.health_open_samsung
+                HealthApp.GOOGLE -> R.string.health_from_google to R.string.health_open_google
+            }
+            item(key = app) { Notice(stringResource(how), Icons.Rounded.Watch, Modifier.padding(top = 12.dp), action = stringResource(name), onAction = { open(page) }) }
+        }
         if (data.agents?.isEmpty() != true) item(key = "agents") {
             Notice(data.agents?.let { stringResource(R.string.health_agents, it.joinToString(", ")) } ?: stringResource(R.string.health_agents_unknown), Icons.Rounded.SmartToy, Modifier.padding(top = 12.dp))
         }

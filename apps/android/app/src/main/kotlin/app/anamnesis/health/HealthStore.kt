@@ -23,6 +23,9 @@ interface HealthStore {
     /** Where to get the app of the store, or where to change what it shares. */
     fun settings(): Intent?
 
+    /** The well-known health apps on this phone, with what opens them. They share only after the person turns that on in them. */
+    fun apps(): Map<HealthApp, Intent>
+
     /** By local day, both ends included. Days without data are missing. */
     suspend fun steps(from: LocalDate, to: LocalDate): Map<LocalDate, Long>
     /** Minutes asleep from 18:00 the day before until 18:00. */
@@ -32,6 +35,9 @@ interface HealthStore {
     /** Kilograms, from every app. */
     suspend fun weight(from: LocalDate, to: LocalDate): List<Reading>
 }
+
+/** Apps that write to the store, and whose way to turn that on is explained here. Every other app that writes to it works too. */
+enum class HealthApp { SAMSUNG, GOOGLE }
 
 /** [offset] is the clock where it was measured, when the app that wrote it said so. */
 data class Reading(val app: String, val at: Instant, val offset: ZoneOffset?, val value: Double)

@@ -29,6 +29,19 @@ Kept as small as docs/simple-app.md asks: one entry in Settings, one group in Re
 
 **No background permission is needed.** By default an app can read back to 30 days before its first permission was granted, and that start does not move forward. Opening the app after two months still finds those two months, as long as the source kept them. A reinstall resets the start.
 
+## Samsung Health and Google Health
+
+Both write to Health Connect, so the same import reads them (checked in their own help pages on 2026-12-25). Google Health is the Fitbit app under its new name.
+
+| App | Writes | To turn it on |
+| --- | --- | --- |
+| [Samsung Health](https://developer.samsung.com/health/blog/en/accessing-samsung-health-data-through-health-connect) | Steps, sleep, weight. Resting pulse is not on its list | Settings > Health Connect |
+| [Google Health](https://support.google.com/googlehealth/answer/14506680) | Steps, sleep, weight, resting pulse | Connections > Partner apps > Sync your favorite health apps |
+
+- **What the app adds:** the page before Android's own shows how to turn this on for each of the two that is on the phone, with a button that opens it. When everything was read and no finished day has a value, Settings and the charts say so and lead to that page.
+- **No direct connection.** Samsung's own SDK needs an approval as a partner. The Google Health API reads from Google's cloud, and all of its scopes need a security review. Both would give the same daily values.
+- **Not known:** whether either app writes the days before its sharing was turned on. Neither page says.
+
 ## Reading
 
 | Metric | Health Connect call | Day |

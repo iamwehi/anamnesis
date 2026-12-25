@@ -1,7 +1,9 @@
 package app.anamnesis
 
 import android.app.Application
+import android.content.ComponentName
 import android.content.Intent
+import android.content.IntentFilter
 import androidx.health.connect.client.HealthConnectClient
 import androidx.health.connect.client.PermissionController
 import androidx.health.connect.client.aggregate.AggregationResult
@@ -17,6 +19,7 @@ import androidx.health.connect.client.time.TimeRangeFilter
 import androidx.health.connect.client.units.Mass
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import app.anamnesis.health.HealthApp
 import app.anamnesis.health.HealthPrivacyActivity
 import app.anamnesis.health.Reading
 import app.anamnesis.health.SystemHealthStore
@@ -31,6 +34,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Shadows.shadowOf
 import uniffi.anamnesis_ffi.ImportMetric
 
 private inline fun <reified T> nothing(): T = Proxy.newProxyInstance(T::class.java.classLoader, arrayOf(T::class.java)) { _, method, _ -> error("not expected: ${method.name}") } as T
@@ -97,6 +101,16 @@ class SystemHealthStoreTest {
         assertEquals(names, info.requestedPermissions!!.filter { ".health." in it }.toSet())
         connect.given = setOf("android.permission.health.READ_SLEEP", "android.permission.health.READ_STEPS_CADENCE")
         assertEquals(setOf(ImportMetric.SLEEP), store.allowed())
+    }
+
+    @Test fun `only the health apps on this phone are offered`() {
+        assertTrue(store.apps().isEmpty())
+        val samsung = ComponentName("com.sec.android.app.shealth", "Home")
+        shadowOf(app.packageManager).run {
+            addActivityIfNotPresent(samsung)
+            addIntentFilterForActivity(samsung, IntentFilter(Intent.ACTION_MAIN).apply { addCategory(Intent.CATEGORY_LAUNCHER) })
+        }
+        assertEquals(mapOf(HealthApp.SAMSUNG to samsung), store.apps().mapValues { it.value.component })
     }
 
     @Test fun `Health Connect finds the page that explains the use`() {

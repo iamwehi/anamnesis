@@ -22,7 +22,7 @@ Known and accepted for a first test with a few people. Each needs a decision or 
 
 ## Decisions and work outside the code
 
-- A permanent web domain before the first real user: passkeys are tied to it.
+- The address is `anamnesis.powehi.dev` (2026-12-25), the default in both apps. Passkeys are tied to it, so keep it or change it before the first real user.
 - Legal review, and the markets to start in; emergency words and numbers in their languages.
 - App signing and store accounts; a higher Tinfoil tier.
 - Google Play's health apps form and data safety section, and a privacy policy that matches the page `HealthPrivacyActivity` shows.

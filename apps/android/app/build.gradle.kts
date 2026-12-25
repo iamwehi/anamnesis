@@ -110,7 +110,7 @@ android {
         versionName = "0.1.0"
         buildConfigField(
             "String", "DEFAULT_SERVER",
-            "\"${providers.gradleProperty("anamnesis.serverUrl").getOrElse("https://anamnesis.example")}\"",
+            "\"${providers.gradleProperty("anamnesis.serverUrl").getOrElse("https://anamnesis.powehi.dev")}\"",
         )
     }
     flavorDimensions += "data"

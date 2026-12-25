@@ -2,7 +2,7 @@
 
 // The server, and the domain that passkeys belong to. Passkeys work only with a domain named in the
 // app's entitlements, so a server on another domain needs its own build.
-ANAMNESIS_DOMAIN = anamnesis.example
+ANAMNESIS_DOMAIN = anamnesis.powehi.dev
 
 APP_DISPLAY_NAME = Anamnesis
 // The widget adds ".widgets" to it, and shares files with the app in "group.<APP_ID>".

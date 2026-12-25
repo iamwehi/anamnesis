@@ -1,5 +1,7 @@
 package app.anamnesis.ui
 
+import app.anamnesis.ui.screens.DailyScreen
+import app.anamnesis.ui.screens.HealthScreen
 import app.anamnesis.ui.screens.RemindFeelScreen
 import app.anamnesis.ui.screens.StrengthScreen
 import app.anamnesis.ui.screens.FeelScreen
@@ -205,6 +207,8 @@ private fun NavGraphBuilder.pages() {
     composable("calendar-changes") { CalendarChangesScreen() }
     composable("access") { AccessScreen() }
     composable("approve") { ApproveScreen() }
+    composable("daily") { DailyScreen() }
+    composable("health") { HealthScreen() }
     composable("settings") { SettingsScreen() }
     composable("add-passkey") { AddPasskeyScreen() }
     composable("sign-out-elsewhere") { SignOutElsewhereScreen() }

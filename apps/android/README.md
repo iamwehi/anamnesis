@@ -49,6 +49,7 @@ The software passkey is in `app/src/realDebug`, so a release build does not comp
 - `calendar/`: the app's own local calendar, for appointments, medicine reminders and the daily "How do you feel?". One way: events follow the records. The links between them are stored only on the device. `MedicinePlan.kt` turns a schedule into repeating events, or says why that is not possible. It compares the result with the doses that the core plans, and makes no reminder if they differ.
 - `DailySync.kt`: gets changes from other phones once a day, so that no reminder shows an old dose for long. It needs no unlocked phone, and shows nothing.
 - `AnamnesisApp.keepUp()`: brings the widget and the calendar in step after every change, and clears them when the account is gone from the device.
+- `health/`: the import from Health Connect, when the app opens. `HealthStore` is what is read; `SystemHealthStore` (only in `real`) asks Health Connect, and `FakeHealthStore` gives invented days. `HealthImport` decides when and what to read; the core decides what is written. See `docs/health-connect.md`.
 - `widgets/`: one Glance widget. It draws a small sealed snapshot and never opens the records.
 - `ui/kit/Theme.kt`: the teal of the icon in light and dark, on every phone. `ThemeTest` checks the contrast.
 - `ui/screens/Feel.kt`, `Symptoms.kt`: noting a symptom in three taps, and its page with the chart.

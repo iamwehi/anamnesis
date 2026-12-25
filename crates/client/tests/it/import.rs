@@ -189,3 +189,17 @@ async fn doubles_made_offline_settle() {
     }
 }
 
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_trip_changes_no_stored_day() {
+    let server = TestServer::start().await;
+    let a = sign_up(&server).await;
+    begin(&a);
+    let there = |d: ImportedDay| ImportedDay { time_zone: "Etc/GMT-2".into(), ..d };
+    a.import_days(VIA, &[steps("2026-03-01", "100"), weight("2026-03-01", "71.5")]).unwrap();
+    assert_eq!(a.import_days(VIA, &[there(steps("2026-03-01", "100")), there(weight("2026-03-01", "71.5"))]).unwrap(), outcome(0, 0, 2, 0));
+    // A real correction still counts, and keeps the place where it was measured.
+    assert_eq!(a.import_days(VIA, &[there(weight("2026-03-01", "71.9"))]).unwrap(), outcome(0, 1, 0, 0));
+    let Body::Measurement { value } = only(&a, RecordKind::Measurement).body else { panic!() };
+    assert_eq!((value.value.value.as_str(), value.happened_at.time_zone.as_deref()), ("71.9", Some("Asia/Bangkok")));
+}

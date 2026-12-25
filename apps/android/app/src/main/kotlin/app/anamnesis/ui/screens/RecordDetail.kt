@@ -135,6 +135,7 @@ fun RecordDetailScreen(id: String, added: List<String> = emptyList()) {
 
 /** Every filled-in field, in the order of the form. */
 fun LazyListScope.recordBody(body: Body, names: Map<String, Record>) {
+    if (body is Body.DailySummary) return dailyBody(body.value)
     val form = forms[body.kind()] ?: return
     val values = form.read(body)
     val filled = form.fields.filter { field -> values[field.key].let { it != null && it != "" && (it as? List<*>)?.isEmpty() != true } }

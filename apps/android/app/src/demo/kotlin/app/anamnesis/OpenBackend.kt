@@ -1,5 +1,6 @@
 package app.anamnesis
 
+import app.anamnesis.health.HealthStore
 import android.app.Activity
 import android.app.AlertDialog
 import android.app.Application
@@ -16,6 +17,9 @@ import uniffi.anamnesis_ffi.SessionState
 @Suppress("UNUSED_PARAMETER")
 fun openBackend(app: Application, settings: AppSettings): Backend =
     Backend(FakeRepository(SessionState.NO_ACCOUNT, pause = 350).fill(), DemoPasskeys, FakeSecureStore(), isDemo = true, ::samplePaper)
+
+@Suppress("UNUSED_PARAMETER")
+fun openHealthStore(app: Application): HealthStore = FakeHealthStore().fill()
 
 /** Stands where the phone would ask for a fingerprint or face, so the demo has the same steps as the real app. */
 object DemoPasskeys : Passkeys {

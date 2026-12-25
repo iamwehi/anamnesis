@@ -1,5 +1,6 @@
 package app.anamnesis.ui
 
+import app.anamnesis.health.HealthImport
 import uniffi.anamnesis_ffi.SessionState
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.lifecycle.ViewModel
@@ -22,6 +23,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 val LocalBackend = staticCompositionLocalOf<Backend> { error("no backend") }
+/** Null where nothing can be imported, as in a preview. */
+val LocalHealth = staticCompositionLocalOf<HealthImport?> { null }
 val LocalSettings = staticCompositionLocalOf<AppSettings> { error("no settings") }
 
 /** The state of the account, and the way to the page that explains it. */

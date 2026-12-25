@@ -1,5 +1,8 @@
 package app.anamnesis.ui.screens
 
+import app.anamnesis.data.Daily
+import app.anamnesis.data.daily
+import app.anamnesis.data.isImportedWeight
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.material.icons.rounded.ExpandMore
@@ -61,20 +64,24 @@ enum class Group(val title: Int, val icon: ImageVector, vararg kinds: RecordKind
     val kinds = kinds.toList()
 }
 
+/** Without the weights from the health store, which would bury the results. They have a group of their own. */
+private suspend fun Group.records(repo: HealthRepository) = kinds.flatMap { repo.list(it) }.filter { !it.body.isImportedWeight(it.envelope.source.kind) }.sortedWith(newestFirst)
+
 class RecordsModel(repo: HealthRepository) : ScreenModel<RecordsModel.Data>(repo) {
     /** [short] is what the overview names. A medicine that was stopped is never among them. */
     class Line(val group: Group, val short: List<Record>)
     /** [allergies] tells "none known" from "nobody asked". */
-    class Data(val lines: List<Line>, val allergies: Known)
+    /** [daily] holds the metrics that have values from the phone's health store. */
+    class Data(val lines: List<Line>, val allergies: Known, val daily: List<Daily>)
 
     override suspend fun load(): Data {
         val allergies = repo.sectionKnown(RecordKind.ALLERGY)
         val lines = Group.entries.mapNotNull { g ->
-            val records = g.kinds.flatMap { repo.list(it) }.sortedWith(newestFirst)
+            val records = g.records(repo)
             if (records.isEmpty() && g != Group.ALLERGIES) return@mapNotNull null
             Line(g, if (g == Group.MEDICINES) repo.courses(LocalDate.now().toString()).filter { it.status == CourseStatus.ACTIVE }.map { it.course } else shortList(records))
         }
-        return Data(lines, allergies)
+        return Data(lines, allergies, repo.daily().keys.toList())
     }
 }
 
@@ -98,6 +105,7 @@ fun RecordsScreen() {
         val result = found
         if (text.isNotBlank() && result != null) results(result)
         else {
+            val rows = data.lines.size + if (data.daily.isEmpty()) 0 else 1
             data.lines.forEachIndexed { i, line ->
                 item(key = line.group) {
                     val support = when {
@@ -105,8 +113,11 @@ fun RecordsScreen() {
                         line.group == Group.MEDICINES -> stringResource(R.string.none_now)
                         else -> knownText(RecordKind.ALLERGY, data.allergies)
                     }
-                    Item(stringResource(line.group.title), i, data.lines.size, support, icon = line.group.icon) { nav.to("group/${line.group.name}") }
+                    Item(stringResource(line.group.title), i, rows, support, icon = line.group.icon) { nav.to("group/${line.group.name}") }
                 }
+            }
+            if (data.daily.isNotEmpty()) item(key = "daily") {
+                Item(stringResource(R.string.group_daily), rows - 1, rows, data.daily.map { stringResource(it.title) }.joinToString(", "), icon = Icons.Rounded.DirectionsWalk) { nav.to("daily") }
             }
             item(key = "doctor") {
                 Column(Modifier.padding(top = 16.dp)) { Item(stringResource(R.string.summary), support = stringResource(R.string.summary_help), icon = Icons.Rounded.Share) { nav.to("summary") } }
@@ -171,7 +182,7 @@ class GroupModel(repo: HealthRepository, private val group: Group) : ScreenModel
     class Data(val records: List<Record>, /** For medicines only. */ val courses: List<CourseView>, val allergies: Known, val names: Map<String, Record>, /** Noted in the last 30 days. */ val felt: List<Felt>, val from: LocalDate, val to: LocalDate)
 
     override suspend fun load(): Data {
-        val records = group.kinds.flatMap { repo.list(it) }.sortedWith(newestFirst)
+        val records = group.records(repo)
         val courses = if (group == Group.MEDICINES) repo.courses(LocalDate.now().toString()) else emptyList()
         val to = LocalDate.now()
         val from = to.minusDays(29)

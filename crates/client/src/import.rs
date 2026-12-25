@@ -160,6 +160,12 @@ fn changed(old: &Body, mut new: Body) -> Option<Option<Body>> {
         // The day was counted there, wherever the phone is now.
         new.time_zone.clone_from(&old.time_zone);
     }
+    if let (Body::Measurement { value: old }, Body::Measurement { value: new }) = (old, &mut new)
+        && old.happened_at.start == new.happened_at.start
+    {
+        // The same reading, seen from another time zone.
+        new.happened_at.clone_from(&old.happened_at);
+    }
     Some((*old != new).then_some(new))
 }
 

@@ -231,6 +231,7 @@ dependencies {
     implementation(variantOf(libs.jna) { artifactType("aar") })
     "realImplementation"(libs.credentials)
     "realImplementation"(libs.credentials.play)
+    "realImplementation"(libs.health.connect)
     debugImplementation(libs.compose.tooling)
     debugImplementation(libs.compose.test.manifest)
 

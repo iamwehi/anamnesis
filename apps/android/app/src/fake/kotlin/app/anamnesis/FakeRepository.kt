@@ -1,5 +1,10 @@
 package app.anamnesis
 
+import uniffi.anamnesis_ffi.Importer
+import uniffi.anamnesis_ffi.ImportSource
+import uniffi.anamnesis_ffi.ImportedDay
+import uniffi.anamnesis_ffi.ImportedValue
+import uniffi.anamnesis_ffi.ImportOutcome
 import app.anamnesis.data.Losses
 import uniffi.anamnesis_ffi.LateEntry
 import uniffi.anamnesis_ffi.OlderFiles
@@ -239,6 +244,37 @@ class FakeRepository(var session: SessionState = SessionState.READY, private val
     }
     val untrusted = mutableListOf<RecordProblem>()
     override suspend fun problems() = untrusted.toList()
+
+    /** The phone that imports: null for none. */
+    var importer: Importer? = null
+    var imports = 0
+    override suspend fun importer() = importer
+    override suspend fun beginImport(sources: List<ImportSource>) { slow(); if (sources.isNotEmpty()) importer = Importer("this-device", true) }
+    override suspend fun importDays(days: List<ImportedDay>): ImportOutcome {
+        slow()
+        if (importer?.isThisDevice != true) throw AppException.Refused("this device does not import health data")
+        imports++
+        var (added, replaced, unchanged) = Triple(0u, 0u, 0u)
+        for (d in days) {
+            fun q(value: String, unit: String) = Quantity(value, unit, null)
+            fun summary(metric: String, total: Quantity? = null, average: Quantity? = null, minimum: Quantity? = null, maximum: Quantity? = null) =
+                Body.DailySummary(DailySummary(metric, d.day, d.timeZone, minimum, maximum, average, total, null, listOf("stream-$metric"), "health_connect_$metric v1"))
+            val body = when (val v = d.value) {
+                is ImportedValue.Steps -> summary("steps", q(v.total, "steps"))
+                is ImportedValue.Sleep -> summary("sleep", q(v.minutes, "min"))
+                is ImportedValue.RestingHeartRate -> summary("resting_heart_rate", null, q(v.average, "/min"), q(v.minimum, "/min"), q(v.maximum, "/min"))
+                is ImportedValue.Weight -> Body.Measurement(Measurement(Term("Weight", "en", listOf(Code("loinc", "29463-7", "Body weight"))), q(v.kilograms, "kg"), FuzzyDate("${d.day}T${v.time}", null, Precision.MINUTE, d.timeZone), DeviceInfo(d.source, "", null), null))
+            }
+            val id = "${d.value::class.simpleName}-${d.day}"
+            when (fact(id)?.body) {
+                null -> { put(id, body, source = Source(SourceKind.DEVICE, null, null)); added++ }
+                body -> unchanged++
+                else -> { put(id, body, source = Source(SourceKind.DEVICE, null, null)); replaced++ }
+            }
+        }
+        if (added + replaced > 0u) changed()
+        return ImportOutcome(added, replaced, unchanged, 0u)
+    }
     override suspend fun conflicts() = clashes.toList()
     override suspend fun resolveConflict(record: String, mineVersionId: String, theirsVersionId: String, keepMine: Boolean) {
         slow()

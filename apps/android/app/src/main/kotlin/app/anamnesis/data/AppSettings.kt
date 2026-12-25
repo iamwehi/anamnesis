@@ -17,6 +17,9 @@ class AppSettings(context: Context) {
     val calendar: StateFlow<Boolean> = _calendar
     private val _calendarDetails = MutableStateFlow(prefs.getBoolean(CALENDAR_DETAILS, false))
     val calendarDetails: StateFlow<Boolean> = _calendarDetails
+    /** Daily values are copied from the phone's health store. */
+    private val _health = MutableStateFlow(prefs.getBoolean(HEALTH, false))
+    val health: StateFlow<Boolean> = _health
     /** The person read what the AI chat sends, and said yes. */
     private val _chat = MutableStateFlow(prefs.getBoolean(CHAT, false))
     val chat: StateFlow<Boolean> = _chat
@@ -48,6 +51,7 @@ class AppSettings(context: Context) {
     }
     fun setCalendar(on: Boolean) = save(CALENDAR, on, _calendar)
     fun setCalendarDetails(on: Boolean) = save(CALENDAR_DETAILS, on, _calendarDetails)
+    fun setHealth(on: Boolean) = save(HEALTH, on, _health)
     fun setChat(on: Boolean) = save(CHAT, on, _chat)
     fun setWidgetNames(on: Boolean) {
         prefs.edit { putBoolean(WIDGET_NAMES, on) }
@@ -60,6 +64,7 @@ class AppSettings(context: Context) {
         setCalendar(false)
         setCalendarDetails(false)
         setChat(false)
+        setHealth(false)
     }
 
     private fun save(key: String, on: Boolean, flow: MutableStateFlow<Boolean>) {
@@ -70,6 +75,7 @@ class AppSettings(context: Context) {
     private companion object {
         const val APP_LOCK = "app_lock"
         const val CHAT = "chat"
+        const val HEALTH = "health"
         const val CALENDAR = "calendar"
         const val CALENDAR_DETAILS = "calendar_details"
         const val CALENDAR_LEFT = "calendar_left"

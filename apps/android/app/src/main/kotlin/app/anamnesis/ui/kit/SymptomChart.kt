@@ -31,8 +31,8 @@ import java.time.LocalDate
 import java.time.temporal.ChronoUnit
 
 /** Runs of days in a row that were logged. The line is never drawn across a day that was not. */
-fun loggedRuns(days: Map<LocalDate, Int>): List<List<Pair<LocalDate, Int>>> {
-    val runs = mutableListOf<MutableList<Pair<LocalDate, Int>>>()
+fun <T> loggedRuns(days: Map<LocalDate, T>): List<List<Pair<LocalDate, T>>> {
+    val runs = mutableListOf<MutableList<Pair<LocalDate, T>>>()
     for ((day, value) in days.toSortedMap()) {
         val run = runs.lastOrNull()
         if (run != null && run.last().first.plusDays(1) == day) run += day to value else runs += mutableListOf(day to value)

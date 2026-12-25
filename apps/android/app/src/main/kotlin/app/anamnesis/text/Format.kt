@@ -1,5 +1,8 @@
 package app.anamnesis.text
 
+import java.math.RoundingMode
+import java.text.NumberFormat
+import app.anamnesis.data.Daily
 import app.anamnesis.forms.NO_UNIT
 import android.content.Context
 import android.text.format.DateFormat
@@ -33,6 +36,8 @@ class Format(private val context: Context, private val zone: ZoneId = ZoneId.sys
     private val timeFormat = pattern(if (DateFormat.is24HourFormat(context)) "Hm" else "hm")
     private val weekdayFormat = pattern("EEEEdMMMM")
     private val shortDay = pattern("dMMM")
+
+    private val whole = NumberFormat.getIntegerInstance(locale).apply { roundingMode = RoundingMode.HALF_UP }
 
     private fun s(id: Int, vararg args: Any) = context.getString(id, *args)
     private fun n(id: Int, count: Int, vararg args: Any) = context.resources.getQuantityString(id, count, *args)
@@ -89,6 +94,19 @@ class Format(private val context: Context, private val zone: ZoneId = ZoneId.sys
         is ResultValue.Text -> value.text
         ResultValue.Positive -> s(R.string.result_positive)
         ResultValue.Negative -> s(R.string.result_negative)
+    }
+
+    private fun metric(name: String) = Daily.of(name)?.let { s(it.title) } ?: name
+
+    /** A daily value from a health store. Whole numbers are grouped, and minutes of sleep are shown as hours. */
+    fun daily(metric: String, value: Quantity): String {
+        val number = value.value.toDoubleOrNull() ?: return quantity(value)
+        return when (Daily.of(metric)) {
+            Daily.STEPS -> whole.format(number)
+            Daily.SLEEP -> number.toLong().let { s(R.string.hours_minutes, (it / 60).toInt(), (it % 60).toInt()) }
+            Daily.PULSE -> s(R.string.beats_per_minute, whole.format(number))
+            Daily.WEIGHT, null -> quantity(value)
+        }
     }
 
     fun ingredient(ingredient: Ingredient): String =
@@ -157,8 +175,8 @@ class Format(private val context: Context, private val zone: ZoneId = ZoneId.sys
             is Body.Habit -> body.value.kind.text
             is Body.SectionStatus -> s(body.value.section.plural())
             is Body.Document -> body.value.title ?: body.value.kind
-            is Body.Stream -> body.value.metric
-            is Body.DailySummary -> body.value.metric
+            is Body.Stream -> metric(body.value.metric)
+            is Body.DailySummary -> metric(body.value.metric)
             is Body.Session -> s(R.string.kind_session)
             is Body.DeviceAlert -> body.value.kind
         }.ifBlank { s(R.string.unknown) }
@@ -198,7 +216,8 @@ class Format(private val context: Context, private val zone: ZoneId = ZoneId.sys
         is Body.Habit -> body.value.run { listOfNotNull(amount, from?.let { s(R.string.since, date(it)) }) }
         is Body.SectionStatus -> listOf(s(body.value.known.label()))
         is Body.Document -> body.value.run { listOfNotNull(kind.takeIf { title != null }, issuedAt?.let(::date)) }
-        is Body.Stream, is Body.DailySummary, is Body.Session -> emptyList()
+        is Body.DailySummary -> body.value.run { listOfNotNull((total ?: average)?.let { daily(metric, it) }, isoDate(day)) }
+        is Body.Stream, is Body.Session -> emptyList()
         is Body.DeviceAlert -> listOf(body.value.text)
     }.filter { it.isNotBlank() }.joinToString(" · ")
 }

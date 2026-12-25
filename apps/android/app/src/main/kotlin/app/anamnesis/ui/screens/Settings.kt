@@ -1,5 +1,7 @@
 package app.anamnesis.ui.screens
 
+import app.anamnesis.health.HealthStore
+import app.anamnesis.ui.LocalHealth
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import app.anamnesis.data.trySignOut
@@ -85,6 +87,7 @@ fun SettingsScreen() {
     val context = LocalContext.current
     val app = context.applicationContext as? AnamnesisApp
     val scope = rememberCoroutineScope()
+    val health = LocalHealth.current
     val model = viewModel { SettingsModel(repo) }
     val state by model.state.collectAsStateWithLifecycle()
     val locked by settings.appLock.collectAsStateWithLifecycle()
@@ -101,6 +104,8 @@ fun SettingsScreen() {
         item { Item(stringResource(R.string.delete_account), 3, 4, stringResource(R.string.delete_account_help)) { nav.to("delete-account") } }
 
         outsideSettings(outside)
+
+        if (health != null && health.store.presence() != HealthStore.Presence.NONE) healthSettings(health)
 
         item { SectionTitle(stringResource(R.string.privacy)) }
         item {

@@ -1,5 +1,6 @@
 package app.anamnesis
 
+import app.anamnesis.health.HealthImport
 import kotlinx.coroutines.withTimeoutOrNull
 import android.content.Intent
 import android.content.Context
@@ -35,6 +36,7 @@ class AnamnesisApp : Application() {
         val name = getString(R.string.app_name)
         PhoneCalendar(settings, box, SystemCalendar(this, if (BuildConfig.FLAVOR == "demo") "$name demo" else name, name, getColor(R.color.launcher_background)), ::calendarWords, { backend.repository })
     }
+    val health by lazy { HealthImport(settings, box, openHealthStore(this), { backend.repository }) }
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val keeping = Mutex()
     /** A page that a widget asked for. */
@@ -53,6 +55,7 @@ class AnamnesisApp : Application() {
     @OptIn(FlowPreview::class)
     fun followChanges(whileOpen: CoroutineScope) = whileOpen.launch(Dispatchers.Default) {
         launch { widgets.offerPreview() }
+        launch { health.update() }
         backend.repository.revision.debounce(1_000).collect { keepUp() }
     }
 
@@ -86,6 +89,7 @@ class AnamnesisApp : Application() {
     /** After signing out: nothing about the person stays behind. */
     private suspend fun forget() {
         settings.clearPersonal()
+        health.stop()
         widgets.clear()
         try { calendar.remove() } catch (e: CancellationException) { throw e } catch (_: Exception) {}
         // The links are needed until the calendar is gone.

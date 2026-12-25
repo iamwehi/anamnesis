@@ -1,6 +1,6 @@
 # Health Connect import (2026-12-23)
 
-Status: approved by the user. Step 1 of the build order (core) is built; the Android app does not use it yet.
+Status: approved by the user. Steps 1 to 3 of the build order (core, Android reader, Records) are built and tested with invented data. **Not yet tried on a real phone.**
 
 Chosen by the user: save small daily summaries, and read detailed data from the phone's health store only while it is on the screen. Android first; Apple Health follows with the same core code.
 
@@ -14,7 +14,7 @@ Chosen by the user: save small daily summaries, and read detailed data from the 
 | Weight | `Measurement`: the first reading of the day | None |
 
 - **Weight is a `Measurement`**, because it is a real reading with a time. It then sits beside weights typed by hand. One a day is enough, and avoids copies when two apps report the same weighing.
-- **Today is never saved.** It is read live and labelled "so far today". A day is saved once it is over, because every change adds a version that is kept (rule 1).
+- **Today is never saved.** A day is saved once it is over, because every change adds a version that is kept (rule 1).
 - **Not included:** writing to Health Connect, background import, raw chunks, workouts, routes, continuous heart rate, blood pressure, glucose, medical records, vendor scores.
 
 ## Flow
@@ -35,13 +35,14 @@ Kept as small as docs/simple-app.md asks: one entry in Settings, one group in Re
 | --- | --- | --- |
 | Steps | `aggregateGroupByPeriod`, `COUNT_TOTAL` | Midnight to midnight |
 | Sleep | `aggregateGroupByPeriod`, `SLEEP_DURATION_TOTAL` | 18:00 to 18:00, named after the day it ends |
-| Resting heart rate | `aggregateGroupByPeriod`, `BPM_AVG`, `BPM_MIN`, `BPM_MAX`, one source app | Midnight to midnight |
-| Weight | `readRecords`, all pages | First reading of the local day |
+| Resting heart rate | `readRecords`, all pages, last 30 days; average, minimum and maximum of one source app | Midnight to midnight |
+| Weight | `readRecords`, all pages | First reading of the local day, by the clock where it was measured |
 
 - **Sleep** uses 18:00 so that a night is not cut at midnight. Someone who sleeps through 18:00 gets a split. Version 1 accepts this and says how the day is counted.
 - **Overlapping sources (rule 15).** Health Connect removes duplicates only for activity and sleep, by the app order the user set there. For resting heart rate it mixes all apps, so we filter to one. The app picks the one with the most days in the last 30 and stays with it while it has data. There is no setting for it. A change applies to new days only.
 - **Do not filter steps by app.** Since June 2026, steps counted by the phone itself have a device-specific source name that must not be hardcoded.
 - **Late data.** Each import reads again from 7 days before the last imported day. No change tokens: they expire after 30 days and add state for no gain here.
+- **Never before the start.** Nothing older than 30 days before the import was turned on is asked for. When access was taken away and given again, that start moves to the new day.
 - **Limits.** Quotas exist but their numbers are not published. Read in ranges, not day by day. On a quota error, stop, keep what was saved, and try at the next opening.
 
 ## Saving
@@ -68,6 +69,7 @@ For each metric and day:
 | Imported, but the source now has no data | Keep it. Data can vanish because of a lost permission or cleanup, not only a correction |
 
 - **Finding the errors matters:** `list` returns only current facts, so the import must also look at records marked as errors. For permanent deletions, the core keeps a local list of skipped metric-days. A phone added after the deletion does not have that list.
+- **Trips:** a day that was saved keeps its time zone when it is read again elsewhere, so a trip adds no versions.
 - **Fields:** `collection: general`, `source.kind: device`, `time_zone` as first saved, `method` such as `health_connect_steps v1`. Units: `steps`, `min`, `/min`, `kg`.
 - **Streams:** one per metric and source, with `via: health_connect` and `keep_raw_for_days: 0`, since no raw data is stored. Steps and sleep name Health Connect as the device, because the values are already merged. Resting heart rate names the chosen app.
 - **Size:** about 1,500 records a year for all four metrics.
@@ -86,11 +88,13 @@ Only one phone imports; otherwise both could write the same day while offline.
 - The other phone sees this after its next sync, stops, and says "Another phone imports now". Before taking over, the new phone says that another phone imports, and asks. Phones have no names (docs/accounts.md).
 - If two summaries for one day still arrive, the phone that is no longer the importer marks its own as an error at its next sync. Until then the other phones warn about one of them; afterwards it stays only in the list of sync details.
 - If both phones took over while offline, the one whose change reached the server first imports. The other sees a conflict on the stream; keeping its own version makes it the importer.
+- Turning it on with nothing to import yet leaves the other phone in charge until there is a first value.
 - When the importer loses access, nobody imports until a phone turns it on. After "Sign out everywhere else" a phone may come back with a new id. If its import was on, the app then asks once: "Import on this phone again?"
 
 ## Screens
 
 - **Records > Steps, sleep and weight:** one more group, listed only when it has something. One simple chart for each metric, last 30 days or last year. Missing days are gaps, never zero or a joined line (rule 16).
+- **Weights** from the import are listed only here and not under Results, which they would bury.
 - **Answers:** Ask can use the saved values, for example "Did I sleep less after my dose changed?" It gives both averages with their number of days, and claims no cause.
 - **Settings:** the one entry described above.
 

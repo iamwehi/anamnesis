@@ -1,5 +1,7 @@
 package app.anamnesis
 
+import app.anamnesis.health.HealthStore
+import app.anamnesis.health.SystemHealthStore
 import android.app.Activity
 import android.app.Application
 import androidx.credentials.CreatePublicKeyCredentialRequest
@@ -38,6 +40,8 @@ fun openBackend(app: Application, settings: AppSettings): Backend {
         isDemo = false,
     )
 }
+
+fun openHealthStore(app: Application): HealthStore = SystemHealthStore(app)
 
 /** The passkeys of the phone and its password managers. */
 class CredentialManagerPasskeys(app: Application) : Passkeys {

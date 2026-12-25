@@ -1,5 +1,6 @@
 package app.anamnesis
 
+import app.anamnesis.ui.LocalHealth
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
@@ -39,6 +40,7 @@ class MainActivity : FragmentActivity() {
                 LocalBackend provides app.backend,
                 LocalSettings provides app.settings,
                 LocalAppLock provides lock,
+                LocalHealth provides app.health,
             ) {
                 AnamnesisTheme { Root() }
             }

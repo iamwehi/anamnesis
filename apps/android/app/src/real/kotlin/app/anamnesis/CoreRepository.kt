@@ -1,5 +1,10 @@
 package app.anamnesis
 
+import uniffi.anamnesis_ffi.Importer
+import uniffi.anamnesis_ffi.ImportSource
+import uniffi.anamnesis_ffi.ImportedDay
+import uniffi.anamnesis_ffi.ImportOutcome
+import uniffi.anamnesis_core.StreamVia
 import app.anamnesis.data.Losses
 import uniffi.anamnesis_ffi.LateEntry
 import uniffi.anamnesis_ffi.OlderFiles
@@ -182,6 +187,9 @@ class CoreRepository(
     override suspend fun missingReferences(id: String): List<String> = reading { missingReferences(id) }
     override suspend fun conflicts(): List<RecordConflict> = reading { conflicts() }
     override suspend fun problems(): List<RecordProblem> = reading { problems() }
+    override suspend fun importer(): Importer? = reading { importer() }
+    override suspend fun beginImport(sources: List<ImportSource>) = writing { beginImport(StreamVia.HEALTH_CONNECT, sources) }
+    override suspend fun importDays(days: List<ImportedDay>): ImportOutcome = reading { importDays(StreamVia.HEALTH_CONNECT, days) }.also { if (it.added + it.changed > 0u) changed() }
     override suspend fun resolveConflict(record: String, mineVersionId: String, theirsVersionId: String, keepMine: Boolean) = writing { resolveConflict(record, mineVersionId, theirsVersionId, keepMine) }
 
     override suspend fun course(id: String, today: String): CourseView? = reading { course(id, today) }

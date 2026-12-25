@@ -16,6 +16,7 @@ Known and accepted for a first test with a few people. Each needs a decision or 
 ## Never tested
 
 - Real passkeys on real phones, and the providers' support for PRF: Google Password Manager, Samsung Pass and KeePassDX first ([accounts.md](accounts.md), Password managers).
+- The import from a real Health Connect: day totals against its own app, days after a trip, and whether its sleep total leaves out time awake.
 - The live Tinfoil service and a real model, in scans and chat.
 - Docker, S3 storage, a real domain, and a restore of a real backup.
 
@@ -24,3 +25,4 @@ Known and accepted for a first test with a few people. Each needs a decision or 
 - A permanent web domain before the first real user: passkeys are tied to it.
 - Legal review, and the markets to start in; emergency words and numbers in their languages.
 - App signing and store accounts; a higher Tinfoil tier.
+- Google Play's health apps form and data safety section, and a privacy policy that matches the page `HealthPrivacyActivity` shows.

@@ -1,5 +1,9 @@
 package app.anamnesis.data
 
+import uniffi.anamnesis_ffi.Importer
+import uniffi.anamnesis_ffi.ImportSource
+import uniffi.anamnesis_ffi.ImportedDay
+import uniffi.anamnesis_ffi.ImportOutcome
 import uniffi.anamnesis_ffi.LateEntry
 import uniffi.anamnesis_ffi.OlderFiles
 import uniffi.anamnesis_ffi.PasskeyStep
@@ -120,6 +124,12 @@ interface HealthRepository {
     suspend fun conflicts(): List<RecordConflict>
     /** Versions that are kept but not trusted. */
     suspend fun problems(): List<RecordProblem>
+    /** The phone that imports from a health store. Null also when the one that did has lost its access. */
+    suspend fun importer(): Importer?
+    /** Makes this phone the importer, in place of any other. */
+    suspend fun beginImport(sources: List<ImportSource>)
+    /** Finished days, all or none. Safe to repeat. What the person changed or removed stays as it is. */
+    suspend fun importDays(days: List<ImportedDay>): ImportOutcome
     suspend fun resolveConflict(record: String, mineVersionId: String, theirsVersionId: String, keepMine: Boolean)
 
     suspend fun course(id: String, today: String): CourseView?

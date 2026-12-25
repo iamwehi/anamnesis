@@ -1,6 +1,6 @@
 # Health Connect import (2026-12-23)
 
-Status: approved by the user. Steps 1 to 3 of the build order (core, Android reader, Records) are built and tested with invented data. **Not yet tried on a real phone.**
+Status: approved by the user. Steps 1 to 3 of the build order (core, Android reader, Records) are built and tested with invented data. Also tried on an Android 15 emulator with the real Health Connect and invented values. **Not yet tried on a real phone.**
 
 Chosen by the user: save small daily summaries, and read detailed data from the phone's health store only while it is on the screen. Android first; Apple Health follows with the same core code.
 
@@ -98,7 +98,7 @@ Only one phone imports; otherwise both could write the same day while offline.
 - **Answers:** Ask can use the saved values, for example "Did I sleep less after my dose changed?" It gives both averages with their number of days, and claims no cause.
 - **Settings:** the one entry described above.
 
-**Not in the first version, waiting for the user:** live detail for a day (steps per hour, sleep stages). The user chose it on 2026-12-23, before the app was simplified. Nothing needs to be saved for it, so it can be added at any time.
+**Not in the first version, confirmed by the user on 2026-12-25:** live detail for a day (steps per hour, sleep stages). The user chose it on 2026-12-23, before the app was simplified. Nothing needs to be saved for it, so it can be added at any time.
 
 ## Privacy
 
@@ -118,7 +118,7 @@ Only one phone imports; otherwise both could write the same day while offline.
 
 1. **Core:** optional coverage, `import_days`, importer rule, tests.
 2. **Android reader:** permissions, settings, first and repeat import.
-3. **Records:** the group with its charts. Live detail only if the user still wants it.
+3. **Records:** the group with its charts. Live detail is left out of the first version.
 4. **Older history**, as a separate choice with `READ_HEALTH_DATA_HISTORY`, up to 1 year.
 5. **Apple Health** on the same core call.
 
@@ -127,7 +127,7 @@ Only one phone imports; otherwise both could write the same day while offline.
 - **Core:** a repeated import writes nothing; a late change adds one version; edited, wrong and deleted days stay that way; empty days create nothing; two importers settle on one.
 - **Reader, with a fake store:** each permission missing, permission lost halfway, several pages, quota error, a night across midnight, clock changes, two apps with the same data.
 - **On a real phone:** Android 13 with the separate app and Android 14 or later. Compare totals with the Health Connect app.
-- **To check there, because the docs read did not settle it:** how day buckets behave after travel between time zones, and whether `SLEEP_DURATION_TOTAL` leaves out time awake. If it does not, the label must say "time in bed or asleep".
+- **Settled on the emulator (Android 15):** `SLEEP_DURATION_TOTAL` leaves out time awake. A new import after moving the phone from GMT to New York changed no saved day. Steps over midnight are split between the two days. Steps and sleep count only the apps on Health Connect's own priority list; an app gets on it when it is allowed there by hand, not with `pm grant`.
 
 ## Decided by the user on 2026-12-23
 

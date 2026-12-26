@@ -21,6 +21,9 @@ import Observation
     /// May the private AI read scans and answer questions? Nil: not asked yet.
     public var aiChoice: Bool? { didSet { defaults.set(aiChoice, forKey: "privateAI") } }
 
+    /// This phone copies daily values from Apple Health.
+    public var health: Bool { didSet { defaults.set(health, forKey: "appleHealth") } }
+
     /// The server looked wrong before the last sign-in, so an agent may have its access back. Kept until the user has seen the list.
 
     public init(defaults: UserDefaults = .standard, server: URL) {
@@ -32,12 +35,14 @@ import Observation
             details: defaults.bool(forKey: "calendarDetails"), allowsCopies: defaults.bool(forKey: "calendarAllowsCopies"))
         widgetNamesChoice = defaults.object(forKey: "widgetNames") as? Bool
         aiChoice = defaults.object(forKey: "privateAI") as? Bool
+        health = defaults.bool(forKey: "appleHealth")
     }
 
     func forgetAccount() {
         calendar = CalendarChoices()
         widgetNamesChoice = nil
         aiChoice = nil
+        health = false
         faceLock = false
     }
 }

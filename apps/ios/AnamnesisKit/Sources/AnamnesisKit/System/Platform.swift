@@ -27,6 +27,12 @@ typealias PlatformImage = NSImage
         #endif
     }
 
+    static func openHealth() {
+        #if os(iOS)
+        if let url = URL(string: "x-apple-health://") { UIApplication.shared.open(url) }
+        #endif
+    }
+
     static func announce(_ text: String) {
         AccessibilityNotification.Announcement(text).post()
     }

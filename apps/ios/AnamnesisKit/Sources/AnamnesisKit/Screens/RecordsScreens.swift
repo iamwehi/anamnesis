@@ -3,7 +3,7 @@ import SwiftUI
 
 /// The plain list of everything. A new group needs one case here and one screen in `Route`.
 enum RecordGroup: CaseIterable, Identifiable {
-    case medicines, conditions, allergies, results, visits, vaccinations, symptoms, documents, other
+    case medicines, conditions, allergies, results, visits, vaccinations, symptoms, daily, documents, other
 
     var id: Self { self }
     var kinds: [RecordKind] {
@@ -15,6 +15,7 @@ enum RecordGroup: CaseIterable, Identifiable {
         case .visits: [.appointment, .visit, .recommendation, .procedure]
         case .vaccinations: [.vaccination]
         case .symptoms: [.symptom]
+        case .daily: [.dailySummary]
         case .documents: [.document]
         case .other: [.implant, .familyHistory, .habit, .provider]
         }
@@ -28,18 +29,31 @@ enum RecordGroup: CaseIterable, Identifiable {
         case .visits: "Visits and appointments"
         case .vaccinations: "Vaccinations"
         case .symptoms: "Symptoms"
+        case .daily: "Steps, sleep and weight"
         case .documents: "Documents"
         case .other: "Other"
         }
     }
     /// What "Add" offers inside the group.
-    var toAdd: [AddKind] { self == .results ? [.record(.labResult), .bloodPressure, .record(.measurement), .record(.imaging)] : kinds.map(AddKind.record) }
+    var toAdd: [AddKind] {
+        switch self {
+        case .results: [.record(.labResult), .bloodPressure, .record(.measurement), .record(.imaging)]
+        case .daily: [] // It comes from the health store.
+        default: kinds.map(AddKind.record)
+        }
+    }
+    /// The imported weights are one a day, and stand with the steps and the sleep.
+    func records(_ core: any HealthCore, _ kind: RecordKind) async throws -> [Record] {
+        let all = try await core.list(kind: kind)
+        return kind == .measurement ? all.filter { !$0.isImportedWeight } : all
+    }
     var symbol: String { self == .other ? "ellipsis.circle" : kinds[0].symbol }
     var route: Route {
         switch self {
         case .medicines: .medicines
         case .visits: .visits
         case .symptoms: .symptoms
+        case .daily: .daily
         case .results, .other: .group(self)
         default: .section(kinds[0])
         }
@@ -72,7 +86,8 @@ struct RecordsScreen: View {
             var rows: [Row] = []
             for group in RecordGroup.allCases {
                 var count = 0
-                for kind in group.kinds { count += try await core.list(kind: kind).count }
+                for kind in group.kinds { count += try await group.records(core, kind).count }
+                if group == .daily { count += try await core.list(kind: .measurement).filter(\.isImportedWeight).count }
                 // An allergy that nobody asked about is dangerous, so this group shows also when it is empty.
                 let known = try await core.sectionKnown(section: .allergy)
                 if count > 0 || (group == .allergies && known == .notAsked) { rows.append(Row(group: group, count: count)) }
@@ -84,7 +99,7 @@ struct RecordsScreen: View {
                     ForEach(rows) { row in
                         NavigationLink(value: row.group.route) {
                             LabeledContent {
-                                if row.count > 0 { Text(verbatim: row.count.formatted()) } else { Text("Not asked yet") }
+                                if row.group == .daily { EmptyView() } else if row.count > 0 { Text(verbatim: row.count.formatted()) } else { Text("Not asked yet") }
                             } label: { Label { Text(row.group.title) } icon: { Image(systemName: row.group.symbol) }.labelStyle(RowLabels()) }
                                 .padding(.vertical, 6)
                         }
@@ -118,10 +133,10 @@ struct GroupScreen: View {
     private struct Part: Sendable, Identifiable { var kind: RecordKind; var records: [Record]; var id: RecordKind { kind } }
 
     var body: some View {
-        let kinds = group.kinds
+        let group = group
         Loaded(String(describing: group)) { core in
             var parts: [Part] = []
-            for kind in kinds { parts.append(Part(kind: kind, records: try await core.list(kind: kind).newestFirst())) }
+            for kind in group.kinds { parts.append(Part(kind: kind, records: try await group.records(core, kind).newestFirst())) }
             return parts.filter { !$0.records.isEmpty }
         } content: { parts in
             List { ForEach(parts) { part in Section(part.kind.pluralName) { ForEach(part.records, id: \.id) { RecordLink(record: $0) } } } }.insetGroups()

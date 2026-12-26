@@ -30,6 +30,8 @@ enum Route: Hashable {
     case calendar
     case privateAI
     case appLock
+    case appleHealth
+    case daily
 
     /// The best screen for a record.
     init(_ record: Record) {
@@ -79,6 +81,8 @@ extension View {
             case .calendar: CalendarScreen()
             case .privateAI: PrivateAIScreen()
             case .appLock: AppLockScreen()
+            case .appleHealth: AppleHealthScreen()
+            case .daily: DailyScreen()
             }
         }
     }

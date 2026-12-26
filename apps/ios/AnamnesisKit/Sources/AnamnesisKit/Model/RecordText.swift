@@ -211,12 +211,12 @@ public struct RecordText: Equatable, Sendable {
             add("Device", "\(r.device.maker) \(r.device.model)")
             add("Arrives through", r.via.name)
         case .dailySummary(let r):
-            add("Kind", r.metric)
-            add("Day", r.day)
-            add("Lowest", r.minimum?.text)
-            add("Average", r.average?.text)
-            add("Highest", r.maximum?.text)
-            add("Total", r.total?.text)
+            add("Kind", r.name)
+            add("Day", r.dayText)
+            add("Lowest", r.text(r.minimum))
+            add("Average", r.text(r.average))
+            add("Highest", r.text(r.maximum))
+            add("Total", r.text(r.total))
             add("Part of the day with data", r.coverage.map { String(localized: "\(Int($0))%") })
         case .session(let r):
             add("Kind", r.kind.name)
@@ -316,7 +316,7 @@ public extension RecordBody {
         case .sectionStatus(let r): String(localized: r.section.plural)
         case .document(let r): r.title ?? r.kind
         case .stream(let r): r.metric
-        case .dailySummary(let r): r.metric
+        case .dailySummary(let r): r.name
         case .session(let r): r.kind.name
         case .deviceAlert(let r): r.kind
         }
@@ -349,7 +349,7 @@ public extension RecordBody {
         case .sectionStatus(let r): [r.known.name]
         case .document(let r): [r.title == nil ? nil : r.kind, r.issuedAt?.text]
         case .stream, .session, .deviceAlert: []
-        case .dailySummary(let r): [r.day]
+        case .dailySummary(let r): [r.text(r.total ?? r.average), r.dayText]
         }
         let text = parts.compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
         return text.isEmpty ? nil : text

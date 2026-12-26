@@ -36,6 +36,8 @@
 	<string>The camera takes pictures of the papers you scan, and reads the code of an AI agent you connect.</string>
 	<key>NSFaceIDUsageDescription</key>
 	<string>Face ID opens the app when you turn on the app lock.</string>
+	<key>NSHealthShareUsageDescription</key>
+	<string>Anamnesis reads your steps, sleep, resting pulse and weight, and keeps one value a day in your encrypted records. It changes nothing in Apple Health.</string>
 	<key>NSRemindersFullAccessUsageDescription</key>
 	<string>Anamnesis makes its own list for your medicines and for things you still have to do. It corrects or removes them when your records change. It does not use your other lists.</string>
 	<key>UIApplicationSceneManifest</key>

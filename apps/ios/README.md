@@ -69,6 +69,10 @@ The app sends no notifications of its own. An old reminder is dangerous, so:
 
 `CalendarSync` does the same for appointments, one way, in a calendar of its own. `EventKitStore` is the only code that talks to EventKit.
 
+## Apple Health
+
+`HealthImport` copies finished days of steps, sleep, resting pulse and weight into the records while the app is open. `HealthKitStore` is the only code that talks to HealthKit. The rules are in `docs/health-connect.md`. The Demo app has invented values and no HealthKit entitlement; the team of the real app needs the HealthKit capability.
+
 ## AI chat
 
 `Core/ChatCore.swift`, `Model/ChatSession.swift` and `Screens/ChatScreens.swift`, as in `docs/chat.md`.

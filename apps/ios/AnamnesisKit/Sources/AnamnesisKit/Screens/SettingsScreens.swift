@@ -1,9 +1,10 @@
 import AnamnesisCore
 import SwiftUI
 
-/// Five rows. The health import adds one of its own.
+/// Six rows. Apple Health is left out where there is none.
 struct SettingsScreen: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(AppModel.self) private var model
 
     var body: some View {
         NavigationStack {
@@ -11,6 +12,7 @@ struct SettingsScreen: View {
                 Section {
                     row(.account, "Account", "person.crop.circle")
                     row(.calendar, "Reminders and calendar", "calendar")
+                    if model.health.store.isAvailable { row(.appleHealth, "Apple Health", "heart.text.square") }
                     row(.privateAI, "Private AI", "sparkles")
                     row(.appLock, "App lock", "lock")
                     row(.agents, "Connected AI agents", "terminal")

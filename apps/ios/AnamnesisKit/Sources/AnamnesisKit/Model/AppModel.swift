@@ -13,17 +13,19 @@ import WidgetKit
     /// Shared with the widget.
     public var glances: GlanceStore
     public var calendar: CalendarSync
+    public var health: HealthImport
     public var reloadWidgets: @MainActor () -> Void
 
     public init(
         makeCore: @escaping @Sendable (URL) async throws -> any HealthCore, eraseLocal: @escaping @Sendable () async throws -> Void = {}, passkeys: any PasskeyPerforming,
-        glances: GlanceStore, calendar: CalendarSync, reloadWidgets: @escaping @MainActor () -> Void = {}
+        glances: GlanceStore, calendar: CalendarSync, health: HealthImport, reloadWidgets: @escaping @MainActor () -> Void = {}
     ) {
         self.makeCore = makeCore
         self.eraseLocal = eraseLocal
         self.passkeys = passkeys
         self.glances = glances
         self.calendar = calendar
+        self.health = health
         self.reloadWidgets = reloadWidgets
     }
 
@@ -49,7 +51,8 @@ import WidgetKit
                 let keychain = KeychainStore()
                 try await LiveCore.erase(directory: DataDirectory.prepare(keychain), store: keychain)
             },
-            passkeys: passkeys, glances: sharedGlances, calendar: systemCalendar, reloadWidgets: { WidgetCenter.shared.reloadAllTimelines() })
+            passkeys: passkeys, glances: sharedGlances, calendar: systemCalendar,
+            health: HealthImport(store: HealthKitStore(), file: URL.applicationSupportDirectory.appending(path: "Health/import.json")), reloadWidgets: { WidgetCenter.shared.reloadAllTimelines() })
     }
 }
 
@@ -105,6 +108,8 @@ import WidgetKit
     var scansNext = false
     private var holdsOthers = false
     private var isAway = false
+    /// On the screen. A start in the background is not one: the import runs only while the app is open.
+    private var isActive = false
     private var timesAway = 0
     /// Shown by the main screen, for actions from menus and swipes.
     public var problem: Problem?
@@ -141,6 +146,7 @@ import WidgetKit
             await refreshPhase()
             await syncNow()
             planOutside()
+            await importHealth()
         } catch {
             let isLost = if case AppError.LocalDataLost = error { true } else { false }
             phase = .failed(Problem(error) ?? Problem(title: String(localized: "Something went wrong"), message: ""), canErase: isLost)
@@ -303,6 +309,7 @@ import WidgetKit
         await refreshPhase()
         await syncNow()
         planOutside()
+        await importHealth()
     }
 
     /// False when the new passkey has to be used once more, with `confirmPasskey`.
@@ -370,6 +377,7 @@ import WidgetKit
 
     public func wentAway() {
         isAway = true
+        isActive = false
         timesAway += 1
     }
 
@@ -445,6 +453,7 @@ import WidgetKit
 
     /// Everything that Anamnesis put outside its own database.
     private func clearOutside() async {
+        await health.stop()
         planning?.cancel()
         clearGlances()
         do { try await services.calendar.removeAll() } catch {
@@ -497,8 +506,36 @@ import WidgetKit
 
     public func becameActive() async {
         isAway = false
+        isActive = true
         await syncNow()
         planOutside()
+        await importHealth()
+    }
+
+    // MARK: Apple Health
+
+    var health: HealthImport { services.health }
+
+    /// After syncing, so that it knows when another phone took over. What it writes is sent like any other change.
+    private func importHealth() async {
+        guard settings.health, isActive, phase == .ready, standing == .normal, let core = opened else { return }
+        await health.update(core)
+    }
+
+    /// Shows Apple's page when it was not shown yet. The answer is not known to the app.
+    func turnOnHealth() async throws {
+        let core = try core
+        if try await health.store.needsAsking() { try await health.store.ask() }
+        // Closed without an answer.
+        guard try await !health.store.needsAsking() else { return }
+        await syncNow()
+        settings.health = true
+        await health.start(core)
+    }
+
+    func turnOffHealth() async {
+        settings.health = false
+        await health.stop()
     }
 
     // MARK: Widget

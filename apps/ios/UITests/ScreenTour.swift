@@ -308,6 +308,7 @@ final class ScreenTour: XCTestCase {
         tap("Settings")
         snap("30-settings")
         if tap("Reminders and calendar") { snap("30b-calendar"); back() }
+        if tap("Apple Health") { snap("30f-apple-health"); back() }
         if tap("Private AI") { snap("30c-private-ai"); back() }
         if tap("App lock") { snap("30d-app-lock"); back() }
         if tap("Connected AI agents") { snap("30e-agents"); back() }

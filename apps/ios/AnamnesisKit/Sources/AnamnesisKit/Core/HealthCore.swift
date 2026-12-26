@@ -65,6 +65,12 @@ public protocol HealthCore: Sendable {
     func create(draft: Draft) async throws -> Record
     func createAll(drafts: [Draft]) async throws -> [Record]
     func update(id: String, baseVersionId: String, draft: Draft) async throws -> Record
+    /// The phone that imports from a health store. Nil when none does now.
+    func importer() async throws -> Importer?
+    /// Makes this phone the only importer, for Apple Health. When there is another one, the user decides first.
+    func beginImport(sources: [ImportSource]) async throws
+    /// Finished days, all or none. A day that is already saved and has not changed writes nothing.
+    func importDays(_ days: [ImportedDay]) async throws -> ImportOutcome
     /// `versionId` is what the user saw, here and below. `Conflict` when a newer one arrived since.
     func markError(id: String, versionId: String) async throws
     func deleteForever(id: String) async throws
@@ -195,6 +201,9 @@ public final class LiveCore: HealthCore {
     public func update(id: String, baseVersionId: String, draft: Draft) async throws -> Record {
         try await blocking { try $0.update(id: id, baseVersionId: baseVersionId, draft: draft) }
     }
+    public func importer() async throws -> Importer? { try await blocking { try $0.importer() } }
+    public func beginImport(sources: [ImportSource]) async throws { try await blocking { try $0.beginImport(via: .healthkit, sources: sources) } }
+    public func importDays(_ days: [ImportedDay]) async throws -> ImportOutcome { try await blocking { try $0.importDays(via: .healthkit, days: days) } }
     public func markError(id: String, versionId: String) async throws { try await blocking { try $0.markError(id: id, versionId: versionId) } }
     public func deleteForever(id: String) async throws { try await core.deleteForever(id: id) }
     public func proposals() async throws -> [Proposal] { try await blocking { try $0.proposals() } }

@@ -8,6 +8,7 @@ package enum ScreenCatalog: String, CaseIterable, Sendable {
     case home, medicines, newMedicine, course, changeDose
     case add, addAllergy, saved, feeling, lateEntries, symptoms, symptom, symptomEntry, care, appointment, visit, advice
     case records, allergies, implants, measurements, results, scan, document, found, check
+    case appleHealth, daily
     case summary, agents, approve, agentConsent, settings, privateAI, appLock, editor, history
     case standing, account, addPasskey, signOutElsewhere, signOut, deleteAccount, calendar, aiConsent, chat, approval
 
@@ -60,6 +61,8 @@ package enum ScreenCatalog: String, CaseIterable, Sendable {
         case .settings: SettingsScreen()
         case .privateAI: stack { PrivateAIScreen() }
         case .appLock: stack { AppLockScreen() }
+        case .appleHealth: stack { AppleHealthScreen() }
+        case .daily: stack { DailyScreen() }
         case .editor: RecordEditor(adding: .labResult)
         case .history: first(.condition) { HistoryScreen(id: $0.id) }
         case .standing: stack { StandingScreen() }

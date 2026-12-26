@@ -22,12 +22,12 @@ private final class BrokenStore: SecureStore {
     func remove(name: String) throws { throw SecureStoreError.Failed }
 }
 
-@MainActor func makeModel(_ core: DemoCore, glances: GlanceStore? = nil, calendar: DemoCalendar = DemoCalendar(), links: URL? = nil, passkeys: any PasskeyPerforming = DemoPasskeys()) -> AppModel {
+@MainActor func makeModel(_ core: DemoCore, glances: GlanceStore? = nil, calendar: DemoCalendar = DemoCalendar(), links: URL? = nil, passkeys: any PasskeyPerforming = DemoPasskeys(), health: any HealthStoring = DemoHealthStore()) -> AppModel {
     let folder = FileManager.default.temporaryDirectory.appending(path: "tests-" + UUID().uuidString, directoryHint: .isDirectory)
     let defaults = UserDefaults(suiteName: "tests-" + UUID().uuidString)!
     return AppModel(settings: AppSettings(defaults: defaults, server: URL(string: "https://demo.invalid")!), services: AppServices(
         makeCore: { _ in core }, passkeys: passkeys, glances: glances ?? GlanceStore(folder: folder.appending(path: "glance", directoryHint: .isDirectory)),
-        calendar: CalendarSync(store: calendar, file: links ?? folder.appending(path: "links.json"))))
+        calendar: CalendarSync(store: calendar, file: links ?? folder.appending(path: "links.json")), health: HealthImport(store: health, file: folder.appending(path: "import.json"))))
 }
 
 /// The real Rust core through the real bindings, without a server.

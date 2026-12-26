@@ -42,6 +42,18 @@ Both write to Health Connect, so the same import reads them (checked in their ow
 - **No direct connection.** Samsung's own SDK needs an approval as a partner. The Google Health API reads from Google's cloud, and all of its scopes need a security review. Both would give the same daily values.
 - **Not known:** whether either app writes the days before its sharing was turned on. Neither page says.
 
+## Apple Health
+
+The iPhone does the same with the same core calls, and with the rules on this page. Built and tested with invented values. **HealthKit itself has not answered it yet**, neither on a simulator nor on an iPhone. What differs:
+
+- **Permission.** Apple tells an app only whether its page was shown, never what the user allowed. Without permission everything is empty. So the app never says "not allowed". When no finished day has come it says that this may be the reason, and where to look. The settings also show the day of the newest value, which stops when access is taken away.
+- **Steps:** `HKStatisticsCollectionQueryDescriptor`, `cumulativeSum`, by local day. The store counts once what iPhone and Watch both noticed.
+- **Sleep:** there is no total to ask for. All stretches asleep of one app are joined, so that overlaps count once, and cut at 18:00. Lying awake or only in bed does not count. The app is chosen as for the resting pulse.
+- **Source names** can be "Anna's Apple Watch", so they are never read. The id of the app is used, and all of Apple's own devices count as "Apple Health".
+- **Weight:** the time zone comes from `HKMetadataKeyTimeZone`, when the app that wrote it gave one.
+- **Locked phone:** the store is closed then. The next opening goes on. A start in the background imports nothing.
+- An iPad or a phone without Apple Health has no entry in Settings.
+
 ## Reading
 
 | Metric | Health Connect call | Day |
@@ -133,7 +145,7 @@ Only one phone imports; otherwise both could write the same day while offline.
 2. **Android reader:** permissions, settings, first and repeat import.
 3. **Records:** the group with its charts. Live detail is left out of the first version.
 4. **Older history**, as a separate choice with `READ_HEALTH_DATA_HISTORY`, up to 1 year.
-5. **Apple Health** on the same core call.
+5. **Apple Health** on the same core call. Built.
 
 ## Tests
 

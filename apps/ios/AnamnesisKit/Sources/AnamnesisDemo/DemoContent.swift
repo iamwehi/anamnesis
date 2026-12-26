@@ -179,18 +179,23 @@ extension AppServices {
         return demo(DemoCore(session: session, failures: failures), passkeys: DemoPasskeys(isFromAnotherDevice: has("-other-phone")), usesSystem: true)
     }
 
+    /// Invented values. Every start has new records, so it also forgets what it copied.
+    @MainActor private static func demoHealth() -> HealthImport {
+        HealthImport(store: DemoHealthStore.filled(), file: FileManager.default.temporaryDirectory.appending(path: "demo-health-" + UUID().uuidString + "/import.json"))
+    }
+
     /// In memory. `usesSystem` is for the Demo app, whose widgets, notifications and calendar are the real ones with invented data.
     @MainActor public static func demo(_ core: DemoCore = DemoCore(), passkeys: DemoPasskeys = DemoPasskeys(), usesSystem: Bool = false) -> AppServices {
         guard usesSystem else {
             let folder = FileManager.default.temporaryDirectory.appending(path: "demo-" + UUID().uuidString, directoryHint: .isDirectory)
             return AppServices(
                 makeCore: { _ in core }, passkeys: passkeys, glances: GlanceStore(folder: folder.appending(path: "glance", directoryHint: .isDirectory)),
-                calendar: CalendarSync(store: DemoCalendar(), file: folder.appending(path: "links.json")))
+                calendar: CalendarSync(store: DemoCalendar(), file: folder.appending(path: "links.json")), health: demoHealth())
         }
         // Every start has new invented records, so what the last start put into the calendar and the reminders goes first.
         let calendar = systemCalendar
         return AppServices(
-            makeCore: { _ in try? await calendar.removeAll(); return core }, passkeys: passkeys, glances: sharedGlances, calendar: calendar,
+            makeCore: { _ in try? await calendar.removeAll(); return core }, passkeys: passkeys, glances: sharedGlances, calendar: calendar, health: demoHealth(),
             reloadWidgets: { WidgetCenter.shared.reloadAllTimelines() })
     }
 }

@@ -7,6 +7,9 @@
     "%@ at %@": {
       "extractionState": "manual"
     },
+    "%@ h": {
+      "extractionState": "manual"
+    },
     "%@ to %@": {
       "extractionState": "manual"
     },
@@ -80,10 +83,16 @@
         }
       }
     },
+    "%lld h %lld min": {
+      "extractionState": "manual"
+    },
     "%lld more to check with you, one at a time": {
       "extractionState": "manual"
     },
     "%lld of %lld": {
+      "extractionState": "manual"
+    },
+    "%lld of %lld days": {
       "extractionState": "manual"
     },
     "%lld of %lld ticked": {
@@ -93,6 +102,9 @@
       "extractionState": "manual"
     },
     "%lld of 10, %@": {
+      "extractionState": "manual"
+    },
+    "%lld per minute": {
       "extractionState": "manual"
     },
     "%lld to check": {
@@ -146,10 +158,16 @@
     "A gap means nothing was noted. It does not mean that it was gone.": {
       "extractionState": "manual"
     },
+    "A gap means that there is no value for that day. Tap a day to read it.": {
+      "extractionState": "manual"
+    },
     "A medicine that is no longer in your records": {
       "extractionState": "manual"
     },
     "A new agent asks you for these words.": {
+      "extractionState": "manual"
+    },
+    "A night counts for the day on which it ends.": {
       "extractionState": "manual"
     },
     "A number": {
@@ -186,6 +204,9 @@
       "extractionState": "manual"
     },
     "AI agents": {
+      "extractionState": "manual"
+    },
+    "AI agents that may read your general records will see them too.": {
       "extractionState": "manual"
     },
     "Abnormal": {
@@ -371,6 +392,9 @@
     "Anamnesis has no full access to your calendar.": {
       "extractionState": "manual"
     },
+    "Anamnesis has not asked to read Apple Health on this phone yet.": {
+      "extractionState": "manual"
+    },
     "Anamnesis is locked": {
       "extractionState": "manual"
     },
@@ -383,7 +407,16 @@
     "Anamnesis may no longer change your Reminders app. The reminders for these medicines are out of date: %@. Delete them there yourself.": {
       "extractionState": "manual"
     },
+    "Anamnesis reads your steps, sleep, resting pulse and weight from Apple Health, and keeps one value a day. Only you can read them.": {
+      "extractionState": "manual"
+    },
     "Another device changed it first. Close this, look at the new version, then make your change again.": {
+      "extractionState": "manual"
+    },
+    "Another phone imports now.": {
+      "extractionState": "manual"
+    },
+    "Another phone imports now. If you turn this on, this phone does it instead.": {
       "extractionState": "manual"
     },
     "Another phone of yours may still have them. If you delete them, they are gone there too.": {
@@ -453,6 +486,9 @@
       "extractionState": "manual"
     },
     "Average": {
+      "extractionState": "manual"
+    },
+    "Average %@": {
       "extractionState": "manual"
     },
     "Avoid": {
@@ -1120,6 +1156,9 @@
     "Go back": {
       "extractionState": "manual"
     },
+    "Go on": {
+      "extractionState": "manual"
+    },
     "Go on and lose them": {
       "extractionState": "manual"
     },
@@ -1211,6 +1250,9 @@
       "extractionState": "manual"
     },
     "Import": {
+      "extractionState": "manual"
+    },
+    "Import on this phone": {
       "extractionState": "manual"
     },
     "In person": {
@@ -1312,6 +1354,9 @@
     "It reads your scans and answers your questions. Without it, scans are kept as pictures.": {
       "extractionState": "manual"
     },
+    "It starts with the last 30 days. Later it reads new days when you open the app. It never changes anything in Apple Health.": {
+      "extractionState": "manual"
+    },
     "It took place": {
       "extractionState": "manual"
     },
@@ -1387,6 +1432,9 @@
     "Last one": {
       "extractionState": "manual"
     },
+    "Last updated %@.": {
+      "extractionState": "manual"
+    },
     "Lately": {
       "extractionState": "manual"
     },
@@ -1394,6 +1442,9 @@
       "extractionState": "manual"
     },
     "Later you will be able to see why this changed.": {
+      "extractionState": "manual"
+    },
+    "Latest %@": {
       "extractionState": "manual"
     },
     "Leave it out": {
@@ -1591,6 +1642,9 @@
     "No file": {
       "extractionState": "manual"
     },
+    "No finished day has come from Apple Health yet. If there are values, Anamnesis may not be allowed to read them. In the Health app, tap your picture, then Apps, then Anamnesis.": {
+      "extractionState": "manual"
+    },
     "No longer active": {
       "extractionState": "manual"
     },
@@ -1607,6 +1661,12 @@
       "extractionState": "manual"
     },
     "No unit": {
+      "extractionState": "manual"
+    },
+    "No value": {
+      "extractionState": "manual"
+    },
+    "No values in this period": {
       "extractionState": "manual"
     },
     "Nobody can read some of your records any more.": {
@@ -1657,6 +1717,9 @@
     "Not sure if still taken": {
       "extractionState": "manual"
     },
+    "Not updated yet. It tries again when you open the app.": {
+      "extractionState": "manual"
+    },
     "Not yet": {
       "extractionState": "manual"
     },
@@ -1667,6 +1730,9 @@
       "extractionState": "manual"
     },
     "Nothing": {
+      "extractionState": "manual"
+    },
+    "Nothing here yet.": {
       "extractionState": "manual"
     },
     "Nothing is lost. Unlock the device, wait a moment and try again. If it keeps happening, restart the device.": {
@@ -1787,6 +1853,9 @@
       "extractionState": "manual"
     },
     "Open the Calendar or Reminders app once, then try again.": {
+      "extractionState": "manual"
+    },
+    "Open the Health app": {
       "extractionState": "manual"
     },
     "Open your health record": {
@@ -2059,6 +2128,9 @@
     "Resolved": {
       "extractionState": "manual"
     },
+    "Resting pulse": {
+      "extractionState": "manual"
+    },
     "Result": {
       "extractionState": "manual"
     },
@@ -2290,6 +2362,12 @@
     "Stay signed in": {
       "extractionState": "manual"
     },
+    "Steps": {
+      "extractionState": "manual"
+    },
+    "Steps, sleep and weight": {
+      "extractionState": "manual"
+    },
     "Stop": {
       "extractionState": "manual"
     },
@@ -2452,6 +2530,9 @@
     "The new dose is not lower than before. Please check the number.": {
       "extractionState": "manual"
     },
+    "The newest value is from %@.": {
+      "extractionState": "manual"
+    },
     "The original document": {
       "extractionState": "manual"
     },
@@ -2489,6 +2570,9 @@
       "extractionState": "manual"
     },
     "There is no calendar on this device": {
+      "extractionState": "manual"
+    },
+    "These AI agents will see them too: %@": {
       "extractionState": "manual"
     },
     "They match your question. Nothing from them was sent yet. Untick what you want to keep to yourself.": {
@@ -2689,6 +2773,9 @@
     "Upper number (mmHg)": {
       "extractionState": "manual"
     },
+    "Use Apple Health": {
+      "extractionState": "manual"
+    },
     "Use the appointment as it is here": {
       "extractionState": "manual"
     },
@@ -2768,6 +2855,9 @@
       "extractionState": "manual"
     },
     "Week": {
+      "extractionState": "manual"
+    },
+    "Weight": {
       "extractionState": "manual"
     },
     "What am I taking now?": {
@@ -2935,6 +3025,9 @@
     "You can now sign in with it too.": {
       "extractionState": "manual"
     },
+    "You can turn it off at any time. What is already saved stays in your records until you delete it.": {
+      "extractionState": "manual"
+    },
     "You changed this appointment in your calendar.": {
       "extractionState": "manual"
     },
@@ -2969,6 +3062,9 @@
       "extractionState": "manual"
     },
     "You kept some records private, so this may be incomplete.": {
+      "extractionState": "manual"
+    },
+    "You signed in again, so the import has stopped. Import on this phone again?": {
       "extractionState": "manual"
     },
     "You take this medicine only when you need it.": {

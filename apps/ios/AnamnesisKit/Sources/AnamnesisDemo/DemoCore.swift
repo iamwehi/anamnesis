@@ -330,6 +330,41 @@ public actor DemoCore: HealthCore {
         signal.yield()
         return record
     }
+    /// Nil when nobody imports, true for this phone.
+    private var importsHere: Bool?
+    public private(set) var imports = 0
+    public func set(importsHere: Bool?) { self.importsHere = importsHere }
+    public func importer() throws -> Importer? { try open(); return importsHere.map { Importer(id: $0 ? "here" : "other", isThisDevice: $0) } }
+    public func beginImport(sources: [ImportSource]) throws { try open(); importsHere = true }
+    public func importDays(_ days: [ImportedDay]) throws -> ImportOutcome {
+        try open()
+        guard importsHere == true else { throw AppError.Refused(message: "this device does not import health data") }
+        imports += 1
+        var outcome = ImportOutcome(added: 0, changed: 0, unchanged: 0, kept: 0)
+        for day in days {
+            let body = Self.body(day), id = "import/\(body.kind)/\(body.title)/\(day.day)"
+            if let old = versions[id]?.last {
+                if old.envelope.state != .confirmed { outcome.kept += 1 } else if old.body == body { outcome.unchanged += 1 } else { append(next(old, body, note: nil)); outcome.changed += 1 }
+            } else { append(DemoContent.record(body, id: id, collection: .general, at: now(), source: .device, documents: [], note: nil)); outcome.added += 1 }
+        }
+        if outcome.added + outcome.changed > 0 { signal.yield() }
+        return outcome
+    }
+    private static func body(_ day: ImportedDay) -> RecordBody {
+        func amount(_ value: String, _ unit: String) -> Quantity { Quantity(value: value, unit: unit, comparator: nil) }
+        var summary = DailySummary(metric: "steps", day: day.day, timeZone: day.timeZone, minimum: nil, maximum: nil, average: nil, total: nil, coverage: nil, streams: [], method: "demo")
+        switch day.value {
+        case .steps(let total): summary.total = amount(total, "steps")
+        case .sleep(let minutes): summary.metric = "sleep"; summary.total = amount(minutes, "min")
+        case .restingHeartRate(let average, let minimum, let maximum):
+            summary.metric = "resting_heart_rate"
+            (summary.average, summary.minimum, summary.maximum) = (amount(average, "/min"), amount(minimum, "/min"), amount(maximum, "/min"))
+        case .weight(let kilograms, let time):
+            let kind = Term(text: "Weight", language: "en", codes: [Code(system: "loinc", code: "29463-7", label: "Body weight")])
+            return .measurement(value: HealthMeasurement(kind: kind, value: amount(kilograms, "kg"), happenedAt: FuzzyDate(start: day.day + "T" + time, end: nil, precision: .minute, timeZone: day.timeZone), device: nil, context: nil))
+        }
+        return .dailySummary(value: summary)
+    }
     public func markError(id: String, versionId: String) throws {
         try open()
         guard let old = versions[id]?.last, old.envelope.versionId == versionId else { throw AppError.Conflict }

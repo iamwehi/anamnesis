@@ -11,6 +11,8 @@
 		A3000000000000000000000D /* AnamnesisGlance in Frameworks */ = {isa = PBXBuildFile; productRef = A30000000000000000000010 /* AnamnesisGlance */; };
 		A3000000000000000000000E /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = A30000000000000000000002 /* Localizable.xcstrings */; };
 		A3000000000000000000000F /* AnamnesisWidgets.appex in Embed */ = {isa = PBXBuildFile; fileRef = A30000000000000000000005 /* AnamnesisWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		A40000000000000000000001 /* AnamnesisShared in Frameworks */ = {isa = PBXBuildFile; productRef = A40000000000000000000002 /* AnamnesisShared */; };
+		A40000000000000000000003 /* AnamnesisNotifications.appex in Embed */ = {isa = PBXBuildFile; fileRef = A40000000000000000000004 /* AnamnesisNotifications.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -28,6 +30,13 @@
 			remoteGlobalIDString = A30000000000000000000009;
 			remoteInfo = AnamnesisWidgets;
 		};
+		A40000000000000000000005 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = A10000000000000000000012 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = A40000000000000000000006;
+			remoteInfo = AnamnesisNotifications;
+		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -38,6 +47,7 @@
 			dstSubfolderSpec = 13;
 			files = (
 				A3000000000000000000000F,
+				A40000000000000000000003,
 			);
 			name = "Embed Foundation Extensions";
 			runOnlyForDeploymentPostprocessing = 0;
@@ -53,6 +63,7 @@
 		A10000000000000000000007 /* Anamnesis.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Anamnesis.entitlements; sourceTree = "<group>"; };
 		A30000000000000000000002 /* Localizable.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; name = Localizable.xcstrings; path = App/Localizable.xcstrings; sourceTree = "<group>"; };
 		A30000000000000000000005 /* AnamnesisWidgets.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = AnamnesisWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		A40000000000000000000004 /* AnamnesisNotifications.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = AnamnesisNotifications.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -72,9 +83,9 @@
 			path = UITests;
 			sourceTree = "<group>";
 		};
-		A30000000000000000000001 /* Intents */ = {
+		A40000000000000000000007 /* Notifications */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
-			path = Intents;
+			path = Notifications;
 			sourceTree = "<group>";
 		};
 		A30000000000000000000004 /* Widgets */ = {
@@ -108,6 +119,14 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		A40000000000000000000008 = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A40000000000000000000001,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -117,7 +136,7 @@
 				A10000000000000000000008,
 				A10000000000000000000009,
 				A20000000000000000000001,
-				A30000000000000000000001,
+				A40000000000000000000007,
 				A30000000000000000000002,
 				A30000000000000000000004,
 				A1000000000000000000000C,
@@ -142,6 +161,7 @@
 				A10000000000000000000003,
 				A20000000000000000000002,
 				A30000000000000000000005,
+				A40000000000000000000004,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -162,11 +182,11 @@
 			);
 			dependencies = (
 				A3000000000000000000000A /* PBXTargetDependency */,
+				A4000000000000000000000A /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				A10000000000000000000008 /* App */,
 				A10000000000000000000009 /* AnamnesisDemo */,
-				A30000000000000000000001 /* Intents */,
 			);
 			name = Anamnesis;
 			packageProductDependencies = (
@@ -210,7 +230,6 @@
 			);
 			fileSystemSynchronizedGroups = (
 				A30000000000000000000004 /* Widgets */,
-				A30000000000000000000001 /* Intents */,
 			);
 			name = AnamnesisWidgets;
 			packageProductDependencies = (
@@ -218,6 +237,28 @@
 			);
 			productName = AnamnesisWidgets;
 			productReference = A30000000000000000000005 /* AnamnesisWidgets.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+		A40000000000000000000006 /* AnamnesisNotifications */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A40000000000000000000009;
+			buildPhases = (
+				A4000000000000000000000B /* Sources */,
+				A40000000000000000000008 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				A40000000000000000000007 /* Notifications */,
+			);
+			name = AnamnesisNotifications;
+			packageProductDependencies = (
+				A40000000000000000000002 /* AnamnesisShared */,
+			);
+			productName = AnamnesisNotifications;
+			productReference = A40000000000000000000004 /* AnamnesisNotifications.appex */;
 			productType = "com.apple.product-type.app-extension";
 		};
 /* End PBXNativeTarget section */
@@ -248,6 +289,7 @@
 				A1000000000000000000000E /* Anamnesis */,
 				A20000000000000000000005 /* AnamnesisUITests */,
 				A30000000000000000000009 /* AnamnesisWidgets */,
+				A40000000000000000000006 /* AnamnesisNotifications */,
 			);
 		};
 /* End PBXProject section */
@@ -292,6 +334,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		A4000000000000000000000B = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -304,6 +353,11 @@
 			isa = PBXTargetDependency;
 			target = A30000000000000000000009 /* AnamnesisWidgets */;
 			targetProxy = A3000000000000000000000B /* PBXContainerItemProxy */;
+		};
+		A4000000000000000000000A /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = A40000000000000000000006 /* AnamnesisNotifications */;
+			targetProxy = A40000000000000000000005 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -550,6 +604,78 @@
 			};
 			name = Release;
 		};
+		A40000000000000000000011 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = Config/Notifications.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				DEAD_CODE_STRIPPING = YES;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = "Config/Notifications-Info.plist";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(APP_ID).notifications";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		A40000000000000000000012 /* Demo */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = Config/Notifications.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				DEAD_CODE_STRIPPING = YES;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = "Config/Notifications-Info.plist";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(APP_ID).notifications";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Demo;
+		};
+		A40000000000000000000013 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = Config/Notifications.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				DEAD_CODE_STRIPPING = YES;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = "Config/Notifications-Info.plist";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(APP_ID).notifications";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -593,6 +719,16 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
+		A40000000000000000000009 = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A40000000000000000000011 /* Debug */,
+				A40000000000000000000012 /* Demo */,
+				A40000000000000000000013 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
 /* End XCConfigurationList section */
 
 /* Begin XCLocalSwiftPackageReference section */
@@ -610,6 +746,10 @@
 		A30000000000000000000010 /* AnamnesisGlance */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = AnamnesisGlance;
+		};
+		A40000000000000000000002 /* AnamnesisShared */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = AnamnesisShared;
 		};
 /* End XCSwiftPackageProductDependency section */
 

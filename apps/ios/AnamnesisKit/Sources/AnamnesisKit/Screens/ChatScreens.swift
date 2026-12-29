@@ -1,399 +1,244 @@
 import AnamnesisCore
-import AnamnesisGlance
 import SwiftUI
 
-/// The whole chat in one sheet. Closing it closes the chat, and with it every "For this chat" approval.
-struct ChatSheet: View {
-    var draft = ""
+struct ChatScreen: View {
+    let person: PersonInfo
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
-
     var body: some View {
-        if model.settings.aiChoice == true, let core = (try? model.core)?.chat { ChatFlow(core: core, draft: draft) } else {
-            NavigationStack { AIConsent { model.settings.aiChoice = true } refuse: { dismiss() } }
-        }
+        Group { if model.settings.chat { ChatPage(person: person, model: model) } else { ChatConsent() } }
+            .navigationTitle("Chat")
+            .inlineTitle()
+            // Other pages wait behind their tab. A chat does not: it ends, with everything that it was allowed to see.
+            .onChange(of: model.tab) { dismiss() }
     }
 }
 
-/// Before anything is sent for the first time, by a scan or a question. App Review 5.1.2(i): says what is shared and with whom, and asks for permission.
-struct AIConsent: View {
-    var decline: LocalizedStringKey = "Not now"
-    let allow: @MainActor () -> Void
-    let refuse: @MainActor () -> Void
-
-    var body: some View {
-        ActionPage {
-            VStack(alignment: .leading, spacing: 24) {
-                Text("May the private AI read this?").font(.title.bold()).accessibilityAddTraits(.isHeader)
-                AIPoints()
-            }
-            .frame(maxWidth: .infinity, alignment: .leading).padding(24).readableWidth()
-        } actions: {
-            Button(action: allow) { Wide("Yes, allow") }.buttonStyle(.main)
-            Button(action: refuse) { Wide(decline) }.buttonStyle(.bordered)
-        }
-        .inlineTitle()
-    }
-}
-
-struct AIPoints: View {
-    @ScaledMetric(relativeTo: .title3) private var iconWidth = 32
-
-    var body: some View {
-        point("arrow.up.doc", "What it gets", "The papers you scan, your questions, and the parts of your records that are needed to answer them.")
-        point("building.2", "Where it runs", "On a sealed computer of the company Tinfoil. Everything travels encrypted, through our server.")
-        point("lock.shield", "Who can look", "Nobody. Not we, and not Tinfoil. Your phone checks the seal every time, and sends nothing if it is not right.")
-        point("stethoscope", "It is not a doctor", "It can be wrong. Ask your doctor before you change anything. In an emergency, call your local emergency number.")
-    }
-
-    private func point(_ symbol: String, _ title: LocalizedStringKey, _ text: LocalizedStringKey) -> some View {
-        Label {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(title).font(.headline)
-                Text(text).foregroundStyle(.secondary)
-            }
-        } icon: { Image(systemName: symbol).font(.title3).foregroundStyle(.tint).frame(width: iconWidth) }
-            .accessibilityElement(children: .combine)
-    }
-}
-
-private struct ChatFlow: View {
-    @State private var session: ChatSession
-    @Environment(\.dismiss) private var dismiss
-    @State private var showsChats = false
-
-    init(core: any ChatCore, draft: String) { _session = State(initialValue: ChatSession(core: core, draft: draft)) }
-
-    var body: some View {
-        NavigationStack {
-            Conversation(session: session)
-                .navigationTitle("Ask")
-                .inlineTitle()
-                .routes()
-                .navigationDestination(isPresented: $showsChats) { ChatList(session: session) { showsChats = false } }
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
-                    ToolbarItem(placement: .primaryAction) {
-                        Menu("More") {
-                            Button("New chat", systemImage: "plus.bubble") { Task { await session.open(nil) } }.disabled(session.id == nil)
-                            Button("Your chats", systemImage: "clock") { showsChats = true }
-                        }
-                    }
-                }
-        }
-        .environment(\.isInChat, true)
-        .sheet(item: $session.approval) { request in ApprovalSheet(request: request) { session.answer(request, allowed: $0, scope: $1) } }
-        .onDisappear { session.close() }
-    }
-}
-
-private struct Conversation: View {
-    @Bindable var session: ChatSession
+/// Before the first use on this phone.
+private struct ChatConsent: View {
     @Environment(AppModel.self) private var model
-    @FocusState private var isTyping: Bool
+    var body: some View {
+        List {
+            Section { Text("Ask about a record, or say what to log. The chat proposes entries, and only you save them.") }
+            Section("Who can read it") {
+                Text("When you use the built-in chat, the records it needs are decrypted inside a verified enclave run by Tinfoil.")
+                Text("Our server passes the messages on and cannot read them. This phone checks the enclave before anything is sent. If the check fails, the chat stops.")
+            }
+            Section("What it leaves out") {
+                Text("Private entries stay out, unless you add one to a chat.")
+                Text("It gives no medical advice: nothing about doses, interactions, diagnoses or what a result means. It can make mistakes, so check what matters in the record itself.")
+            }
+            Section {
+                Button { model.settings.chat = true } label: { Wide("Turn on the chat") }.buttonStyle(.main).listRowBackground(Color.clear).listRowInsets(EdgeInsets())
+                    .accessibilityIdentifier("chat-on")
+            }
+        }
+        .insetGroups()
+    }
+}
+
+private struct ChatPage: View {
+    let person: PersonInfo
+    @State private var talk: Talk
+    @State private var editing: ChatCard?
+    @State private var picks = false
+
+    init(person: PersonInfo, model: AppModel) {
+        self.person = person
+        _talk = State(initialValue: Talk(model: model, person: person.id))
+    }
 
     var body: some View {
-        ScrollViewReader { reader in
-            ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
-                    if let notice = session.core.notice {
-                        Label { Text(verbatim: notice) } icon: { Image(systemName: "theatermasks") }.font(.footnote).foregroundStyle(.secondary)
-                    }
-                    if session.messages.isEmpty, session.asked == nil { empty }
-                    ForEach(session.messages) { message in
-                        if message.fromUser { Question(text: message.text) } else { AnswerBlock(message: message) }
-                    }
-                    if let asked = session.asked { Question(text: asked) }
-                    if session.isWorking { ProgressRow(step: session.progress ?? .thinking) }
-                    if let problem = session.problem { problemRow(problem) }
-                    if session.isUnanswered {
-                        if session.problem == nil { Text("This question has no answer yet.").foregroundStyle(.secondary) }
-                        Button("Try again", systemImage: "arrow.clockwise") { session.retry() }.buttonStyle(.bordered)
-                    }
-                    Color.clear.frame(height: 1).id("end")
+        ScrollViewReader { scroll in
+            List {
+                ForPersonSection(person: person)
+                // Always here, not only when a program thinks that it is needed.
+                Section { Label("In an emergency, call your local emergency number. This chat gives no medical advice.", systemImage: "staroflife").foregroundStyle(.red) }
+                if talk.lines.isEmpty, talk.sending == nil {
+                    FootnoteRow("Ask what is written down for \(person.name), or say what to log. Everything new is shown to you first, and only you save it.")
                 }
-                .padding(.horizontal, 20).padding(.vertical, 16).readableWidth()
+                ForEach(talk.shared) { FootnoteRow("This chat may read the private entry “\($0.line)”.") }
+                ForEach(talk.lines) { line in
+                    Section { Bubble(fromUser: line.fromUser, text: line.text).id(line.id) }
+                    ForEach(line.cards.compactMap { talk.cards[$0] }) { card in CardSection(card: card, talk: talk) { editing = card } }
+                }
+                if let text = talk.sending {
+                    Section {
+                        Bubble(fromUser: true, text: text)
+                        ProgressView().frame(maxWidth: .infinity, alignment: .leading).listRowBackground(Color.clear).accessibilityLabel("Waiting for the answer")
+                    }
+                }
+                if let problem = talk.problem {
+                    Section { Label { VStack(alignment: .leading) { Text(problem.title).font(.headline); Text(problem.message) } } icon: { Image(systemName: "exclamationmark.triangle") } }
+                }
+                Color.clear.frame(height: 1).listRowBackground(Color.clear).id("end").accessibilityHidden(true)
             }
+            .insetGroups()
             .scrollDismissesKeyboard(.interactively)
-            .onChange(of: session.messages.count) { withAnimation { reader.scrollTo("end", anchor: .bottom) } }
-            .task(id: model.revision) { await session.refresh() }
-            .onChange(of: session.asked) { withAnimation { reader.scrollTo("end", anchor: .bottom) } }
+            // An answer is read from its beginning, and its cards are below it.
+            .onChange(of: talk.sending) { withAnimation { if talk.sending == nil, let last = talk.lines.last { scroll.scrollTo(last.id, anchor: .top) } else { scroll.scrollTo("end") } } }
         }
-        .safeAreaInset(edge: .bottom) { field }
-    }
-
-    private var empty: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("What do you want to know?").font(.title2.bold())
-            Text("You get an answer from your own records, with links to check it.").foregroundStyle(.secondary)
-            ForEach(session.core.suggestions, id: \.self) { question in
-                Button { session.draft = question; session.send() } label: {
-                    Text(verbatim: question).frame(maxWidth: .infinity, alignment: .leading).multilineTextAlignment(.leading).padding(14)
-                        .background(.quaternary.opacity(0.5), in: .rect(cornerRadius: 14))
-                }
-                .buttonStyle(.plain)
-            }
-        }
-        .padding(.top, 12)
-    }
-
-    private func problemRow(_ problem: Problem) -> some View {
-        Label {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(verbatim: problem.title).font(.headline)
-                Text(verbatim: problem.message).foregroundStyle(.secondary)
-            }
-        } icon: { Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange) }
-            .accessibilityElement(children: .combine)
-    }
-
-    private var field: some View {
-        VStack(spacing: 6) {
-            HStack(alignment: .bottom, spacing: 10) {
-                TextField("Your question", text: $session.draft, axis: .vertical).lineLimit(1...5).focused($isTyping)
-                    .padding(.horizontal, 14).padding(.vertical, 10).background(.quaternary.opacity(0.6), in: .rect(cornerRadius: 20))
-                if session.isWorking {
-                    Button("Stop", systemImage: "stop.circle.fill") { session.stop() }.labelStyle(.iconOnly).font(.largeTitle)
-                } else {
-                    Button("Send", systemImage: "arrow.up.circle.fill") { isTyping = false; session.send() }.labelStyle(.iconOnly).font(.largeTitle).disabled(!session.canSend)
+        .safeAreaInset(edge: .bottom) { writing }
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Menu("More", systemImage: "ellipsis.circle") {
+                    Button("Add a private entry", systemImage: "lock") { picks = true }
+                    NavigationLink(value: Route.oldChats(person.id)) { Label("Kept chats", systemImage: "clock.arrow.circlepath") }
                 }
             }
-            Text("Written by AI. It can be wrong and is not medical advice.").font(.caption).foregroundStyle(.secondary).dynamicTypeSize(...DynamicTypeSize.accessibility1)
         }
-        .padding(.horizontal, 16).padding(.vertical, 8).readableWidth().background(.bar)
+        .sheet(item: $editing) { CardForm(person: person, card: $0, talk: talk) }
+        .sheet(isPresented: $picks) { PrivatePicker(person: person, talk: talk) }
     }
-}
 
-/// The question, with a fixed sentence from this device under words of an emergency.
-private struct Question: View {
-    let text: String
-    var body: some View {
-        Bubble(text: text)
-        EmergencyNote(text: text)
+    private var writing: some View {
+        HStack(alignment: .bottom, spacing: 10) {
+            TextField("Message", text: $talk.draft, axis: .vertical).lineLimit(1...6).textFieldStyle(.roundedBorder).accessibilityIdentifier("message")
+            if talk.sending != nil {
+                Button("Stop", systemImage: "stop.circle.fill") { talk.stop() }.labelStyle(.iconOnly).font(.title2)
+            } else {
+                Button("Send", systemImage: "arrow.up.circle.fill") { talk.say() }.labelStyle(.iconOnly).font(.title2)
+                    .disabled(talk.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+        .padding(.horizontal, 16).padding(.vertical, 10)
+        .background(.bar)
     }
 }
 
 private struct Bubble: View {
+    let fromUser: Bool
     let text: String
     var body: some View {
-        Text(verbatim: text).textSelection(.enabled).padding(.horizontal, 14).padding(.vertical, 10).foregroundStyle(.white).background(Brand.fill, in: .rect(cornerRadius: 18))
-            .frame(maxWidth: .infinity, alignment: .trailing).padding(.leading, 40)
-            .accessibilityLabel("You asked: \(text)")
+        Text(verbatim: text).textSelection(.enabled)
+            .padding(.horizontal, 14).padding(.vertical, 10)
+            .background(fromUser ? AnyShapeStyle(.tint.opacity(0.18)) : AnyShapeStyle(.fill.tertiary), in: .rect(cornerRadius: 16))
+            .frame(maxWidth: .infinity, alignment: fromUser ? .trailing : .leading)
+            .padding(fromUser ? .leading : .trailing, 32)
+            .listRowBackground(Color.clear).listRowInsets(EdgeInsets())
     }
 }
 
-private struct AnswerBlock: View {
-    let message: ChatMessage
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            // Links in the text are dropped here. Only records from this device can be opened.
-            MarkdownText(text: message.text).textSelection(.enabled)
-            if message.usedSensitive { Label("Uses sensitive records that you shared", systemImage: "lock.open").font(.footnote).foregroundStyle(.secondary) }
-            // One reason only, and it comes from this device.
-            if message.withheld {
-                Label("You kept some records private, so this may be incomplete.", systemImage: "hand.raised").font(.footnote).foregroundStyle(.secondary)
-            } else if !message.complete {
-                Label("This may be incomplete. A statement could not be checked and was removed, or there was too much to read.", systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(.secondary)
-            }
-            if !message.cites.isEmpty { Sources(ids: message.cites) }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
-/// The records behind an answer. Titles are read here and now, so a deleted record shows nothing.
-private struct Sources: View {
-    let ids: [String]
+/// Everything that would be saved, and for whom.
+private struct CardSection: View {
+    let card: ChatCard
+    let talk: Talk
+    let change: () -> Void
     @Environment(AppModel.self) private var model
-    @State private var records: [Record] = []
-
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text("From your records").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary).padding(.bottom, 6)
-            ForEach(records, id: \.id) { record in
-                NavigationLink(value: Route(record)) {
-                    HStack {
-                        Label { Text(verbatim: record.title).multilineTextAlignment(.leading) } icon: { Image(systemName: record.isSensitive ? "lock" : record.kind.symbol).foregroundStyle(.tint) }
-                        Spacer(minLength: 8)
-                        Image(systemName: "chevron.forward").font(.footnote).foregroundStyle(.tertiary).accessibilityHidden(true)
-                    }
-                    .frame(minHeight: 44).contentShape(.rect)
-                }
-                .buttonStyle(.plain)
-                if record.id != records.last?.id { Divider() }
+        Section {
+            ForEach(Array(card.fields.enumerated()), id: \.offset) { _, field in
+                LabeledContent { Text(verbatim: field.value) } label: { Text(verbatim: field.name) }
             }
-        }
-        .padding(.horizontal, 14).padding(.vertical, 10).background(.quaternary.opacity(0.4), in: .rect(cornerRadius: 14))
-        .task(id: "\(model.revision)") {
-            guard let core = try? model.core else { return }
-            var found: [Record] = []
-            for id in ids { if let record = try? await core.get(id: id) { found.append(record) } }
-            records = found
-        }
+            LabeledContent("When") { if let when = card.when { Text(verbatim: when) } else { Text("Now") } }
+            if card.private { Label("It will be a private entry", systemImage: "lock") }
+            switch card.state {
+            case "open":
+                ForEach(card.notes, id: \.self) { note in Label { Text(verbatim: note) } icon: { Image(systemName: "exclamationmark.triangle") } }
+                AsyncButton { try await talk.save(card.id) } label: { Wide("Save for \(card.personName)") }.buttonStyle(.main).accessibilityIdentifier("card-save")
+                if model.book.form(card.type) != nil { Button("Change", action: change).accessibilityIdentifier("card-change") }
+                AsyncButton("Do not save") { try await talk.putAway(card.id) }
+            case "saved": Label("Saved", systemImage: "checkmark")
+            default: Text("Not saved").foregroundStyle(.secondary)
+            }
+        } header: { Text("\(card.title) for \(card.personName)") }
     }
 }
 
-private struct ProgressRow: View {
-    let step: ChatProgress
-    var body: some View {
-        HStack(spacing: 10) { ProgressView(); Text(text).foregroundStyle(.secondary) }.accessibilityElement(children: .combine)
-    }
-    private var text: LocalizedStringKey {
-        switch step {
-        case .thinking: "Working on your question"
-        case .searching(let kinds): Self.place(kinds)
-        case .readingRecord: "Reading a record"
-        case .readingHistory: "Reading what changed"
-        case .readingDocument: "Reading a document"
-        case .readingMeasurements: "Reading your measurements"
-        case .checkingAnswer: "Checking the answer against your records"
-        }
-    }
-
-    /// Names one place only when all kinds belong to it.
-    private static func place(_ kinds: [RecordKind]) -> LocalizedStringKey {
-        func all(_ places: Set<RecordKind>) -> Bool { !kinds.isEmpty && places.isSuperset(of: kinds) }
-        if all([.course, .regimen, .product, .intake]) { return "Looking through your medicines" }
-        if all([.condition]) { return "Looking through your conditions" }
-        if all([.symptom, .symptomEntry]) { return "Looking through your symptoms" }
-        if all([.appointment, .visit, .recommendation]) { return "Looking through your visits and appointments" }
-        if all([.document]) { return "Looking through your documents" }
-        return "Looking through your records"
-    }
-}
-
-/// The gate for sensitive records. It shows only what this device knows, never words of the AI.
-struct ApprovalSheet: View {
-    let request: ApprovalRequest
-    let decide: ([String], ApprovalScope) -> Void
+private struct CardForm: View {
+    let person: PersonInfo
+    let card: ChatCard
+    let talk: Talk
     @Environment(AppModel.self) private var model
-    @Environment(AppLock.self) private var lock
-    @State private var ticked: Set<String>
+    @Environment(\.dismiss) private var dismiss
+    @State private var data: Json
+    @State private var hasTime = false
+    @State private var time = Date.now
 
-    init(request: ApprovalRequest, decide: @escaping ([String], ApprovalScope) -> Void) {
-        self.request = request
-        self.decide = decide
-        _ticked = State(initialValue: Set(request.items.map(\.versionId)))
+    init(person: PersonInfo, card: ChatCard, talk: Talk) {
+        self.person = person
+        self.card = card
+        self.talk = talk
+        _data = State(initialValue: talk.data(of: card.id))
     }
 
     var body: some View {
         NavigationStack {
-            ActionPage(alwaysVisible: true) {
-                VStack(alignment: .leading, spacing: 20) {
-                    Image(systemName: "lock.shield").font(.system(size: 40)).foregroundStyle(.tint).accessibilityHidden(true)
-                    Text("Share these sensitive records with the AI?").font(.title2.bold()).accessibilityAddTraits(.isHeader)
-                    Text("They match your question. Nothing from them was sent yet. Untick what you want to keep to yourself.").foregroundStyle(.secondary)
-                    if request.items.count > 1 {
-                        HStack {
-                            Text("\(ticked.count) of \(request.items.count) ticked").foregroundStyle(.secondary).monospacedDigit()
-                            Spacer(minLength: 12)
-                            Button(ticked.isEmpty ? "Tick all" : "Untick all") { ticked = ticked.isEmpty ? Set(request.items.map(\.versionId)) : [] }.frame(minHeight: 44)
-                        }
-                    }
-                    LazyVStack(spacing: 0) {
-                        ForEach(request.items) { item in
-                            row(item)
-                            if item.id != request.items.last?.id { Divider().padding(.leading, 52) }
-                        }
-                    }
-                    .background(.quaternary.opacity(0.4), in: .rect(cornerRadius: 14))
-                    Text("“For this chat” ends when you close the chat or the app, or after an hour without a message.").font(.footnote).foregroundStyle(.secondary)
+            Form {
+                ForPersonSection(person: person)
+                Section { ForEach(model.book.form(card.type)?.fields ?? []) { FieldEditor(field: $0, person: person, value: $data[$0.id]) } }
+                Section {
+                    Toggle(card.when == nil ? "It was at another time" : "Change the time", isOn: $hasTime)
+                    if hasTime { DatePicker("Time", selection: $time) }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading).padding(24).readableWidth()
-            } actions: {
-                // The three look the same on purpose: no choice is pushed.
-                choice("Just this answer") { await share(.thisAnswer) }.disabled(ticked.isEmpty)
-                choice("For this chat") { await share(.thisChat) }.disabled(ticked.isEmpty)
-                choice("Don’t share") { decide([], .thisAnswer) }
+                Section {
+                    AsyncButton { try await talk.edit(card.id, data: data, time: hasTime ? time : nil); dismiss() } label: { Wide("Done") }.buttonStyle(.main)
+                        .listRowBackground(Color.clear).listRowInsets(EdgeInsets()).accessibilityIdentifier("card-done")
+                } footer: { Text("Nothing is saved yet.") }
             }
+            .formStyle(.grouped).scrollDismissesKeyboard(.interactively)
+            .navigationTitle(card.title)
             .inlineTitle()
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
         }
-        .interactiveDismissDisabled()
-    }
-
-    private func choice(_ title: LocalizedStringKey, _ action: @escaping @MainActor () async -> Void) -> some View {
-        AsyncButton(action: action) { Text(title).frame(maxWidth: .infinity) }.buttonStyle(.bordered)
-    }
-
-    private func share(_ scope: ApprovalScope) async {
-        if model.settings.faceLock { guard await lock.confirm() else { return } }
-        decide(request.items.map(\.versionId).filter(ticked.contains), scope)
-    }
-
-    private func row(_ item: ApprovalItem) -> some View {
-        let isOn = ticked.contains(item.versionId)
-        return Button { if isOn { ticked.remove(item.versionId) } else { ticked.insert(item.versionId) } } label: {
-            HStack(spacing: 14) {
-                Image(systemName: isOn ? "checkmark.circle.fill" : "circle").font(.title2).foregroundStyle(isOn ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(verbatim: item.title).multilineTextAlignment(.leading)
-                    Text(verbatim: item.details).font(.subheadline).foregroundStyle(.secondary)
-                }
-                Spacer(minLength: 0)
-            }
-            .padding(14).contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(isOn ? [.isButton, .isSelected] : .isButton)
     }
 }
 
-private struct ChatList: View {
-    let session: ChatSession
-    let done: () -> Void
-    @State private var chats: [ChatInfo]?
-    @State private var renaming: ChatInfo?
-    @State private var name = ""
-    @State private var asksDeleteAll = false
-    @State private var problem: Problem?
-
+/// One entry for this one chat. The next chat does not see it.
+private struct PrivatePicker: View {
+    let person: PersonInfo
+    let talk: Talk
+    @Environment(\.dismiss) private var dismiss
     var body: some View {
-        List {
-            if let chats {
-                if chats.isEmpty { ContentUnavailableView("No chats yet", systemImage: "bubble.left.and.bubble.right") }
-                ForEach(chats) { chat in
-                    Button { Task { await session.open(chat.id); done() } } label: { Text(verbatim: Self.title(chat)).frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect) }
-                        .buttonStyle(.plain)
-                        .swipeActions {
-                            Button("Delete", systemImage: "trash", role: .destructive) { change { try await leave(chat.id); try await session.core.deleteChat(chat: chat.id) } }
-                            Button("Rename", systemImage: "pencil") { name = chat.name ?? ""; renaming = chat }
-                        }
-                        .contextMenu {
-                            Button("Rename", systemImage: "pencil") { name = chat.name ?? ""; renaming = chat }
-                            Button("Delete", systemImage: "trash", role: .destructive) { change { try await leave(chat.id); try await session.core.deleteChat(chat: chat.id) } }
-                        }
+        NavigationStack {
+            Loaded { [id = person.id] in try Read.json(try $0.records(person: id, types: [], private: true, limit: 500), as: RecordList.self).records.filter(\.isPrivate) } content: { list in
+                List {
+                    ForPersonSection(person: person)
+                    Section {
+                        if list.isEmpty { Text("There are no private entries.") }
+                        ForEach(list) { one in AsyncButton { try await talk.share(one); dismiss() } label: { ShownRow(shown: one) } }
+                    } footer: { Text("The one you choose can be read in this chat only.") }
                 }
-                if !chats.isEmpty { Section { Button("Delete all chats", role: .destructive) { asksDeleteAll = true } } footer: { Text("Chats are kept only on this device.") } }
+                .insetGroups()
             }
+            .navigationTitle("Add a private entry")
+            .inlineTitle()
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
         }
-        .insetGroups()
-        .navigationTitle("Your chats")
+    }
+}
+
+struct OldChatsScreen: View {
+    let person: PersonInfo
+    @Environment(AppModel.self) private var model
+    @State private var deletes: SavedChat?
+    var body: some View {
+        Loaded { [id = person.id] health in (try health.keepsChats(person: id), try Read.json(try health.chats(person: id), as: SavedChats.self).chats) } content: { keeps, chats in
+            List {
+                ForPersonSection(person: person)
+                if person.canEdit {
+                    Section {
+                        Toggle("Keep new chats", isOn: Binding(get: { keeps }, set: { on in
+                            Task { [id = person.id] in do { try await model.write { try $0.keepChats(person: id, on: on) } } catch { model.problem = Problem(error) } }
+                        }))
+                    } footer: { Text("Without this, a chat is gone when you leave it. Kept chats are encrypted like everything else. Everyone who can read this record can read them.") }
+                }
+                if chats.isEmpty { FootnoteRow("No chats are kept.") }
+                ForEach(chats) { chat in
+                    Section {
+                        ForEach(chat.messages) { Bubble(fromUser: $0.from == "user", text: $0.text) }
+                        if person.canWrite { Button("Delete this chat", role: .destructive) { deletes = chat } }
+                    } header: { Text(verbatim: Clock.moment(chat.began)) }
+                }
+            }
+            .insetGroups()
+        }
+        .navigationTitle("Kept chats")
         .inlineTitle()
-        .problemAlert($problem)
-        .task { await load() }
-        .alert("Name this chat", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } }), presenting: renaming) { chat in
-            TextField("Name", text: $name)
-            Button("Save") { let name = name; change { try await session.core.renameChat(chat: chat.id, name: name) } }
-            Button("Cancel", role: .cancel) {}
-        }
-        .confirmationDialog("Delete all chats?", isPresented: $asksDeleteAll, titleVisibility: .visible) {
-            Button("Delete all chats", role: .destructive) { change { await session.open(nil); try await session.core.deleteAllChats() } }
-        } message: { Text("Your records do not change.") }
-    }
-
-    private static func title(_ chat: ChatInfo) -> String {
-        if let name = chat.name, !name.isEmpty { return name }
-        return String(localized: "Chat of \(Date(timestamp: chat.createdAt).formatted(date: .abbreviated, time: .shortened))")
-    }
-
-    private func leave(_ id: String) async throws { if session.id == id { await session.open(nil) } }
-    private func load() async { do { chats = try await session.core.chats() } catch { problem = Problem(error) } }
-    private func change(_ work: @escaping @MainActor () async throws -> Void) {
-        Task {
-            do { try await work() } catch { problem = Problem(error) }
-            await load()
-        }
+        .confirmationDialog("Delete this chat?", isPresented: Binding(get: { deletes != nil }, set: { if !$0 { deletes = nil } }), titleVisibility: .visible, presenting: deletes) { chat in
+            Button("Delete this chat", role: .destructive) {
+                Task { [id = person.id] in do { try await model.write { try $0.deleteChat(person: id, chat: chat.id) } } catch { model.problem = Problem(error) } }
+            }
+        } message: { _ in Text("Its text is deleted from our server and from the devices of everyone who shares this record, as soon as they sync.") }
     }
 }

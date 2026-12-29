@@ -1,501 +1,256 @@
-//! Sessions and what each kind of principal may do.
+//! Request signatures, repeated requests and rate limits. All of it lives in memory.
 use crate::{
-    error::{AppError, AppResult},
-    gate::{Entry, Lane, Party, Slot},
-    state::AppState,
-    util::{ApiJson, HOUR, MINUTE, now_ms, random_token, sha256},
+    Failure, Request, Server, Signature,
+    storage::{Result, Storage, Tx},
 };
-use anamnesis_protocol::{Access, Grant, PrincipalKind, Session, SignedManifest};
-use axum::{
-    extract::{FromRequest, FromRequestParts, Request},
-    http::{header, request::Parts},
+use hl_account::{Account, LogOwner};
+use hl_crypto::{Hash, request, sign::SignPk};
+use hl_schema::cbor;
+use std::{
+    collections::HashMap,
+    net::IpAddr,
+    sync::{Arc, Mutex, PoisonError},
 };
-use serde::de::DeserializeOwned;
-use sqlx::{FromRow, PgConnection, PgExecutor, PgTransaction};
-use sqlx_core::types::Json;
-use std::{sync::Arc, time::Instant};
 
-/// Whatever is open only to a passkey session needs one that began just now. So they are all short.
-const PASSKEY_SESSION: i64 = 5 * MINUTE;
-/// Only a session that holds its account can last longer: [`PASSKEY_SESSION`] after its last
-/// request, and this long in total. It cannot do more for it, see [`Caller::fresh_passkey`].
-const LONGEST_HOLD: i64 = 60 * MINUTE;
-const KEY_SESSION: i64 = 24 * HOUR;
+/// Accepted difference between the clocks, in seconds.
+const WINDOW: u64 = 5 * 60;
+/// Two for each device.
+const MAX_STREAMS: usize = 2 * crate::MAX_DEVICES;
 
-#[derive(Debug, Clone)]
-pub struct Principal {
-    pub id: String,
-    pub kind: PrincipalKind,
-    pub sign_public: String,
-    grants: Vec<Grant>,
+#[derive(Default)]
+struct Seen {
+    /// The last time at which each nonce would still be accepted.
+    nonces: HashMap<(SignPk, [u8; 16]), u64>,
+    minute: u64,
+    accounts: HashMap<Hash, u32>,
+    addresses: HashMap<IpAddr, u32>,
+    /// Signed requests that were refused.
+    refused: HashMap<IpAddr, u32>,
+    /// Keys that signed something valid, and when.
+    known: HashMap<SignPk, u64>,
+    /// Accepted from a clock that is ahead, and not stored yet: key, nonce and until when it counts.
+    ahead: Vec<(SignPk, [u8; 16], u64)>,
+    streams: HashMap<Hash, usize>,
+    questions: HashMap<Hash, usize>,
+}
+pub struct Guard {
+    /// Nonces from before a restart are not known, so older requests are refused. The client signs again.
+    started: u64,
+    seen: Mutex<Seen>,
 }
 
-/// The caller of an authenticated route. Its principal was valid when the request arrived;
-/// [`Caller::write`] checks it again under the account lock.
-///
-/// Database work of a caller goes through [`Caller::read`], [`Caller::write`] or a slot of
-/// [`Caller::wait`], never straight to the pool. See [`crate::gate`].
-pub struct Caller {
-    pub account: String,
-    /// None for a passkey session.
-    pub principal: Option<Principal>,
-    /// The credential ID, for a passkey session.
-    pub passkey: Option<Vec<u8>>,
-    pub token_hash: Vec<u8>,
-    began_at: i64,
-    entry: Arc<Entry>,
-}
-
-pub fn kind_from_text(kind: &str) -> AppResult<PrincipalKind> {
-    match kind {
-        "device" => Ok(PrincipalKind::Device),
-        "agent" => Ok(PrincipalKind::Agent),
-        _ => Err(AppError::internal()),
+impl Guard {
+    pub fn new(now: u64) -> Self {
+        Self { started: now, seen: Mutex::default() }
     }
-}
-pub fn kind_to_text(kind: PrincipalKind) -> &'static str {
-    match kind {
-        PrincipalKind::Device => "device",
-        PrincipalKind::Agent => "agent",
-    }
-}
-
-fn not_allowed() -> AppError {
-    AppError::forbidden("not_allowed", "this session may not do that")
-}
-/// A stolen device that is still signed in must not get further than this.
-pub fn passkey_needed() -> AppError {
-    AppError::forbidden("passkey_needed", "sign in with the passkey to do that")
-}
-/// Revoked, or removed when everyone else was signed out.
-pub fn access_ended() -> AppError {
-    AppError::unauthorized("principal_revoked", "access was revoked")
-}
-pub fn check_active(revoked_at: Option<i64>, expires_at: Option<i64>) -> AppResult<()> {
-    if revoked_at.is_some() {
-        return Err(access_ended());
-    }
-    if expires_at.is_some_and(|at| at <= now_ms()) {
-        return Err(AppError::unauthorized(
-            "principal_expired",
-            "access has expired",
-        ));
-    }
-    Ok(())
-}
-
-impl Principal {
-    /// Devices hold the account key, so every collection is open to them.
-    fn access(&self, collection: &str) -> Option<Access> {
-        match self.kind {
-            PrincipalKind::Device => Some(Access::Full),
-            PrincipalKind::Agent => self
-                .grants
-                .iter()
-                .find(|g| g.collection == collection)
-                .map(|g| g.access),
+    fn with<T>(&self, now: u64, f: impl FnOnce(&mut Seen) -> T) -> T {
+        let mut seen = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
+        if seen.minute != now / 60 {
+            seen.minute = now / 60;
+            seen.accounts.clear();
+            seen.addresses.clear();
+            seen.refused.clear();
+            seen.known.retain(|_, last| *last + 3600 >= now);
+            seen.nonces.retain(|_, until| *until >= now);
         }
+        f(&mut seen)
     }
-    pub fn may_read(&self, collection: &str) -> bool {
-        self.access(collection).is_some()
-    }
-    pub fn may_push(&self, collection: &str) -> bool {
-        matches!(
-            self.access(collection),
-            Some(Access::Full | Access::ReadAndPropose)
-        )
-    }
-    /// None: no filter.
-    pub fn readable_collections(&self) -> Option<Vec<String>> {
-        (self.kind == PrincipalKind::Agent)
-            .then(|| self.grants.iter().map(|g| g.collection.clone()).collect())
-    }
-}
-
-impl Caller {
-    pub fn require(&self, kinds: &[PrincipalKind]) -> AppResult<&Principal> {
-        self.principal
-            .as_ref()
-            .filter(|p| kinds.contains(&p.kind))
-            .ok_or_else(not_allowed)
-    }
-    pub fn device(&self) -> AppResult<&Principal> {
-        self.require(&[PrincipalKind::Device])
-    }
-    pub fn device_or_agent(&self) -> AppResult<&Principal> {
-        self.require(&[PrincipalKind::Device, PrincipalKind::Agent])
-    }
-    /// The credential ID of a passkey session.
-    pub fn passkey(&self) -> AppResult<&[u8]> {
-        self.passkey.as_deref().ok_or_else(passkey_needed)
-    }
-    /// As [`Caller::passkey`], but not for a session that lasts longer because of a hold. That one
-    /// may only read, bring files back and sign everyone else out.
-    pub fn fresh_passkey(&self) -> AppResult<&[u8]> {
-        self.passkey()
-            .ok()
-            .filter(|_| now_ms() < self.began_at + PASSKEY_SESSION)
-            .ok_or_else(passkey_needed)
-    }
-    pub fn device_or_passkey(&self) -> AppResult<()> {
-        self.device().map(|_| ()).or(self.passkey().map(|_| ()))
-    }
-    pub fn is_agent(&self) -> bool {
-        self.principal
-            .as_ref()
-            .is_some_and(|p| p.kind == PrincipalKind::Agent)
-    }
-
-    /// Waits behind this account's other requests of the same sort.
-    pub async fn wait(&self, lane: Lane) -> AppResult<Slot> {
-        self.entry.wait(lane).await
-    }
-
-    /// One snapshot, so that everything read in it fits together. Keep the slot until the end.
-    pub async fn read(&self, state: &AppState) -> AppResult<(Slot, PgTransaction<'static>)> {
-        let slot = self.wait(Lane::Read).await?;
-        let mut tx = state.db.begin().await?;
-        sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
-            .execute(&mut *tx)
-            .await?;
-        load_session(&mut *tx, &self.token_hash, 0)
-            .await?
-            .check(Use::Read)?;
-        Ok((slot, tx))
-    }
-
-    /// Locks the account. Whatever ends access takes the same lock, so nothing is accepted after it.
-    pub async fn write(
-        &self,
-        state: &AppState,
-    ) -> AppResult<(Slot, PgTransaction<'static>, LockedAccount)> {
-        self.write_for(state, Use::Write).await
-    }
-    /// The request may have begun before a revocation, a deletion or a hold, so the session is
-    /// checked again.
-    pub async fn write_for(
-        &self,
-        state: &AppState,
-        purpose: Use,
-    ) -> AppResult<(Slot, PgTransaction<'static>, LockedAccount)> {
-        let slot = self.wait(Lane::Write).await?;
-        let mut tx = state.db.begin().await?;
-        let mut account = lock_account(&mut tx, &self.account).await?;
-        let session = load_session(&mut *tx, &self.token_hash, 0).await?;
-        session.check(purpose)?;
-        account.held_by_caller = session.holds;
-        Ok((slot, tx, account))
-    }
-
-    fn party(&self) -> Party {
-        Party {
-            account: self.account.clone(),
-            passkey: self.passkey.is_some(),
-        }
-    }
-
-    pub fn count_change(&self, state: &AppState) -> AppResult<()> {
-        let limit = state.config.limits.account_changes;
-        state
-            .change_rates
-            .take(self.party(), limit, Instant::now())
-            .map_err(AppError::rate_limited)
-    }
-
-    /// Reads the body of a request that changes keys or principals. Of two at once the later is
-    /// refused, before it takes a connection from the pool. Keep the slots until the end.
-    pub async fn change<T: DeserializeOwned>(
-        &self,
-        state: &AppState,
-        request: Request,
-    ) -> AppResult<([Slot; 2], T)> {
-        self.count_change(state)?;
-        let body_slot = self.wait(Lane::ChangeBody).await?;
-        // Before the change slot, so that a slow sender does not hold up the others.
-        let ApiJson(body) = ApiJson::from_request(request, state).await?;
-        let slot = self.entry.try_now(Lane::Change).ok_or_else(|| AppError {
-            retry_after: Some(1),
-            ..AppError::conflict(
-                "account_busy",
-                "the account is being changed; fetch it and start again",
-            )
-        })?;
-        Ok(([body_slot, slot], body))
-    }
-}
-
-/// What a session is needed for, where the account's state matters.
-#[derive(Clone, Copy, PartialEq)]
-pub enum Use {
-    Read,
-    Write,
-    /// Deleting the account or keeping it, which must work while it is closing.
-    Closing,
-    /// Holding the account, which may take over another passkey session's hold.
-    Hold,
-}
-
-#[derive(FromRow)]
-struct SessionRow {
-    account: String,
-    passkey: Option<Vec<u8>>,
-    erase_at: Option<i64>,
-    /// By another session that still lasts.
-    held: bool,
-    /// By this one, if it still lasts.
-    holds: bool,
-    began_at: i64,
-    /// The rest is None for a passkey session.
-    id: Option<String>,
-    kind: Option<String>,
-    sign_public: Option<String>,
-    grants: Option<Json<Vec<Grant>>>,
-    revoked_at: Option<i64>,
-    expires_at: Option<i64>,
-}
-impl SessionRow {
-    fn check(&self, purpose: Use) -> AppResult<()> {
-        check_active(self.revoked_at, self.expires_at)?;
-        if purpose != Use::Closing {
-            check_open(self.erase_at)?;
-        }
-        // Another passkey session may read, so that it can prepare to take the hold over.
-        let waits = match purpose {
-            Use::Hold => false,
-            Use::Read => self.passkey.is_none(),
-            Use::Write | Use::Closing => true,
-        };
-        if self.held && waits {
-            return Err(AppError::busy());
-        }
-        Ok(())
-    }
-}
-
-fn sign_in_again() -> AppError {
-    AppError::unauthorized("unauthorized", "sign in again")
-}
-
-/// The session as it is now. It must last beyond `after`.
-async fn load_session(
-    db: impl PgExecutor<'_>,
-    token_hash: &[u8],
-    after: i64,
-) -> AppResult<SessionRow> {
-    // The lookup is by hash, so its timing says nothing useful about a token.
-    sqlx::query_as(
-        "SELECT s.account, s.passkey, s.began_at, a.erase_at,
-                h.token_hash IS NOT NULL AND h.token_hash <> s.token_hash AS held,
-                h.token_hash IS NOT NULL AND h.token_hash = s.token_hash AS holds,
-                p.id, p.kind, p.sign_public, p.grants, p.revoked_at, p.expires_at
-         FROM sessions s JOIN accounts a ON a.id = s.account LEFT JOIN principals p ON p.id = s.principal
-              LEFT JOIN sessions h ON h.token_hash = a.held_by AND h.expires_at > $3
-         WHERE s.token_hash = $1 AND s.expires_at > $2",
-    )
-    .bind(token_hash)
-    .bind(after)
-    .bind(now_ms())
-    .fetch_optional(db)
-    .await?
-    .ok_or_else(sign_in_again)
-}
-
-/// Whether a session that still lasts holds the account. The caller has locked it.
-pub async fn is_held(db: &mut PgConnection, account: &str) -> AppResult<bool> {
-    let (held,): (bool,) = sqlx::query_as(
-        "SELECT EXISTS (SELECT 1 FROM accounts a JOIN sessions s ON s.token_hash = a.held_by
-                        WHERE a.id = $1 AND s.expires_at > $2)",
-    )
-    .bind(account)
-    .bind(now_ms())
-    .fetch_one(db)
-    .await?;
-    Ok(held)
-}
-
-/// Every request of the session that holds its account makes both last longer, up to a limit that
-/// counts from the sign-in. Nobody else's requests do.
-pub async fn extend_hold(db: impl PgExecutor<'_>, token_hash: &[u8]) -> AppResult<()> {
-    let now = now_ms();
-    sqlx::query(
-        "UPDATE sessions s SET expires_at = least($2, s.began_at + $3) FROM accounts a
-         WHERE s.token_hash = $1 AND s.expires_at > $4 AND a.id = s.account AND a.held_by = s.token_hash",
-    )
-    .bind(token_hash)
-    .bind(now + PASSKEY_SESSION)
-    .bind(LONGEST_HOLD)
-    .bind(now)
-    .execute(db)
-    .await?;
-    Ok(())
-}
-
-pub fn check_open(erase_at: Option<i64>) -> AppResult<()> {
-    erase_at.map_or(Ok(()), |at| Err(AppError::closing(at)))
-}
-
-impl FromRequestParts<AppState> for Caller {
-    type Rejection = AppError;
-    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, AppError> {
-        let caller = Self::signed_in(parts, state, Use::Read).await?;
-        Ok(caller)
-    }
-}
-
-/// A passkey session, also of an account that is closing.
-pub struct Owner(pub Caller);
-impl FromRequestParts<AppState> for Owner {
-    type Rejection = AppError;
-    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, AppError> {
-        // As a read: whether it must wait for a hold is decided under the account lock.
-        let caller = Caller::signed_in(parts, state, Use::Closing).await?;
-        caller.fresh_passkey()?;
-        Ok(Self(caller))
-    }
-}
-
-impl Caller {
-    async fn signed_in(parts: &Parts, state: &AppState, purpose: Use) -> AppResult<Self> {
-        let token = parts
-            .headers
-            .get(header::AUTHORIZATION)
-            .and_then(|v| v.to_str().ok())
-            .and_then(|v| v.split_once(' '))
-            .filter(|(scheme, _)| scheme.eq_ignore_ascii_case("bearer"))
-            .map(|(_, token)| token.trim())
-            .ok_or_else(sign_in_again)?;
-        let token_hash = sha256(token);
-        let row = load_session(&state.quick, &token_hash, now_ms()).await?;
-        row.check(purpose)?;
-        if row.holds {
-            extend_hold(&state.quick, &token_hash).await?;
-        }
-        let principal = match (row.id, row.kind, row.sign_public, row.grants) {
-            (Some(id), Some(kind), Some(sign_public), Some(Json(grants))) => Some(Principal {
-                id,
-                kind: kind_from_text(&kind)?,
-                sign_public,
-                grants,
-            }),
-            _ => None,
-        };
-        let party = Party {
-            account: row.account.clone(),
-            passkey: row.passkey.is_some(),
-        };
-        Ok(Self {
-            entry: state.gates.enter(party)?,
-            account: row.account,
-            principal,
-            passkey: row.passkey,
-            token_hash,
-            began_at: row.began_at,
+    /// The nonce counts only after the signature was checked: nobody can use up another's.
+    fn first_time(&self, s: &Signature, now: u64) -> bool {
+        self.with(now, |seen| {
+            seen.known.insert(s.key, now);
+            let first = seen.nonces.insert((s.key, s.nonce), s.time + WINDOW).is_none();
+            if first && s.time > now {
+                seen.ahead.push((s.key, s.nonce, s.time + WINDOW));
+            }
+            first
         })
     }
 }
 
-/// Who signed in.
-pub enum By<'a> {
-    /// The credential ID.
-    Passkey(&'a [u8]),
-    Principal {
-        id: &'a str,
-        expires_at: Option<i64>,
-    },
-}
-
-/// Locks the account for a sign-in, once the caller has shown its key or passkey. The gate keeps
-/// repeated sign-ins from piling up at the lock.
-pub async fn lock_for_sign_in(
-    state: &AppState,
-    account: &str,
-    passkey: bool,
-) -> AppResult<(Slot, PgTransaction<'static>, LockedAccount)> {
-    let party = Party {
-        account: account.to_owned(),
-        passkey,
-    };
-    let slot = state.gates.enter(party)?.wait(Lane::Write).await?;
-    let mut tx = state.db.begin().await?;
-    let account = lock_account(&mut tx, account).await?;
-    Ok((slot, tx, account))
-}
-
-/// Makes a session. Only the token's hash is stored.
-pub async fn new_session(db: &mut PgConnection, account: &str, by: By<'_>) -> AppResult<Session> {
-    let token = random_token();
-    let now = now_ms();
-    let (principal, passkey, expires_at) = match by {
-        By::Passkey(passkey) => (None, Some(passkey), now + PASSKEY_SESSION),
-        By::Principal { id, expires_at } => {
-            let end = (now + KEY_SESSION).min(expires_at.unwrap_or(i64::MAX));
-            (Some(id), None, end)
+/// Counts one open stream of an account until it is dropped.
+pub(crate) struct Stream<'a>(&'a Guard, Hash);
+impl Drop for Stream<'_> {
+    fn drop(&mut self) {
+        let mut seen = self.0.seen.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(n) = seen.streams.get_mut(&self.1) {
+            *n -= 1;
+            if *n == 0 {
+                seen.streams.remove(&self.1);
+            }
         }
-    };
-    sqlx::query(
-        "INSERT INTO sessions (token_hash, account, principal, expires_at, passkey, began_at) VALUES ($1, $2, $3, $4, $5, $6)",
-    )
-    .bind(sha256(&token))
-    .bind(account)
-    .bind(principal)
-    .bind(expires_at)
-    .bind(passkey)
-    .bind(now)
-    .execute(db)
-    .await?;
-    Ok(Session {
-        token,
-        account: account.to_owned(),
-        principal: principal.map(str::to_owned),
-        expires_at,
-    })
+    }
 }
 
-pub struct LockedAccount {
-    pub sign_public: Option<String>,
-    /// None before set-up.
-    pub manifest: Option<SignedManifest>,
-    pub log_seq: i64,
-    pub log_hash: Option<String>,
-    pub stored_bytes: i64,
-    pub erase_at: Option<i64>,
-    /// Set by [`Caller::write_for`]. While anyone else holds it, that refuses.
-    pub held_by_caller: bool,
+/// Counts one open question to the AI service until it is dropped. It outlives the request.
+pub(crate) struct Open<S>(Arc<Server<S>>, Hash);
+impl<S> Open<S> {
+    pub fn new(server: Arc<Server<S>>, account: Hash, most: usize) -> Result<Self> {
+        {
+            let mut seen = server.guard.seen.lock().unwrap_or_else(PoisonError::into_inner);
+            let n = seen.questions.entry(account).or_default();
+            if *n >= most {
+                return Err(Failure::new(429, "too_many_requests"));
+            }
+            *n += 1;
+        }
+        Ok(Self(server, account))
+    }
 }
-/// Every write to an account goes through this row lock, which puts them in one order.
-pub async fn lock_account(db: &mut PgConnection, account: &str) -> AppResult<LockedAccount> {
-    type Row = (
-        Option<String>,
-        Option<String>,
-        Option<String>,
-        i64,
-        Option<String>,
-        i64,
-        Option<i64>,
-    );
-    let row: Option<Row> = sqlx::query_as(
-        "SELECT sign_public, manifest, manifest_signature, log_seq, log_hash, stored_bytes, erase_at
-             FROM accounts WHERE id = $1 FOR UPDATE",
-    )
-    .bind(account)
-    .fetch_optional(db)
-    .await?;
-    // The account was erased after the session check.
-    let (sign_public, manifest, signature, log_seq, log_hash, stored_bytes, erase_at) =
-        row.ok_or_else(sign_in_again)?;
-    let manifest = manifest
-        .zip(signature)
-        .map(|(manifest, signature)| SignedManifest {
-            manifest,
-            signature,
+impl<S> Drop for Open<S> {
+    fn drop(&mut self) {
+        let mut seen = self.0.guard.seen.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(n) = seen.questions.get_mut(&self.1) {
+            *n -= 1;
+            if *n == 0 {
+                seen.questions.remove(&self.1);
+            }
+        }
+    }
+}
+
+/// One household usually has a whole IPv6 network of 64 bits. An IPv4 address can come in the clothes of IPv6.
+pub(crate) fn household(ip: IpAddr) -> IpAddr {
+    match ip.to_canonical() {
+        IpAddr::V6(v6) => IpAddr::V6((u128::from(v6) >> 64 << 64).into()),
+        v4 => v4,
+    }
+}
+
+fn count<K: std::hash::Hash + Eq>(map: &mut HashMap<K, u32>, key: K, limit: u32) -> Result<()> {
+    let n = map.entry(key).or_default();
+    *n += 1;
+    if *n > limit { Err(Failure::new(429, "too_many_requests")) } else { Ok(()) }
+}
+
+/// Who sent a request.
+#[derive(Clone)]
+pub enum Who {
+    Account(Arc<Account>),
+    App(Hash),
+}
+impl Who {
+    pub fn id(&self) -> Hash {
+        match self {
+            Who::Account(a) => a.id,
+            Who::App(id) => *id,
+        }
+    }
+    pub fn owner(&self) -> LogOwner {
+        match self {
+            Who::Account(a) => LogOwner::Account(a.id),
+            Who::App(id) => LogOwner::App(*id),
+        }
+    }
+}
+
+impl<S: Storage> Server<S> {
+    /// Checks the signature by the key that the request names, but not whose key it is. Needs no database.
+    pub(crate) fn check_signature(&self, r: &Request) -> Result<Signature> {
+        let s = self.check_time(r)?;
+        let message =
+            request::Request { method: &r.method, path: &r.path, body: &r.body, time: s.time, nonce: s.nonce };
+        message.verify(&s.key, &s.signature).map_err(|_| Failure::new(401, "signature"))?;
+        Ok(s)
+    }
+    fn check_time(&self, r: &Request) -> Result<Signature> {
+        let s = r.signature.ok_or(Failure::new(401, "not_signed"))?;
+        let now = self.now();
+        // Someone who keeps sending what is refused has to wait. Devices at the same address that are known do not.
+        let limit = self.config.anonymous_per_minute;
+        let blocked = r.ip.is_some_and(|ip| {
+            self.guard.with(now, |seen| {
+                seen.refused.get(&household(ip)).is_some_and(|n| *n >= limit) && !seen.known.contains_key(&s.key)
+            })
         });
-    Ok(LockedAccount {
-        sign_public,
-        manifest,
-        log_seq,
-        log_hash,
-        stored_bytes,
-        erase_at,
-        held_by_caller: false,
-    })
+        if blocked {
+            return Err(Failure::new(429, "too_many_requests"));
+        }
+        if s.time.abs_diff(now) > WINDOW || s.time < self.guard.started {
+            return Err(Failure::new(401, "clock").with("time", cbor::uint(now)));
+        }
+        Ok(s)
+    }
+    /// Before a large body is read: whether it can come from a device at all.
+    /// `hash` is what the body will have to match.
+    pub(crate) async fn check_sender(&self, r: &Request, hash: Option<Hash>) -> Result<Hash> {
+        let s = self.check_time(r)?;
+        let hash = hash.ok_or(Failure::new(401, "no_body_hash"))?;
+        let message = request::Request { method: &r.method, path: &r.path, body: &[], time: s.time, nonce: s.nonce };
+        message.verify_before_body(&hash, &s.key, &s.signature).map_err(|_| Failure::new(401, "signature"))?;
+        let mut tx = self.storage.begin_read().await?;
+        let account = self.account(&mut tx, &s.account).await;
+        tx.rollback().await;
+        match account? {
+            Some(a) if a.unlocker(&s.key).is_some() => Ok(s.account),
+            _ => Err(Failure::new(401, "not_a_device")),
+        }
+    }
+    pub(crate) fn note_refused(&self, r: &Request) {
+        if let Some(ip) = r.ip.filter(|_| r.signature.is_some()) {
+            self.guard.with(self.now(), |seen| *seen.refused.entry(household(ip)).or_default() += 1);
+        }
+    }
+
+    /// Nonces are kept in memory. One from a clock that is ahead would still be good after a restart, so it is also
+    /// stored, whatever became of the request.
+    pub(crate) async fn store_nonces(&self) -> Result<()> {
+        let list = self.guard.with(self.now(), |seen| std::mem::take(&mut seen.ahead));
+        if list.is_empty() {
+            return Ok(());
+        }
+        let mut tx = self.storage.begin().await?;
+        for (key, nonce, until) in list {
+            tx.add_nonce(&key, &nonce, until).await?;
+        }
+        tx.commit().await
+    }
+
+    /// Call it once it is known whose key it is.
+    pub(crate) async fn check_nonce(&self, tx: &mut S::Tx, s: &Signature) -> Result<()> {
+        let after_restart = s.time <= self.guard.started + WINDOW;
+        if !self.guard.first_time(s, self.now()) || after_restart && tx.has_nonce(&s.key, &s.nonce).await? {
+            return Err(Failure::new(401, "repeated"));
+        }
+        Ok(())
+    }
+
+    /// The signature was checked before.
+    pub(crate) async fn who(&self, tx: &mut S::Tx, r: &Request) -> Result<Who> {
+        let s = r.signature.ok_or(Failure::new(401, "not_signed"))?;
+        let who = match self.account(tx, &s.account).await? {
+            Some(a) if a.unlocker(&s.key).is_some() && !tx.is_deleted(&s.account).await? => Who::Account(a),
+            Some(_) => return Err(Failure::new(401, "not_a_device")),
+            None if tx.app_key(&s.account).await? == Some(s.key) => Who::App(s.account),
+            None => return Err(Failure::new(401, "not_a_device")),
+        };
+        self.check_nonce(tx, &s).await?;
+        let limit = self.config.requests_per_minute;
+        self.guard.with(self.now(), |seen| count(&mut seen.accounts, s.account, limit))?;
+        Ok(who)
+    }
+
+    pub(crate) fn open_stream(&self, account: Hash) -> Result<Stream<'_>> {
+        self.guard.with(self.now(), |seen| {
+            let n = seen.streams.entry(account).or_default();
+            if *n >= MAX_STREAMS {
+                return Err(Failure::new(429, "too_many_streams"));
+            }
+            *n += 1;
+            Ok(Stream(&self.guard, account))
+        })
+    }
+
+    /// Limits requests that come without an account.
+    pub(crate) fn anonymous(&self, r: &Request) -> Result<()> {
+        self.limit_address(r, self.config.anonymous_per_minute)
+    }
+    /// The same for a device that waits for an answer.
+    pub(crate) fn anonymous_poll(&self, r: &Request) -> Result<()> {
+        self.limit_address(r, self.config.anonymous_per_minute.saturating_mul(4))
+    }
+    fn limit_address(&self, r: &Request, limit: u32) -> Result<()> {
+        let Some(ip) = r.ip else { return Ok(()) };
+        self.guard.with(self.now(), |seen| count(&mut seen.addresses, household(ip), limit))
+    }
 }

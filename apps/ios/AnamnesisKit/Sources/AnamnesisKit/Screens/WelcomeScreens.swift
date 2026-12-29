@@ -2,175 +2,181 @@ import AnamnesisCore
 import AnamnesisGlance
 import SwiftUI
 
-/// Three short pages about what the app does. Both buttons are on each of them, so nobody has to read them.
+/// Three ways in. All of them end with a key that only this phone has.
 struct WelcomeScreen: View {
     @Environment(AppModel.self) private var model
-    @State private var page = 0
-    @State private var isSigningUp = false
-
-    init() {
-        #if os(iOS)
-        // The dots are white by default, also on white.
-        UIPageControl.appearance().currentPageIndicatorTintColor = .tintColor
-        UIPageControl.appearance().pageIndicatorTintColor = .systemGray3
-        #endif
-    }
-
     var body: some View {
         NavigationStack {
-            VStack(spacing: 0) {
-                TabView(selection: $page) {
-                    WelcomePage(title: "Scan your papers", text: "Take a photo of a prescription, result or letter. We put it in order.") { PaperPicture() }.tag(0)
-                    WelcomePage(title: "Ask about your health", text: "You get an answer from your own records.") { ChatPicture() }.tag(1)
-                    WelcomePage(title: "Only you can read it", text: "Your records are locked with your face or fingerprint. Not even we can open them.") { LockPicture() }.tag(2)
+            ActionPage {
+                VStack(spacing: 20) {
+                    Image(systemName: "heart.text.clipboard").font(.system(size: 64)).foregroundStyle(.tint).accessibilityHidden(true)
+                    Text("Health records for you and the people you care for").font(.title.bold()).multilineTextAlignment(.center)
+                    Text("Everything is encrypted on this phone. We cannot read it, and we cannot bring it back if every key is lost.").multilineTextAlignment(.center)
+                    Text("It keeps records. It does not give medical advice.").font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
                 }
-                .pages()
-                VStack(spacing: 12) {
-                    Button { isSigningUp = true } label: { Wide("Create an account") }.buttonStyle(.main)
-                    AsyncButton { try await model.signIn() } label: { Wide("Sign in") }.buttonStyle(.bordered)
-                }
-                .controlSize(.large).dynamicTypeSize(...DynamicTypeSize.accessibility2)
-                .padding(.horizontal, 24).padding(.vertical, 12).readableWidth()
+                .padding(24).readableWidth()
+            } actions: {
+                NavigationLink { CreateScreen() } label: { Wide("Start a new record") }.buttonStyle(.borderedProminent).tint(Brand.fill).accessibilityIdentifier("create")
+                AsyncButton { try await signIn() } label: { Wide("Sign in with a passkey") }.buttonStyle(.bordered)
+                NavigationLink { PairScreen() } label: { Wide("Connect with another device") }.buttonStyle(.bordered)
+                NavigationLink { RestoreScreen() } label: { Wide("Restore from a backup") }.buttonStyle(.bordered)
             }
-            .navigationDestination(isPresented: $isSigningUp) { PasskeyScreen() }
+        }
+    }
+    private func signIn() async throws {
+        let request = try await model.atPlace { try $0.signInOptions() }
+        let credential = try await model.passkeys.signIn(optionsJSON: request.options)
+        _ = try await model.begin { try $0.signIn(request: request, credential: credential) }
+    }
+}
+
+/// With the two files that were kept apart.
+struct RestoreScreen: View {
+    @Environment(AppModel.self) private var model
+    @State private var backup: Data?
+    @State private var recovery: Data?
+    @State private var connected = true
+    @State private var picks = false
+    @State private var picksRecovery = false
+    var body: some View {
+        Form {
+            Section {
+                Button { (picksRecovery, picks) = (false, true) } label: { LabeledContent("Backup") { Text(backup == nil ? "Choose" : "Chosen") } }
+                Button { (picksRecovery, picks) = (true, true) } label: { LabeledContent("Recovery file") { Text(recovery == nil ? "Choose" : "Chosen") } }
+            } header: { Text("You need the backup, and the recovery file or a passkey that opens it.").textCase(nil) }
+            Section { Toggle("It was connected to our server", isOn: $connected) } footer: { Text("Then this phone connects again and gets what was written since the backup.") }
+            Section {
+                AsyncButton { if let backup { try await model.restore(backup: backup, recovery: recovery, connected: connected) } } label: { Wide(recovery == nil ? "Restore with a passkey" : "Restore") }.buttonStyle(.main).disabled(backup == nil)
+            }
+            .listRowBackground(Color.clear).listRowInsets(EdgeInsets())
+        }
+        .formStyle(.grouped)
+        .navigationTitle("Restore")
+        .inlineTitle()
+        .fileImporter(isPresented: $picks, allowedContentTypes: [.data]) { result in
+            do {
+                let data = try FileImport.bytes(try result.get())
+                if picksRecovery { recovery = data } else { backup = data }
+            } catch { model.problem = Problem(error) }
         }
     }
 }
 
-private struct WelcomePage<Picture: View>: View {
-    let title: LocalizedStringKey
-    let text: LocalizedStringKey
-    @ViewBuilder let picture: () -> Picture
-    @Environment(\.dynamicTypeSize) private var size
+struct CreateScreen: View {
+    @Environment(AppModel.self) private var model
+    var body: some View {
+        ActionPage {
+            VStack(alignment: .leading, spacing: 16) {
+                Text("A passkey opens your records").font(.title2.bold())
+                Text("Face ID or your passcode uses it. With the same passkey you can open the records on a new phone.")
+                Label { Text("If you lose the passkey, all your devices and the recovery file, the records are gone. Nobody can reset this, and neither can we.") } icon: { Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange) }
+            }
+            .padding(24).readableWidth().frame(maxWidth: .infinity, alignment: .leading)
+        } actions: {
+            AsyncButton { try await create() } label: { Wide("Create a passkey") }.buttonStyle(.main)
+            AsyncButton { _ = try await model.begin { try $0.create() } } label: { Wide("Only on this phone for now") }.buttonStyle(.bordered).accessibilityIdentifier("create-local")
+        }
+        .navigationTitle("New record")
+        .inlineTitle()
+    }
+
+    private func create() async throws {
+        let request = try await model.atPlace { try $0.passkeyOptions() }
+        let credential = try await model.passkeys.register(optionsJSON: request.options)
+        if try await model.begin({ try $0.createWithPasskey(request: request, credential: credential, again: nil) }) { return }
+        // Some password managers give the key only when signing in.
+        let options = try await model.atPlace { try $0.askAgain(request: request, credential: credential) }
+        let again = try await model.passkeys.signIn(optionsJSON: options)
+        guard try await model.begin({ try $0.createWithPasskey(request: request, credential: credential, again: again) }) else { throw Problem.unsuitablePasskey }
+    }
+}
+extension Problem {
+    static var unsuitablePasskey: Problem { Problem(title: String(localized: "This passkey cannot open encrypted data"), message: String(localized: "This password manager cannot do it. Choose another one, for example Apple’s Passwords app.")) }
+}
+
+/// Shows a code that a device of the account scans.
+struct PairScreen: View {
+    @Environment(AppModel.self) private var model
+    @State private var device: NewDevice?
+    @State private var problem: Problem?
+    @State private var attempt = 0
 
     var body: some View {
-        // The dots are below the text, not on it.
-        GeometryReader { space in
-            ScrollView {
-                VStack(spacing: 24) {
-                    // At the largest text the words need the room of the picture.
-                    if size < .accessibility3 {
-                        picture().dynamicTypeSize(...DynamicTypeSize.xLarge).frame(maxWidth: 340)
-                            .frame(height: size.isAccessibilitySize ? 170 : 270).scaleEffect(size.isAccessibilitySize ? 0.62 : 1)
-                    }
-                    VStack(spacing: 10) {
-                        Text(title).font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
-                        Text(text).font(.title3).foregroundStyle(.secondary)
-                    }
-                    .multilineTextAlignment(.center)
-                }
-                .padding(.horizontal, 24).padding(.vertical, 16).readableWidth()
-                .frame(minHeight: space.size.height)
+        ActionPage {
+            VStack(spacing: 18) {
+                Text("On your other device, open Settings, Devices, and choose “Add a device”. Then scan this code.").multilineTextAlignment(.center)
+                if let device { CodeView(code: device.code()) } else if problem == nil { ProgressView().frame(height: 260) }
+                if let problem { Text(verbatim: problem.message).foregroundStyle(.red).multilineTextAlignment(.center) }
+                Text("The code works once, for five minutes. Whoever scans it with their own device gets this phone into their account, so show it to nobody else.").font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
             }
-            .scrollBounceBehavior(.basedOnSize)
+            .padding(24).readableWidth()
+        } actions: {
+            if problem != nil { Button { problem = nil; device = nil; attempt += 1 } label: { Wide("New code") }.buttonStyle(.main) }
         }
-        .padding(.bottom, 44)
+        .navigationTitle("Connect")
+        .inlineTitle()
+        .keepsScreenOn()
+        .task(id: attempt) { await wait() }
+    }
+
+    private func wait() async {
+        do {
+            let new = try await model.atPlace { try $0.startPairing() }
+            device = new
+            let end = Date.now.addingTimeInterval(5 * 60)
+            while !Task.isCancelled, Date.now < end {
+                try await Task.sleep(for: .seconds(2))
+                do { if try await model.begin({ try $0.finishPairing(device: new) }) { return } } catch Failure.Offline { continue }
+            }
+            if !Task.isCancelled { problem = Problem(title: "", message: String(localized: "The code has expired.")) }
+        } catch { if !Task.isCancelled { problem = Problem(error) } }
     }
 }
 
-private struct PaperPicture: View {
-    var body: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 28).fill(.tint.opacity(0.12))
-            VStack(alignment: .leading, spacing: 11) {
-                Image(systemName: "cross.case.fill").font(.title).foregroundStyle(.tint)
-                ForEach([110.0, 130, 86, 120, 64], id: \.self) { width in Capsule().fill(.gray.opacity(0.35)).frame(width: width, height: 9) }
-            }
-            .padding(20).background(.white, in: .rect(cornerRadius: 10)).shadow(color: .black.opacity(0.18), radius: 8, y: 4).rotationEffect(.degrees(-4))
-            Image(systemName: "viewfinder").font(.system(size: 236, weight: .ultraLight)).foregroundStyle(.tint)
-        }
-        .accessibilityHidden(true)
-    }
-}
-
-private struct ChatPicture: View {
+/// A QR code, and the same as text.
+struct CodeView: View {
+    let code: String
     var body: some View {
         VStack(spacing: 12) {
-            bubble("When was my last blood test?", isMine: true)
-            bubble("On 3 March, at your doctor’s.", isMine: false)
-            bubble("When did my headaches start?", isMine: true)
-            bubble("On 12 May. You noted six since then.", isMine: false)
-        }
-        .padding(16).frame(maxHeight: .infinity).background(.tint.opacity(0.12), in: .rect(cornerRadius: 28))
-        .accessibilityElement(children: .combine)
-    }
-
-    private func bubble(_ text: LocalizedStringKey, isMine: Bool) -> some View {
-        Text(text).font(.callout).padding(.horizontal, 14).padding(.vertical, 9)
-            .foregroundStyle(isMine ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
-            .background(isMine ? AnyShapeStyle(Brand.fill) : AnyShapeStyle(.background), in: .rect(cornerRadius: 18))
-            .frame(maxWidth: .infinity, alignment: isMine ? .trailing : .leading)
-    }
-}
-
-private struct LockPicture: View {
-    var body: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 28).fill(.tint.opacity(0.12))
-            VStack(spacing: 22) {
-                Image(systemName: "lock.fill").font(.system(size: 84))
-                HStack(spacing: 30) { Image(systemName: "faceid"); Image(systemName: "touchid") }.font(.system(size: 46))
+            if let image = QRCode.image(code) {
+                Image(decorative: image, scale: 1).interpolation(.none).resizable().scaledToFit().frame(maxWidth: 260).padding(12).background(.white, in: .rect(cornerRadius: 12)).accessibilityElement().accessibilityLabel("Code to scan")
             }
-            .foregroundStyle(.tint)
-        }
-        .accessibilityHidden(true)
-    }
-}
-
-private extension View {
-    @ViewBuilder func pages() -> some View {
-        #if os(iOS)
-        tabViewStyle(.page(indexDisplayMode: .always))
-        #else
-        self
-        #endif
-    }
-}
-
-/// The one thing to know before the account exists.
-struct PasskeyScreen: View {
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        StepPage(title: "Your passkey opens your records", symbol: "person.badge.key") {
-            Text("Your passkey is the only key to your records. It is saved in your Apple account or password manager. If you lose that and all your phones, nobody can open your records, not even us.")
-            Text("Anamnesis does not give medical advice.").font(.subheadline).foregroundStyle(.secondary)
-        } actions: {
-            AsyncButton { try await model.signUp() } label: { Wide("Continue") }.buttonStyle(.main)
+            DisclosureGroup("Show it as text") { Text(verbatim: code).font(.footnote.monospaced()).textSelection(.enabled) }
         }
     }
 }
 
-/// Some password managers give the key only when the new passkey is used for the first time.
-struct ConfirmPasskeyScreen: View {
-    let confirm: @MainActor () async throws -> Void
-
+/// Scans a code, or takes it as text.
+struct CodeEntry: View {
+    let title: LocalizedStringKey
+    let explanation: LocalizedStringKey
+    let action: LocalizedStringKey
+    let use: @MainActor (String) async throws -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var text = ""
+    @State private var scans = false
     var body: some View {
-        StepPage(title: "One more time, to unlock your records", symbol: "checkmark.circle", tint: .green) {
-            Text("Your passkey is saved. Please use it once more.")
-        } actions: {
-            AsyncButton(action: confirm) { Wide("Continue") }.buttonStyle(.main)
-        }
-    }
-}
-
-/// After signing in with the passkey of another phone.
-struct OfferPasskeyScreen: View {
-    @Environment(AppModel.self) private var model
-    @State private var needsConfirmation = false
-
-    var body: some View {
-        if needsConfirmation {
-            ConfirmPasskeyScreen { try await model.confirmPasskey(); await model.enter() }
-        } else {
-            StepPage(title: "Add a passkey to this phone", symbol: "person.badge.key") {
-                Text("Then you can sign in here without your other phone.")
-            } actions: {
-                AsyncButton {
-                    if try await model.addPasskey() { await model.enter() } else { needsConfirmation = true }
-                } label: { Wide("Add a passkey") }.buttonStyle(.main)
-                AsyncButton { await model.enter() } label: { Wide("Not now") }.buttonStyle(.bordered)
+        NavigationStack {
+            Form {
+                Section { Text(explanation) }
+                Section {
+                    #if os(iOS)
+                    Button("Scan the code", systemImage: "qrcode.viewfinder") { Task { scans = await CameraAccess.request() } }
+                    #endif
+                    TextField("Or type it", text: $text, axis: .vertical).plainTyping().font(.footnote.monospaced()).accessibilityIdentifier("code")
+                }
+                Section { AsyncButton { try await use(text.trimmingCharacters(in: .whitespacesAndNewlines)); dismiss() } label: { Wide(action) }.buttonStyle(.main).disabled(text.isEmpty) }
+                    .listRowBackground(Color.clear).listRowInsets(EdgeInsets())
             }
+            .formStyle(.grouped)
+            .navigationTitle(title)
+            .inlineTitle()
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+            #if os(iOS)
+            .fullScreen(isPresented: $scans) {
+                NavigationStack { QRScanner { text = $0; scans = false }.ignoresSafeArea().toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { scans = false } } } }
+            }
+            #endif
         }
     }
 }

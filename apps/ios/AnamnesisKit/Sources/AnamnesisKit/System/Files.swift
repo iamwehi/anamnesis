@@ -1,12 +1,13 @@
-import AnamnesisCore
 import CoreGraphics
 import CoreImage.CIFilterBuiltins
 import Foundation
 import ImageIO
 import UniformTypeIdentifiers
 
+struct ScanFile: Sendable { var name: String; var mediaType: String; var data: Data }
+
 enum FileImport {
-    static let limit = 64 * 1024 * 1024
+    static let limit = 25 * 1000 * 1000
     static let types: [UTType] = [.pdf, .image]
 
     /// Photos (HEIC on an iPhone) are written again as upright JPEG, which also drops the place and camera data stored inside them.
@@ -20,9 +21,36 @@ enum FileImport {
             throw Problem(title: String(localized: "This file cannot be used"), message: String(localized: "Choose a PDF or a picture."))
         }
         guard file.data.count <= limit else {
-            throw Problem(title: String(localized: "This file is too large"), message: String(localized: "The limit is 64 MB for each file."))
+            throw Problem(title: String(localized: "This file is too large"), message: String(localized: "The limit is 25 MB for each file."))
         }
         return file
+    }
+
+    /// All pages as one file. Nil if the user took none.
+    static func scan(_ pages: [Data]?) throws -> ScanFile? {
+        let failed = Problem(title: String(localized: "The scan did not work"), message: String(localized: "Nothing was added. Please try again."))
+        guard let pages else { throw failed }
+        guard pages.count > 1 else { return try pages.first.map { try prepare(name: "scan.jpg", data: $0, type: .jpeg) } }
+        let output = NSMutableData()
+        guard let consumer = CGDataConsumer(data: output), let pdf = CGContext(consumer: consumer, mediaBox: nil, nil) else { throw failed }
+        for page in pages {
+            guard let source = CGImageSourceCreateWithData(page as CFData, nil), let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { throw failed }
+            // As wide as a sheet of A4, in points.
+            var box = CGRect(x: 0, y: 0, width: 595, height: 595 * CGFloat(image.height) / CGFloat(image.width))
+            pdf.beginPage(mediaBox: &box)
+            pdf.draw(image, in: box)
+            pdf.endPage()
+        }
+        pdf.closePDF()
+        return try prepare(name: "scan.pdf", data: output as Data, type: .pdf)
+    }
+
+    /// Small files that the user chose, as they are.
+    static func bytes(_ url: URL) throws -> Data {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        guard let data = try? Data(contentsOf: url) else { throw Problem(title: String(localized: "The file cannot be read"), message: String(localized: "Please choose another place.")) }
+        return data
     }
 
     static func read(_ url: URL) throws -> ScanFile {
@@ -31,7 +59,7 @@ enum FileImport {
         let values = try url.resourceValues(forKeys: [.contentTypeKey, .fileSizeKey])
         // Check before reading, so a huge file cannot exhaust memory.
         guard (values.fileSize ?? 0) <= limit else {
-            throw Problem(title: String(localized: "This file is too large"), message: String(localized: "The limit is 64 MB for each file."))
+            throw Problem(title: String(localized: "This file is too large"), message: String(localized: "The limit is 25 MB for each file."))
         }
         return try prepare(name: url.lastPathComponent, data: Data(contentsOf: url), type: values.contentType)
     }
@@ -50,23 +78,6 @@ enum FileImport {
         guard let target = CGImageDestinationCreateWithData(output, UTType.jpeg.identifier as CFString, 1, nil) else { return nil }
         CGImageDestinationAddImage(target, image, [kCGImageDestinationLossyCompressionQuality: 0.85] as CFDictionary)
         return CGImageDestinationFinalize(target) ? output as Data : nil
-    }
-}
-
-/// What the AI can read at once. The same numbers as `crates/ai/src/config.rs`; the core refuses more, but only after an upload.
-enum ScanLimits {
-    static let files = 10, pages = 40, bytes = 20 * 1024 * 1024
-
-    static func problem(_ chosen: [ScanFile]) -> String? {
-        if chosen.count > files { return String(localized: "The AI reads at most \(files) files at a time. Remove some, or only keep the document.") }
-        if chosen.contains(where: { $0.data.count > bytes }) { return String(localized: "The AI reads files up to 20 MB. You can still keep the document.") }
-        let count = chosen.reduce(0) { $0 + pageCount($1) }
-        return count > pages ? String(localized: "The AI reads at most \(pages) pages at a time. You can still keep the document.") : nil
-    }
-
-    private static func pageCount(_ file: ScanFile) -> Int {
-        guard file.mediaType == "application/pdf" else { return 1 }
-        return CGDataProvider(data: file.data as CFData).flatMap { CGPDFDocument($0) }?.numberOfPages ?? 1
     }
 }
 

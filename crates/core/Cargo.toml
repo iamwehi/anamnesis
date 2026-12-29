@@ -1,23 +1,29 @@
 [package]
-name = "anamnesis-core"
+name = "hl-core"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
-[lints]
-workspace = true
-
 [dependencies]
-# Time zone rules are compiled in, so Android, iOS and servers agree and no system files are read.
-jiff = { version = "1.1", default-features = false, features = ["std", "tz-fat", "tzdb-bundle-always"] }
+hl-account = { workspace = true, features = ["keys"] }
+hl-crypto = { workspace = true, features = ["keys"] }
+hl-log.workspace = true
+hl-reminders.workspace = true
+hl-schema.workspace = true
+hl-store.workspace = true
+hl-sync.workspace = true
+ciborium.workspace = true
+getrandom.workspace = true
+hex.workspace = true
+jiff = { workspace = true, features = ["serde"] }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
-uniffi = { workspace = true, optional = true }
+zeroize.workspace = true
 
 [dev-dependencies]
-proptest = "1.12"
+tempfile.workspace = true
 
-[features]
-uniffi = ["dep:uniffi"]
+[lints]
+workspace = true

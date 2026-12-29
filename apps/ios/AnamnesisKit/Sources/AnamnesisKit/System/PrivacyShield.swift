@@ -29,6 +29,13 @@ import UIKit
     private var window: UIWindow?
 
     func update(isCovered: Bool, lock: AppLock) {
+        // VoiceOver and a connected keyboard would still reach the windows below.
+        for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
+            for other in scene.windows where other !== window {
+                other.accessibilityElementsHidden = isCovered
+                if lock.isLocked { other.endEditing(true) }
+            }
+        }
         guard isCovered else {
             window?.isHidden = true
             window = nil

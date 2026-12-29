@@ -1,0 +1,39 @@
+[package]
+name = "hl-sdk"
+description = "Lets a program use the part of a health record that its user connects it to"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "staticlib", "lib"]
+
+[features]
+bindgen = ["uniffi/cli"]
+
+[[bin]]
+name = "sdk-bindgen"
+path = "src/bin/uniffi-bindgen.rs"
+required-features = ["bindgen"]
+
+[dependencies]
+hl-core.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+uniffi.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+hl-mobile.workspace = true
+hl-server.workspace = true
+jiff.workspace = true
+object_store.workspace = true
+tokio.workspace = true
+tempfile.workspace = true
+
+# Not the lints of the workspace: they forbid `unsafe`, and what UniFFI generates needs it. The code here has none.
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"

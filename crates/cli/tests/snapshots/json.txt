@@ -1,0 +1,555 @@
+$ hl --json init Mum
+{
+  "person": {
+    "color": "COLOR",
+    "conflicts": 0,
+    "damaged": false,
+    "id": "ID",
+    "members": [
+      {
+        "account": "ID",
+        "me": true,
+        "role": "owner"
+      }
+    ],
+    "name": "Mum",
+    "pending": false,
+    "role": "owner"
+  }
+}
+
+$ hl person list --json
+{
+  "people": [
+    {
+      "color": "COLOR",
+      "conflicts": 0,
+      "damaged": false,
+      "id": "ID",
+      "members": [
+        {
+          "account": "ID",
+          "me": true,
+          "role": "owner"
+        }
+      ],
+      "name": "Mum",
+      "pending": false,
+      "role": "owner"
+    }
+  ],
+  "warnings": []
+}
+
+$ hl med add Losartan --json
+{
+  "person": {
+    "color": "COLOR",
+    "id": "ID",
+    "name": "Mum"
+  },
+  "saved": {
+    "at": {
+      "instant": "2027-01-10T07:05:00Z",
+      "local": "2027-01-10T08:05:00",
+      "zone": "Europe/Berlin"
+    },
+    "author": "ID",
+    "collection": "medicines",
+    "corrected": false,
+    "data": {
+      "name": "Losartan"
+    },
+    "id": "ID",
+    "recorded": "2027-01-10T07:05:00Z",
+    "retracted": false,
+    "source": "cli",
+    "type": "MedicineDefined"
+  },
+  "warnings": []
+}
+
+$ hl med start Losartan --dose "2.50 mg" --every 2 --at 08:00 --from 2027-01-10 --json
+{
+  "person": {
+    "color": "COLOR",
+    "id": "ID",
+    "name": "Mum"
+  },
+  "saved": {
+    "at": {
+      "instant": "2027-01-10T07:05:00Z",
+      "local": "2027-01-10T08:05:00",
+      "zone": "Europe/Berlin"
+    },
+    "author": "ID",
+    "collection": "medicines",
+    "corrected": false,
+    "data": {
+      "dose": {
+        "amount": "2.50",
+        "unit": "mg"
+      },
+      "medicine": "ID",
+      "schedule": {
+        "follow": "zone",
+        "rule": {
+          "anchor": "2027-01-10",
+          "kind": "every_n_days",
+          "n": 2
+        },
+        "times": [
+          {
+            "at": "08:00"
+          }
+        ],
+        "zone": "Europe/Berlin"
+      },
+      "start": "2027-01-10"
+    },
+    "id": "ID",
+    "recorded": "2027-01-10T07:05:00Z",
+    "retracted": false,
+    "source": "cli",
+    "type": "RegimenStarted"
+  },
+  "warnings": []
+}
+
+$ hl med list --json
+{
+  "medicines": [
+    {
+      "medicine": {
+        "at": {
+          "instant": "2027-01-10T07:05:00Z",
+          "local": "2027-01-10T08:05:00",
+          "zone": "Europe/Berlin"
+        },
+        "author": "ID",
+        "collection": "medicines",
+        "corrected": false,
+        "data": {
+          "name": "Losartan"
+        },
+        "id": "ID",
+        "recorded": "2027-01-10T07:05:00Z",
+        "retracted": false,
+        "source": "cli",
+        "type": "MedicineDefined"
+      },
+      "regimens": [
+        {
+          "conflict": null,
+          "id": "ID",
+          "medicine": "ID",
+          "medicine_name": "Losartan",
+          "start": "2027-01-10",
+          "versions": [
+            {
+              "dose": {
+                "amount": "2.50",
+                "unit": "mg"
+              },
+              "event": "ID",
+              "from": "2027-01-10",
+              "schedule": {
+                "follow": "zone",
+                "rule": {
+                  "anchor": "2027-01-10",
+                  "kind": "every_n_days",
+                  "n": 2
+                },
+                "times": [
+                  {
+                    "at": "08:00"
+                  }
+                ],
+                "zone": "Europe/Berlin"
+              },
+              "stopped": false
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "person": {
+    "color": "COLOR",
+    "id": "ID",
+    "name": "Mum"
+  },
+  "warnings": []
+}
+
+$ hl due --json
+{
+  "as_needed": [],
+  "date": "2027-01-10",
+  "person": {
+    "color": "COLOR",
+    "id": "ID",
+    "name": "Mum"
+  },
+  "slots": [
+    {
+      "doses": [
+        {
+          "amount": "2.50",
+          "unit": "mg"
+        }
+      ],
+      "entries": [],
+      "id": "ID/2027-01-10T08:00",
+      "instant": "2027-01-10T07:00:00Z",
+      "local": "2027-01-10T08:00",
+      "medicine": "ID",
+      "medicine_name": "Losartan",
+      "planned": "2027-01-10T08:00",
+      "regimen": "ID",
+      "regimen_conflict": false,
+      "state": "not_logged"
+    }
+  ],
+  "warnings": []
+}
+
+$ hl take Losartan --slot 08:00 --json
+{
+  "person": {
+    "color": "COLOR",
+    "id": "ID",
+    "name": "Mum"
+  },
+  "saved": {
+    "at": {
+      "instant": "2027-01-10T07:05:00Z",
+      "local": "2027-01-10T08:05:00",
+      "zone": "Europe/Berlin"
+    },
+    "author": "ID",
+    "collection": "medicines",
+    "corrected": false,
+    "data": {
+      "amount": "2.50",
+      "medicine": "ID",
+      "slot": "ID/2027-01-10T08:00",
+      "unit": "mg"
+    },
+    "id": "ID",
+    "recorded": "2027-01-10T07:05:00Z",
+    "retracted": false,
+    "source": "cli",
+    "type": "DoseTaken"
+  },
+  "warnings": []
+}
+
+$ hl skip Losartan --slot 08:00 --date 2027-01-12 --json
+{
+  "person": {
+    "color": "COLOR",
+    "id": "ID",
+    "name": "Mum"
+  },
+  "saved": {
+    "at": {
+      "instant": "2027-01-10T07:05:00Z",
+      "local": "2027-01-10T08:05:00",
+      "zone": "Europe/Berlin"
+    },
+    "author": "ID",
+    "collection": "medicines",
+    "corrected": false,
+    "data": {
+      "slot": "ID/2027-01-12T08:00"
+    },
+    "id": "ID",
+    "recorded": "2027-01-10T07:05:00Z",
+    "retracted": false,
+    "source": "cli",
+    "type": "DoseSkipped"
+  },
+  "warnings": []
+}
+
+$ hl med history Losartan --json
+{
+  "person": {
+    "color": "COLOR",
+    "id": "ID",
+    "name": "Mum"
+  },
+  "regimens": [
+    {
+      "conflict": null,
+      "id": "ID",
+      "medicine": "ID",
+      "medicine_name": "Losartan",
+      "start": "2027-01-10",
+      "versions": [
+        {
+          "dose": {
+            "amount": "2.50",
+            "unit": "mg"
+          },
+          "event": "ID",
+          "from": "2027-01-10",
+          "schedule": {
+            "follow": "zone",
+            "rule": {
+              "anchor": "2027-01-10",
+              "kind": "every_n_days",
+              "n": 2
+            },
+            "times": [
+              {
+                "at": "08:00"
+              }
+            ],
+            "zone": "Europe/Berlin"
+          },
+          "stopped": false
+        }
+      ]
+    }
+  ],
+  "warnings": []
+}
+
+$ hl show ID --json
+{
+  "entry": {
+    "at": {
+      "instant": "2027-01-10T07:05:00Z",
+      "local": "2027-01-10T08:05:00",
+      "zone": "Europe/Berlin"
+    },
+    "author": "ID",
+    "collection": "background",
+    "corrected": false,
+    "data": {
+      "kind": "allergy",
+      "substance": "Nuts"
+    },
+    "id": "ID",
+    "recorded": "2027-01-10T07:05:00Z",
+    "retracted": false,
+    "source": "cli",
+    "type": "AllergyRecorded"
+  },
+  "person": {
+    "color": "COLOR",
+    "id": "ID",
+    "name": "Mum"
+  },
+  "warnings": []
+}
+
+$ hl history ID --json
+{
+  "history": [
+    {
+      "at": {
+        "instant": "2027-01-10T07:05:00Z",
+        "local": "2027-01-10T08:05:00",
+        "zone": "Europe/Berlin"
+      },
+      "author": "ID",
+      "collection": "background",
+      "corrected": false,
+      "data": {
+        "kind": "allergy",
+        "substance": "Nuts"
+      },
+      "id": "ID",
+      "recorded": "2027-01-10T07:05:00Z",
+      "retracted": false,
+      "source": "cli",
+      "type": "AllergyRecorded"
+    }
+  ],
+  "person": {
+    "color": "COLOR",
+    "id": "ID",
+    "name": "Mum"
+  },
+  "warnings": []
+}
+
+$ hl retract ID --json
+{
+  "entry": {
+    "at": {
+      "instant": "2027-01-10T07:05:00Z",
+      "local": "2027-01-10T08:05:00",
+      "zone": "Europe/Berlin"
+    },
+    "author": "ID",
+    "collection": "background",
+    "corrected": false,
+    "data": {
+      "kind": "allergy",
+      "substance": "Nuts"
+    },
+    "id": "ID",
+    "recorded": "2027-01-10T07:05:00Z",
+    "retracted": true,
+    "source": "cli",
+    "type": "AllergyRecorded"
+  },
+  "person": {
+    "color": "COLOR",
+    "id": "ID",
+    "name": "Mum"
+  },
+  "warnings": []
+}
+
+$ hl appt list --json
+{
+  "appointments": [],
+  "person": {
+    "color": "COLOR",
+    "id": "ID",
+    "name": "Mum"
+  },
+  "warnings": []
+}
+
+$ hl card --json
+{
+  "allergies": {
+    "state": "not_recorded"
+  },
+  "contacts": [],
+  "details": [],
+  "diagnoses": [],
+  "implants": [],
+  "medicines": [
+    {
+      "conflict": null,
+      "id": "ID",
+      "medicine": "ID",
+      "medicine_name": "Losartan",
+      "start": "2027-01-10",
+      "versions": [
+        {
+          "dose": {
+            "amount": "2.50",
+            "unit": "mg"
+          },
+          "event": "ID",
+          "from": "2027-01-10",
+          "schedule": {
+            "follow": "zone",
+            "rule": {
+              "anchor": "2027-01-10",
+              "kind": "every_n_days",
+              "n": 2
+            },
+            "times": [
+              {
+                "at": "08:00"
+              }
+            ],
+            "zone": "Europe/Berlin"
+          },
+          "stopped": false
+        }
+      ]
+    }
+  ],
+  "person": {
+    "color": "COLOR",
+    "id": "ID",
+    "name": "Mum"
+  },
+  "warnings": []
+}
+
+$ hl timeline --json --type DoseTaken
+{
+  "entries": [
+    {
+      "at": {
+        "instant": "2027-01-10T07:05:00Z",
+        "local": "2027-01-10T08:05:00",
+        "zone": "Europe/Berlin"
+      },
+      "author": "ID",
+      "collection": "medicines",
+      "corrected": false,
+      "data": {
+        "amount": "2.50",
+        "medicine": "ID",
+        "slot": "ID/2027-01-10T08:00",
+        "unit": "mg"
+      },
+      "id": "ID",
+      "recorded": "2027-01-10T07:05:00Z",
+      "retracted": false,
+      "source": "cli",
+      "type": "DoseTaken"
+    }
+  ],
+  "hidden_private": 0,
+  "person": {
+    "color": "COLOR",
+    "id": "ID",
+    "name": "Mum"
+  },
+  "warnings": []
+}
+
+$ hl conflicts --json
+{
+  "conflicts": [],
+  "person": {
+    "color": "COLOR",
+    "id": "ID",
+    "name": "Mum"
+  },
+  "warnings": []
+}
+
+$ hl verify --json
+{
+  "broken": [],
+  "people": [
+    {
+      "damaged": [],
+      "deleted": 0,
+      "entries": 7,
+      "events": 7,
+      "ignored": [],
+      "logs": 1,
+      "no_key": 0,
+      "person": {
+        "color": "COLOR",
+        "conflicts": 0,
+        "damaged": false,
+        "id": "ID",
+        "members": [
+          {
+            "account": "ID",
+            "me": true,
+            "role": "owner"
+          }
+        ],
+        "name": "Mum",
+        "pending": false,
+        "role": "owner"
+      }
+    }
+  ],
+  "valid": true
+}
+
+$ hl show ffffff --json
+{
+  "code": 1,
+  "error": "not found: ffffff"
+}
+(exit 1)
+

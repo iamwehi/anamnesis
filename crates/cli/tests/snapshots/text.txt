@@ -1,0 +1,365 @@
+$ hl med list
+Error: there is no health record here yet
+(exit 1)
+
+$ hl init
+Error: say who the first person is: hl init NAME
+(exit 2)
+
+$ hl init Mum
+Created a health record for Mum.
+
+Only this computer can open it. If you lose it, the data is gone, and nobody can get it back.
+Make a recovery file (`hl recovery export PATH`) and a backup (`hl backup PATH`), and keep them apart.
+
+$ hl init Mum
+Error: not allowed: a health record already exists here
+(exit 1)
+
+$ hl card
+Mum
+
+Allergies
+  Not recorded
+
+Current medicines
+  none recorded
+
+Diagnoses
+  none recorded
+
+Implants
+  none recorded
+
+Contacts
+  none recorded
+
+$ hl person list
+Mum  owner  ID
+
+$ hl med add Losartan --form tablet --strength "50 mg"
+Saved for Mum: Medicine defined: Losartan (form: tablet, strength: 50 mg), at 2027-01-10 08:05 (Europe/Berlin)  ID
+
+$ hl med add losartan
+Error: not allowed: this medicine is already in the record
+(exit 1)
+
+$ hl med start Losartan --dose "50 mg" --daily --at 08:00,20:00 --from 2027-01-01 --by "Dr. Ada" --reason "blood pressure"
+Saved for Mum: Regimen started: Losartan (dose: 50 mg, schedule: daily at 08:00, 20:00, start: 2027-01-01, prescriber: Dr. Ada, reason: blood pressure), at 2027-01-10 08:05 (Europe/Berlin)  ID
+
+$ hl med add Ibuprofen
+Saved for Mum: Medicine defined: Ibuprofen, at 2027-01-10 08:05 (Europe/Berlin)  ID
+
+$ hl med start Ibuprofen --dose "400 mg" --as-needed --max-per-day 3 --from 2027-01-01
+Saved for Mum: Regimen started: Ibuprofen (dose: 400 mg, schedule: as needed, entered maximum 3 a day, start: 2027-01-01), at 2027-01-10 08:05 (Europe/Berlin)  ID
+
+$ hl med add "Vitamin D"
+Saved for Mum: Medicine defined: Vitamin D, at 2027-01-10 08:05 (Europe/Berlin)  ID
+
+$ hl med start "Vitamin D" --dose "1 drop" --days mon,thu --at 09:00 --until 2027-03-01 --follow-traveller
+Saved for Mum: Regimen started: Vitamin D (dose: 1 drop, schedule: Mon, Thu at 09:00, local time while travelling, start: 2027-01-10, end: 2027-03-01), at 2027-01-10 08:05 (Europe/Berlin)  ID
+
+$ hl med list
+Losartan 50 mg  ID
+  plan ID: from 2027-01-01: 50 mg, daily at 08:00, 20:00 (blood pressure)
+Ibuprofen  ID
+  plan ID: from 2027-01-01: 400 mg, as needed, entered maximum 3 a day
+Vitamin D  ID
+  plan ID: from 2027-01-10: 1 drop, Mon, Thu at 09:00, local time while travelling, until 2027-03-01
+
+$ hl due
+Mum, 2027-01-10
+  08:00  Losartan, 50 mg: not logged
+  20:00  Losartan, 50 mg: upcoming
+  as needed  Ibuprofen, 400 mg: 0 logged on this day, entered maximum 3
+
+$ hl take Losartan
+Error: this medicine has planned doses; say which one with --slot HH:MM, or use --one-time
+(exit 2)
+
+$ hl take Losartan --slot 08:00
+Saved for Mum: Dose taken: Losartan (50 mg, planned for 2027-01-10 08:00), at 2027-01-10 08:05 (Europe/Berlin)  ID
+
+$ hl take Losartan --slot 08:00
+Mum already has an entry for this dose:
+  08:00  Losartan, 50 mg: taken
+         taken, 50 mg, at 2027-01-10 08:05 by you
+Error: not allowed: this dose already has an entry; nothing was saved
+(exit 1)
+
+$ hl take Losartan --slot 07:00
+Error: not found: a planned dose at 07:00 near this time
+(exit 1)
+
+$ hl take Losartan --one-time --amount "25 mg" --time 07:30 --note "half a tablet"
+Saved for Mum: Dose taken: Losartan (25 mg, note: half a tablet), at 2027-01-10 07:30 (Europe/Berlin)  ID
+
+$ hl take Ibuprofen
+Saved for Mum: Dose taken: Ibuprofen (400 mg), at 2027-01-10 08:05 (Europe/Berlin)  ID
+
+$ hl skip Losartan --slot 20:00 --reason "told to"
+Saved for Mum: Dose skipped: Losartan (planned for 2027-01-10 20:00, reason: told to), at 2027-01-10 08:05 (Europe/Berlin)  ID
+
+$ hl due
+Mum, 2027-01-10
+  08:00  Losartan, 50 mg: taken
+         taken, 50 mg, at 2027-01-10 08:05 by you
+  20:00  Losartan, 50 mg: skipped
+         skipped, at 2027-01-10 08:05 by you
+  as needed  Ibuprofen, 400 mg: 1 logged on this day, entered maximum 3
+
+$ hl due --date 2027-01-11
+Mum, 2027-01-11
+  08:00  Losartan, 50 mg: upcoming
+  09:00  Vitamin D, 1 drop: upcoming
+  20:00  Losartan, 50 mg: upcoming
+  as needed  Ibuprofen, 400 mg: 0 logged on this day, entered maximum 3
+
+$ hl med change Losartan --from 2027-02-01 --dose "75 mg" --by "Dr. Ada"
+Saved for Mum: Regimen changed: Losartan (effective: 2027-02-01, dose: 75 mg, changed by: Dr. Ada), at 2027-01-10 08:05 (Europe/Berlin)  ID
+
+$ hl med history Losartan
+Losartan
+  plan ID:
+    from 2027-01-01: 50 mg, daily at 08:00, 20:00 (blood pressure)
+    from 2027-02-01: 75 mg, daily at 08:00, 20:00
+
+$ hl med stop Ibuprofen --from 2027-01-10 --reason "no pain"
+Saved for Mum: Regimen stopped: Ibuprofen (effective: 2027-01-10, reason: no pain), at 2027-01-10 08:05 (Europe/Berlin)  ID
+
+$ hl med list
+Losartan 50 mg  ID
+  plan ID: from 2027-01-01: 50 mg, daily at 08:00, 20:00 (blood pressure)
+    then from 2027-02-01: 75 mg, daily at 08:00, 20:00
+Vitamin D  ID
+  plan ID: from 2027-01-10: 1 drop, Mon, Thu at 09:00, local time while travelling, until 2027-03-01
+
+$ hl med list --all
+Losartan 50 mg  ID
+  plan ID: from 2027-01-01: 50 mg, daily at 08:00, 20:00 (blood pressure)
+    then from 2027-02-01: 75 mg, daily at 08:00, 20:00
+Ibuprofen  ID
+  plan ID:
+    from 2027-01-01: 400 mg, as needed, entered maximum 3 a day
+    from 2027-01-10: stopped (no pain)
+Vitamin D  ID
+  plan ID: from 2027-01-10: 1 drop, Mon, Thu at 09:00, local time while travelling, until 2027-03-01
+
+$ hl symptom add Headache --severity 6/10 --time 06:30 --note "left side"
+Saved for Mum: Symptom observed: Headache (severity: 6, scale max: 10, note: left side), at 2027-01-10 06:30 (Europe/Berlin)  ID
+
+$ hl symptom end ID
+Saved for Mum: Symptom resolved: Dizziness, at 2027-01-10 08:05 (Europe/Berlin)  ID
+
+$ hl measure "blood pressure" systolic=120 mmHg diastolic=80 mmHg
+Saved for Mum: Measurement recorded: blood pressure (values: systolic 120 mmHg; diastolic 80 mmHg), at 2027-01-10 08:05 (Europe/Berlin)  ID
+
+$ hl appt move ID --at "2027-02-02 09:00" --reason holiday
+Saved for Mum: Appointment moved: check (starts: 2027-02-02 09:00 (Europe/Berlin), reason: holiday), at 2027-01-10 08:05 (Europe/Berlin)  ID
+
+$ hl appt list
+2027-02-02 09:00 (Europe/Berlin)  Dr. Ada  check: planned  ID
+
+$ hl appt done ID
+Saved for Mum: Appointment completed: check, at 2027-01-10 08:05 (Europe/Berlin)  ID
+
+$ hl visit add --appt ID --summary "All fine" --findings none --follow-up 2027-06-01
+Saved for Mum: Visit result recorded: check (summary: All fine, findings: none, follow up: 2027-06-01), at 2027-01-10 08:05 (Europe/Berlin)  ID
+
+$ hl appt cancel ID
+Saved for Mum: Appointment cancelled, at 2027-01-10 08:05 (Europe/Berlin)  ID
+
+$ hl diagnosis add Hypertension --confirmed --since 2019
+Saved for Mum: Diagnosis recorded: Hypertension (status: confirmed, since: 2019), at 2027-01-10 08:05 (Europe/Berlin)  ID
+
+$ hl diagnosis close ID --outcome ruled_out
+Saved for Mum: Diagnosis closed: Anaemia (outcome: ruled_out), at 2027-01-10 08:05 (Europe/Berlin)  ID
+
+$ hl test add "Blood count" --taken 2027-01-08 --result "Hb=13.9 g/dL [12.0-16.0]" --result Culture=negative
+Saved for Mum: Test result recorded: Blood count (taken: 2027-01-08, results: Hb 13.9 g/dL [12.0-16.0]; Culture negative), at 2027-01-10 08:05 (Europe/Berlin)  ID
+
+$ hl allergy none --confirmed-by "Dr. Ada"
+Saved for Mum: No known allergies (confirmed by: Dr. Ada), at 2027-01-10 08:05 (Europe/Berlin)  ID
+
+$ hl card
+Mum
+
+Allergies
+  No known allergies, recorded 2027-01-10 08:05 (Europe/Berlin) by you, confirmed by Dr. Ada
+
+Current medicines
+  Losartan
+    plan ID: from 2027-01-01: 50 mg, daily at 08:00, 20:00 (blood pressure)
+      then from 2027-02-01: 75 mg, daily at 08:00, 20:00
+  Vitamin D
+    plan ID: from 2027-01-10: 1 drop, Mon, Thu at 09:00, local time while travelling, until 2027-03-01
+
+Diagnoses
+  Hypertension (status: confirmed, since: 2019)
+
+Implants
+  none recorded
+
+Contacts
+  none recorded
+
+$ hl allergy none
+Error: not allowed: active allergies are recorded; end them first
+(exit 1)
+
+$ hl card
+Mum
+
+Allergies
+  Penicillin (severe, rash)  ID
+
+Current medicines
+  Losartan
+    plan ID: from 2027-01-01: 50 mg, daily at 08:00, 20:00 (blood pressure)
+      then from 2027-02-01: 75 mg, daily at 08:00, 20:00
+  Vitamin D
+    plan ID: from 2027-01-10: 1 drop, Mon, Thu at 09:00, local time while travelling, until 2027-03-01
+
+Diagnoses
+  Hypertension (status: confirmed, since: 2019)
+
+Implants
+  none recorded
+
+Contacts
+  none recorded
+
+$ hl allergy end ID
+Saved for Mum: Allergy ended: Penicillin, at 2027-01-10 08:05 (Europe/Berlin)  ID
+
+$ hl card
+Mum
+
+Allergies
+  Not recorded
+
+Current medicines
+  Losartan
+    plan ID: from 2027-01-01: 50 mg, daily at 08:00, 20:00 (blood pressure)
+      then from 2027-02-01: 75 mg, daily at 08:00, 20:00
+  Vitamin D
+    plan ID: from 2027-01-10: 1 drop, Mon, Thu at 09:00, local time while travelling, until 2027-03-01
+
+Diagnoses
+  Hypertension (status: confirmed, since: 2019)
+
+Implants
+  none recorded
+
+Contacts
+  none recorded
+
+$ hl timeline
+2027-01-10 06:30 (Europe/Berlin)  Symptom observed: Headache (severity: 6, scale max: 10, note: left side)  ID
+2027-01-10 07:30 (Europe/Berlin)  Dose taken: Losartan (25 mg, note: half a tablet)  ID
+2027-01-10 08:05 (Europe/Berlin)  Person details updated (display name: Mum)  ID
+2027-01-10 08:05 (Europe/Berlin)  Medicine defined: Losartan (form: tablet, strength: 50 mg)  ID
+2027-01-10 08:05 (Europe/Berlin)  Regimen started: Losartan (dose: 50 mg, schedule: daily at 08:00, 20:00, start: 2027-01-01, prescriber: Dr. Ada, reason: blood pressure)  ID
+2027-01-10 08:05 (Europe/Berlin)  Medicine defined: Ibuprofen  ID
+2027-01-10 08:05 (Europe/Berlin)  Regimen started: Ibuprofen (dose: 400 mg, schedule: as needed, entered maximum 3 a day, start: 2027-01-01)  ID
+2027-01-10 08:05 (Europe/Berlin)  Medicine defined: Vitamin D  ID
+2027-01-10 08:05 (Europe/Berlin)  Regimen started: Vitamin D (dose: 1 drop, schedule: Mon, Thu at 09:00, local time while travelling, start: 2027-01-10, end: 2027-03-01)  ID
+2027-01-10 08:05 (Europe/Berlin)  Dose taken: Losartan (50 mg, planned for 2027-01-10 08:00)  ID
+2027-01-10 08:05 (Europe/Berlin)  Dose taken: Ibuprofen (400 mg)  ID
+2027-01-10 08:05 (Europe/Berlin)  Dose skipped: Losartan (planned for 2027-01-10 20:00, reason: told to)  ID
+2027-01-10 08:05 (Europe/Berlin)  Regimen changed: Losartan (effective: 2027-02-01, dose: 75 mg, changed by: Dr. Ada)  ID
+2027-01-10 08:05 (Europe/Berlin)  Regimen stopped: Ibuprofen (effective: 2027-01-10, reason: no pain)  ID
+2027-01-10 08:05 (Europe/Berlin)  Symptom observed: Dizziness  ID
+2027-01-10 08:05 (Europe/Berlin)  Symptom resolved: Dizziness  ID
+2027-01-10 08:05 (Europe/Berlin)  Measurement recorded: blood pressure (values: systolic 120 mmHg; diastolic 80 mmHg)  ID
+2027-01-10 08:05 (Europe/Berlin)  Appointment planned: check (starts: 2027-02-01 14:30 (Europe/Berlin), clinician: Dr. Ada)  ID
+2027-01-10 08:05 (Europe/Berlin)  Appointment moved: check (starts: 2027-02-02 09:00 (Europe/Berlin), reason: holiday)  ID
+2027-01-10 08:05 (Europe/Berlin)  Appointment completed: check  ID
+2027-01-10 08:05 (Europe/Berlin)  Visit result recorded: check (summary: All fine, findings: none, follow up: 2027-06-01)  ID
+2027-01-10 08:05 (Europe/Berlin)  Appointment planned (starts: 2027-03-01 10:00 (Europe/Berlin))  ID
+2027-01-10 08:05 (Europe/Berlin)  Appointment cancelled  ID
+2027-01-10 08:05 (Europe/Berlin)  Diagnosis recorded: Anaemia (status: suspected)  ID
+2027-01-10 08:05 (Europe/Berlin)  Diagnosis recorded: Hypertension (status: confirmed, since: 2019)  ID
+2027-01-10 08:05 (Europe/Berlin)  Diagnosis closed: Anaemia (outcome: ruled_out)  ID
+2027-01-10 08:05 (Europe/Berlin)  Test result recorded: Blood count (taken: 2027-01-08, results: Hb 13.9 g/dL [12.0-16.0]; Culture negative)  ID
+2027-01-10 08:05 (Europe/Berlin)  No known allergies (confirmed by: Dr. Ada)  ID
+2027-01-10 08:05 (Europe/Berlin)  Allergy recorded: Penicillin (kind: allergy, reaction: rash, severity: severe)  ID
+2027-01-10 08:05 (Europe/Berlin)  Allergy ended: Penicillin  ID
+
+$ hl timeline --type SymptomObserved --since 1d
+2027-01-10 06:30 (Europe/Berlin)  Symptom observed: Headache (severity: 6, scale max: 10, note: left side)  ID
+2027-01-10 08:05 (Europe/Berlin)  Symptom observed: Dizziness  ID
+
+$ hl show ID
+Appointment planned  ID
+  at: 2027-01-10 08:05 (Europe/Berlin)
+  recorded: 2027-01-10T07:05:00Z by you (cli)
+  starts: 2027-02-01 14:30 (Europe/Berlin)
+  clinician: Dr. Ada
+  purpose: check
+
+$ hl history ID
+Appointment planned  ID
+  at: 2027-01-10 08:05 (Europe/Berlin)
+  recorded: 2027-01-10T07:05:00Z by you (cli)
+  starts: 2027-02-01 14:30 (Europe/Berlin)
+  clinician: Dr. Ada
+  purpose: check
+
+$ hl retract ID --reason "wrong person"
+Retracted for Mum: Allergy recorded: Penicillin (kind: allergy, reaction: rash, severity: severe)
+
+$ hl history ID
+Allergy recorded  ID
+  at: 2027-01-10 08:05 (Europe/Berlin)
+  recorded: 2027-01-10T07:05:00Z by you (cli)
+  substance: Penicillin
+  kind: allergy
+  reaction: rash
+  severity: severe
+  RETRACTED
+
+Event retracted  ID
+  at: 2027-01-10 08:05 (Europe/Berlin)
+  recorded: 2027-01-10T07:05:00Z by you (cli)
+  target: Penicillin
+  reason: wrong person
+
+$ hl conflicts
+No conflicts.
+
+$ hl show ffffff
+Error: not found: ffffff
+(exit 1)
+
+$ hl show abc
+Error: an ID needs at least 6 characters from 0-9 and a-f
+(exit 2)
+
+$ hl diagnosis add X
+error: the following required arguments were not provided:
+  --suspected
+
+Usage: hl diagnosis add --suspected <NAME>
+
+For more information, try '--help'.
+(exit 2)
+
+$ hl timeline --type Nothing
+Error: there is no type Nothing
+(exit 2)
+
+$ hl recovery export DIR/recovery
+Wrote the recovery file to DIR/recovery.
+
+WARNING: whoever has this file and a copy of your data can open everything.
+Do not store it next to the backup. Print it, or keep it on a stick in a safe place.
+
+It does not open backups you made before now. Make a new one with `hl backup PATH`.
+
+$ hl backup DIR/backup
+Wrote the backup to DIR/backup. It is encrypted. To open it you need a recovery file.
+
+$ hl verify
+Mum: 31 entries in 1 logs, all chains and signatures are valid
+

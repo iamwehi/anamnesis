@@ -1,0 +1,30 @@
+[package]
+name = "hl-store"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+hl-crypto = { workspace = true, features = ["keys"] }
+hl-schema.workspace = true
+hex.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+zeroize.workspace = true
+
+# SQLCipher takes its cryptography from the system on Apple, and from OpenSSL built from source elsewhere.
+[target.'cfg(target_vendor = "apple")'.dependencies]
+rusqlite = { version = "0.44", features = ["bundled-sqlcipher"] }
+[target.'cfg(not(target_vendor = "apple"))'.dependencies]
+rusqlite = { version = "0.44", features = ["bundled-sqlcipher-vendored-openssl"] }
+
+# Phones keep the secret themselves, see `Vaulted`.
+[target.'cfg(not(any(target_os = "ios", target_os = "android")))'.dependencies]
+keyring.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

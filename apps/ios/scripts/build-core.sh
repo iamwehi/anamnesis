@@ -31,7 +31,7 @@ unset SDKROOT LIBRARY_PATH CPATH || true
 
 flags=()
 [[ $profile == release ]] && flags+=(--release)
-build() { cargo gc build --locked -p anamnesis-ffi ${flags[@]+"${flags[@]}"} "$@"; }
+build() { cargo gc build --locked -p hl-mobile ${flags[@]+"${flags[@]}"} "$@"; }
 
 if [[ $mode == --ios ]]; then
   if [[ -z "${DEVELOPER_DIR:-}" && -d /Applications/Xcode.app ]]; then
@@ -56,38 +56,38 @@ trap 'rm -r "$work"' EXIT
 if [[ -n "${UNIFFI_BINDGEN:-}" ]]; then
   bindgen=("$UNIFFI_BINDGEN")
 else
-  bindgen=(cargo gc run --locked -p anamnesis-ffi ${flags[@]+"${flags[@]}"} --features bindgen --bin uniffi-bindgen --)
+  bindgen=(cargo gc run --locked -p hl-mobile ${flags[@]+"${flags[@]}"} --features bindgen --bin uniffi-bindgen --)
 fi
-cp "$host/libanamnesis_ffi.dylib" "$work/"
-"${bindgen[@]}" generate --library "$work/libanamnesis_ffi.dylib" --language swift --no-format --out-dir "$work/swift"
+cp "$host/libhl_mobile.dylib" "$work/"
+"${bindgen[@]}" generate --library "$work/libhl_mobile.dylib" --language swift --no-format --out-dir "$work/swift"
 
 headers="$work/Headers"
-for module in anamnesis_coreFFI anamnesis_ffiFFI; do
+for module in hl_mobileFFI; do
   mkdir -p "$headers/$module"
   cp "$work/swift/$module.h" "$headers/$module/"
   cp "$work/swift/$module.modulemap" "$headers/$module/module.modulemap"
 done
 
-framework="$work/AnamnesisFFI.xcframework"
+framework="$work/HealthFFI.xcframework"
 mkdir -p "$framework"
 libraries=""
 slice() { # identifier, library, platform, variant
   mkdir -p "$framework/$1"
-  cp "$2" "$framework/$1/libanamnesis_ffi.a"
+  cp "$2" "$framework/$1/libhl_mobile.a"
   cp -R "$headers" "$framework/$1/Headers"
   local variant=""
   [[ -n "$4" ]] && variant="<key>SupportedPlatformVariant</key><string>$4</string>"
-  libraries+="<dict><key>LibraryIdentifier</key><string>$1</string><key>LibraryPath</key><string>libanamnesis_ffi.a</string><key>BinaryPath</key><string>libanamnesis_ffi.a</string><key>HeadersPath</key><string>Headers</string><key>SupportedArchitectures</key><array><string>arm64</string></array><key>SupportedPlatform</key><string>$3</string>$variant</dict>"
+  libraries+="<dict><key>LibraryIdentifier</key><string>$1</string><key>LibraryPath</key><string>libhl_mobile.a</string><key>BinaryPath</key><string>libhl_mobile.a</string><key>HeadersPath</key><string>Headers</string><key>SupportedArchitectures</key><array><string>arm64</string></array><key>SupportedPlatform</key><string>$3</string>$variant</dict>"
 }
 [[ "$(uname -m)" == arm64 ]] || { echo "This script expects an Apple silicon Mac." >&2; exit 1; }
-slice macos-arm64 "$host/libanamnesis_ffi.a" macos ""
+slice macos-arm64 "$host/libhl_mobile.a" macos ""
 
 if [[ $mode == --ios ]]; then
   echo "== Core for iPhone and simulator"
   build --target aarch64-apple-ios
   build --target aarch64-apple-ios-sim
-  slice ios-arm64 "$CARGO_TARGET_DIR/aarch64-apple-ios/$profile/libanamnesis_ffi.a" ios ""
-  slice ios-arm64-simulator "$CARGO_TARGET_DIR/aarch64-apple-ios-sim/$profile/libanamnesis_ffi.a" ios simulator
+  slice ios-arm64 "$CARGO_TARGET_DIR/aarch64-apple-ios/$profile/libhl_mobile.a" ios ""
+  slice ios-arm64-simulator "$CARGO_TARGET_DIR/aarch64-apple-ios-sim/$profile/libhl_mobile.a" ios simulator
 fi
 
 cat > "$framework/Info.plist" <<PLIST
@@ -100,7 +100,7 @@ plutil -lint -s "$framework/Info.plist"
 # Everything worked: replace the old output.
 kit="$here/AnamnesisKit"
 mkdir -p "$kit/Generated" "$kit/Sources/AnamnesisCore/Generated"
-[[ -d "$kit/Generated/AnamnesisFFI.xcframework" ]] && rm -r "$kit/Generated/AnamnesisFFI.xcframework"
+[[ -d "$kit/Generated/HealthFFI.xcframework" ]] && rm -r "$kit/Generated/HealthFFI.xcframework"
 mv "$framework" "$kit/Generated/"
 cp "$work/swift/"*.swift "$kit/Sources/AnamnesisCore/Generated/"
-echo "Done: $kit/Generated/AnamnesisFFI.xcframework"
+echo "Done: $kit/Generated/HealthFFI.xcframework"

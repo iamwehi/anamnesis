@@ -1,0 +1,19 @@
+[package]
+name = "hl-mcp"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+hl-core.workspace = true
+hl-tools.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+hl-store.workspace = true
+jiff.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

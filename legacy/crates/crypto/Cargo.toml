@@ -1,0 +1,27 @@
+[package]
+name = "anamnesis-crypto"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+anamnesis-protocol.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+zeroize = { version = "1", features = ["derive"] }
+base64 = { version = "0.23", default-features = false, features = ["alloc"] }
+bip39 = { version = "3", features = ["zeroize"] }
+chacha20poly1305 = { version = "0.11", default-features = false, features = ["alloc", "zeroize"] }
+ed25519-dalek = { version = "3", default-features = false, features = ["fast", "zeroize"] }
+getrandom = "0.4"
+hkdf = "0.13"
+hpke = { version = "0.15", default-features = false, features = ["alloc", "getrandom", "x25519", "chacha"] }
+sha2 = { version = "0.11", features = ["zeroize"] }
+
+[dev-dependencies]
+proptest = { version = "1", default-features = false, features = ["std"] }

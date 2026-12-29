@@ -1,216 +1,148 @@
 package app.anamnesis.ui
 
-import app.anamnesis.ui.screens.DailyScreen
-import app.anamnesis.ui.screens.HealthScreen
-import app.anamnesis.ui.screens.RemindFeelScreen
-import app.anamnesis.ui.screens.StrengthScreen
-import app.anamnesis.ui.screens.FeelScreen
-import app.anamnesis.ui.screens.RemindScreen
-import androidx.compose.material.icons.rounded.FolderShared
-import androidx.compose.material.icons.rounded.Home
-import app.anamnesis.ui.screens.FoundScreen
-import app.anamnesis.ui.screens.ToCheckScreen
-import app.anamnesis.ui.screens.ScanScreen
-import app.anamnesis.ui.screens.Group
-import app.anamnesis.ui.screens.GroupScreen
-import app.anamnesis.ui.screens.RecordsScreen
-import app.anamnesis.ui.screens.HomeScreen
-import kotlinx.coroutines.flow.MutableStateFlow
-import androidx.compose.ui.platform.LocalContext
-import androidx.activity.compose.LocalActivity
-import app.anamnesis.MainActivity
-import app.anamnesis.AnamnesisApp
-import app.anamnesis.ui.screens.endedTitle
-import androidx.compose.material.icons.rounded.Warning
-import androidx.compose.ui.unit.dp
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.consumeWindowInsets
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.People
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.TaskAlt
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffold
-import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteType
-import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffoldDefaults
 import androidx.compose.material3.adaptive.currentWindowAdaptiveInfo
+import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffold
+import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffoldDefaults
+import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteType
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
+import androidx.compose.foundation.focusGroup
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.res.stringResource
-import androidx.lifecycle.compose.LifecycleStartEffect
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.lifecycleScope
-import androidx.lifecycle.viewmodel.compose.viewModel
-import androidx.navigation.NavBackStackEntry
-import androidx.navigation.NavGraphBuilder
+import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.compose.NavHost
-import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
-import app.anamnesis.R
-import app.anamnesis.data.HealthRepository
-import app.anamnesis.security.LocalAppLock
-import app.anamnesis.ui.kit.Blank
-import app.anamnesis.ui.screens.*
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.launch
-import uniffi.anamnesis_core.RecordKind
-import uniffi.anamnesis_core.RegimenChange
-import uniffi.anamnesis_ffi.SessionState
+import app.anamnesis.AppModel
+import app.anamnesis.system.LocalAppLock
 
 @Composable
-fun Root() = Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+fun Root() {
+    val model = LocalModel.current
     val lock = LocalAppLock.current
-    if (lock != null) {
-        val locked by lock.state.locked.collectAsStateWithLifecycle()
-        LifecycleStartEffect(lock) {
-            lock.state.returned()
-            onStopOrDispose {}
-        }
-        if (locked) {
-            LaunchedEffect(lock) { if (lock.ask(R.string.unlock_app)) lock.state.opened() }
-            return@Surface LockedApp()
-        }
-    }
-    val backend = LocalBackend.current
-    val app = (LocalContext.current.applicationContext as? AnamnesisApp)?.takeIf { LocalActivity.current is MainActivity }
-    val settings = LocalSettings.current
-    val onboarding = viewModel { OnboardingModel(backend) }
-    val state by onboarding.state.collectAsStateWithLifecycle()
-    val revision by backend.repository.revision.collectAsStateWithLifecycle()
-    // Also notices a sign-out or a session ended from elsewhere.
-    LaunchedEffect(revision) {
-        val session = try { backend.repository.state() } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
-        // Clears what was put outside the app at once, not only when the app is next in step.
-        if (session == SessionState.NO_ACCOUNT) app?.run { scope.launch { keepUp() } }
-        if (session != null || state.step == null) onboarding.sessionIs(session)
-    }
-    when {
-        state.finished -> {
-            val door = remember(state.session) { AccountDoor(state.session, onboarding::open) }
-            val asked by (app?.asked ?: remember { MutableStateFlow(null) }).collectAsStateWithLifecycle()
-            CompositionLocalProvider(LocalAccount provides door) {
-                Main(backend.repository, goTo = asked ?: state.first, onWent = { app?.asked?.value = null; onboarding.wentFirst() })
+    val isLocked = lock?.state?.locked?.collectAsStateWithLifecycle()?.value == true && lock.available()
+    val focus = LocalFocusManager.current
+    LifecycleResumeEffect(Unit) { lock?.state?.returned(); onPauseOrDispose {} }
+    LaunchedEffect(isLocked) { if (isLocked) { focus.clearFocus(); if (lock.ask("Open your records")) lock.state.opened() } }
+    CompositionLocalProvider(LocalLocked provides isLocked) {
+        Box {
+            // What is behind the lock stays as it is, so that a form that was begun is not lost.
+            Box(if (isLocked) Modifier.clearAndSetSemantics {}.focusProperties { onEnter = { cancelFocusChange() } }.focusGroup() else Modifier) {
+                when (val phase = model.phase) {
+                    AppModel.Phase.Starting -> Surface(Modifier.fillMaxSize()) { Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator() } }
+                    is AppModel.Phase.Failed -> Surface(Modifier.fillMaxSize()) {
+                        Column(Modifier.fillMaxSize().padding(24.dp), Arrangement.spacedBy(16.dp, Alignment.CenterVertically)) {
+                            Blank(Icons.Rounded.ErrorOutline, "${phase.problem.title}. ${phase.problem.text}")
+                            MainButton("Try again") { model.start() }
+                            EraseButton()
+                        }
+                    }
+                    AppModel.Phase.Welcome -> Welcome()
+                    AppModel.Phase.Ready -> Main()
+                }
+                ProblemDialog(model.problem) { model.problem = null }
+            }
+            // Composed last, so it comes before the pages behind, which would lose what was typed.
+            val activity = LocalActivity.current
+            if (isLocked) BackHandler { activity?.moveTaskToBack(true) }
+            if (isLocked) Surface(Modifier.fillMaxSize()) {
+                Column(Modifier.fillMaxSize().padding(32.dp), Arrangement.spacedBy(24.dp, Alignment.CenterVertically), Alignment.CenterHorizontally) {
+                    Icon(Icons.Rounded.Lock, null)
+                    MainButton("Unlock") { if (lock.ask("Open your records")) lock.state.opened() }
+                }
             }
         }
-        state.step == null -> Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator() }
-        else -> Onboarding(onboarding)
     }
 }
 
 @Composable
-private fun LockedApp() {
-    val lock = LocalAppLock.current
-    val scope = rememberCoroutineScope()
-    Box(Modifier.fillMaxSize(), Alignment.Center) {
-        Blank(Icons.Rounded.Lock, stringResource(R.string.app_locked), action = stringResource(R.string.unlock)) {
-            scope.launch { if (lock?.ask(R.string.unlock_app) == true) lock.state.opened() }
-        }
-    }
-}
-
-private enum class Tab(val route: String, val label: Int, val icon: ImageVector) {
-    HOME("home", R.string.tab_home, Icons.Rounded.Home),
-    RECORDS("records", R.string.tab_records, Icons.Rounded.FolderShared),
-}
-
-@Composable
-fun Main(repo: HealthRepository, start: String = "home", goTo: String? = null, onWent: () -> Unit = {}) {
+private fun Main() {
     val controller = rememberNavController()
     val nav = remember(controller) { Nav(controller) }
-    val entry by controller.currentBackStackEntryAsState()
-    val route = entry?.destination?.route
-    val onTab = route == null || Tab.entries.any { it.route == route }
-    // Fetches what other devices sent while the app was away. Problems show up in the sync status.
-    LifecycleStartEffect(repo) {
-        val job = lifecycleScope.launch { try { repo.sync() } catch (e: CancellationException) { throw e } catch (_: Exception) {} }
-        onStopOrDispose { job.cancel() }
-    }
-    CompositionLocalProvider(LocalNav provides nav) {
-        NavigationSuiteScaffold(
-            navigationSuiteItems = {
-                Tab.entries.forEach { tab ->
-                    item(route == tab.route, { nav.tab(tab.route) }, { Icon(tab.icon, null) }, label = { Text(stringResource(tab.label)) })
-                }
-            },
-            layoutType = if (onTab) NavigationSuiteScaffoldDefaults.calculateFromAdaptiveInfo(currentWindowAdaptiveInfo()) else NavigationSuiteType.None,
-        ) {
-            Column {
-                val door = LocalAccount.current
-                val banner = onTab && door.session != SessionState.READY
-                if (banner) AccountBanner(door)
-                Box(if (banner) Modifier.weight(1f).consumeWindowInsets(WindowInsets.statusBars) else Modifier.weight(1f)) { NavHost(controller, start) { pages() } }
-            }
-            LaunchedEffect(goTo) { goTo?.let { nav.to(it); onWent() } }
+    val here by controller.currentBackStackEntryAsState()
+    val inFlow = here?.destination?.let { it.hasRoute<Route.Form>() || it.hasRoute<Route.LogPerson>() || it.hasRoute<Route.LogKind>() || it.hasRoute<Route.Saved>() || it.hasRoute<Route.Take>() || it.hasRoute<Route.LogDose>() } == true
+    var tab by remember { mutableStateOf<Route>(Route.Today) }
+    val model = LocalModel.current
+    // Not over a form or a chat: what was typed there would be lost. The question comes when the person is done.
+    val waits = here == null || inFlow || here?.destination?.let { it.hasRoute<Route.Chat>() || it.hasRoute<Route.ConnectApp>() } == true
+    LaunchedEffect(model.appLink, waits) { if (model.appLink != null && !waits) nav.to(Route.ConnectApp()) }
+    val pages = @Composable {
+        NavHost(controller, Route.Today) {
+            page<Route.Today> { TodayPage() }
+            page<Route.People> { PeoplePage() }
+            page<Route.Settings> { SettingsPage() }
+            page<Route.Record> { r -> WithPerson(r.person) { PersonPage(it) } }
+            page<Route.Entry> { r -> WithPerson(r.person) { EntryPage(it, r.record) } }
+            page<Route.Timeline> { r -> WithPerson(r.person) { TimelinePage(it) } }
+            page<Route.Medicines> { r -> WithPerson(r.person) { MedicinesPage(it) } }
+            page<Route.Plan> { r -> WithPerson(r.person) { PlanPage(it, r.plan) } }
+            page<Route.Allergies> { r -> WithPerson(r.person) { AllergiesPage(it) } }
+            page<Route.Appointments> { r -> WithPerson(r.person) { AppointmentsPage(it) } }
+            page<Route.Chat> { r -> WithPerson(r.person) { ChatPage(it) } }
+            page<Route.OldChats> { r -> WithPerson(r.person) { OldChatsPage(it) } }
+            page<Route.Conflicts> { r -> WithPerson(r.person) { ConflictsPage(it) } }
+            page<Route.Sharing> { r -> WithPerson(r.person) { SharingPage(it) } }
+            page<Route.ConnectApp> { ConnectAppPage(it.person) }
+            page<Route.Invite> { r -> WithPerson(r.person) { InvitePage(it, r.role) } }
+            page<Route.Export> { r -> WithPerson(r.person) { ExportPage(it) } }
+            page<Route.Attach> { r -> WithPerson(r.person) { AttachPage(it, r.record) } }
+            page<Route.File> { r -> WithPerson(r.person) { FilePage(it, r.record) } }
+            page<Route.SlotOf> { r -> WithPerson(r.person) { SlotPage(it, r.slot, r.date) } }
+            page<Route.Take> { r -> WithPerson(r.person) { TakePage(it, r.medicine, r.regimen) } }
+            page<Route.LogPerson> { LogPersonPage() }
+            page<Route.LogKind> { r -> WithPerson(r.person) { LogKindPage(it) } }
+            page<Route.LogDose> { r -> WithPerson(r.person) { LogDosePage(it) } }
+            page<Route.Form> { r -> WithPerson(r.person) { FormPage(it, r) } }
+            page<Route.Saved> { r -> WithPerson(r.person) { SavedPage(it, r) } }
+            page<Route.Account> { AccountPage() }
+            page<Route.Devices> { DevicesPage() }
+            page<Route.AddDevice> { AddDevicePage() }
+            page<Route.Backup> { BackupPage() }
+            page<Route.Reminders> { RemindersPage() }
+            page<Route.Card> { CardPage() }
+            page<Route.Lock> { LockPage() }
+            page<Route.About> { AboutPage() }
         }
     }
-}
-
-/** Stays above the main pages while the server no longer lets this device in. The records stay usable. */
-@Composable
-private fun AccountBanner(door: AccountDoor) = Surface(onClick = door.open, color = MaterialTheme.colorScheme.errorContainer) {
-    Row(Modifier.fillMaxWidth().statusBarsPadding().padding(16.dp, 12.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-        Icon(Icons.Rounded.Warning, null)
-        Text(stringResource(endedTitle(door.session)), Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
-        Text(stringResource(R.string.details), style = MaterialTheme.typography.labelLarge)
+    CompositionLocalProvider(LocalNav provides nav) {
+        // While something is being entered, a tap on another tab would throw it away.
+        NavigationSuiteScaffold(navigationSuiteItems = {
+            for ((route, name, icon) in listOf(Triple(Route.Today, "Today", Icons.Rounded.TaskAlt), Triple(Route.People, "People", Icons.Rounded.People), Triple(Route.Settings, "Settings", Icons.Rounded.Settings))) {
+                item(tab == route, { if (tab == route) controller.popBackStack(route, false) else { tab = route; nav.tab(route) } }, { Icon(icon, null) }, label = { Text(name) })
+            }
+        }, layoutType = if (inFlow) NavigationSuiteType.None else NavigationSuiteScaffoldDefaults.navigationSuiteType(currentWindowAdaptiveInfo())) { pages() }
     }
-}
-
-private fun NavBackStackEntry.text(name: String): String? = arguments?.getString(name)
-private fun NavBackStackEntry.added(): List<String> = text("added")?.split(",").orEmpty()
-
-private fun NavGraphBuilder.pages() {
-    composable("home") { HomeScreen() }
-    composable("records") { RecordsScreen() }
-    composable("group/{group}") { GroupScreen(Group.valueOf(it.text("group")!!)) }
-    composable("scan") { ScanScreen() }
-    composable("to-check") { ToCheckScreen() }
-    composable("record/{id}?added={added}") { RecordDetailScreen(it.text("id")!!, it.added()) }
-    composable("new/{kind}?about={about}") { RecordFormScreen(RecordKind.valueOf(it.text("kind")!!), null, it.text("about")) }
-    composable("edit/{id}") { RecordFormScreen(null, it.text("id"), null) }
-    composable("course/{id}?added={added}") { CourseScreen(it.text("id")!!, it.added()) }
-    composable("add-medicine") { AddMedicineScreen() }
-    composable("remind/{id}") { RemindScreen(it.text("id")!!) }
-    composable("change-medicine/{id}?change={change}") { ChangeMedicineScreen(it.text("id")!!, it.text("change")?.let(RegimenChange::valueOf)) }
-    composable("feel") { FeelScreen() }
-    composable("strength?symptom={symptom}&name={name}") { StrengthScreen(it.text("symptom"), it.text("name")) }
-    composable("remind-feel") { RemindFeelScreen() }
-    composable("symptom/{id}") { SymptomScreen(it.text("id")!!) }
-    composable("document/{id}") { DocumentScreen(it.text("id")!!) }
-    composable("found?document={document}") { FoundScreen(it.text("document")) }
-    composable("chats") { ChatsScreen() }
-    composable("chat?id={id}&about={about}") { ChatScreen(it.text("id"), it.text("about")) }
-    composable("prepare?appointment={appointment}") { PrepareScreen(it.text("appointment")) }
-    composable("summary") { SummaryScreen() }
-    composable("conflicts") { ConflictsScreen() }
-    composable("sync") { SyncScreen() }
-    composable("late") { LateScreen() }
-    composable("late/{version}") { LateEntryScreen(it.text("version")!!) }
-    composable("calendar-changes") { CalendarChangesScreen() }
-    composable("access") { AccessScreen() }
-    composable("approve") { ApproveScreen() }
-    composable("daily") { DailyScreen() }
-    composable("health") { HealthScreen() }
-    composable("settings") { SettingsScreen() }
-    composable("add-passkey") { AddPasskeyScreen() }
-    composable("sign-out-elsewhere") { SignOutElsewhereScreen() }
-    composable("delete-account") { DeleteAccountScreen() }
+    // Back can also change the tab.
+    LaunchedEffect(here) {
+        val at = here?.destination ?: return@LaunchedEffect
+        listOf(Route.Today, Route.People, Route.Settings).firstOrNull { at.hasRoute(it::class) }?.let { tab = it }
+    }
 }

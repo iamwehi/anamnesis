@@ -45,13 +45,19 @@ import SwiftUI
         isAsking = false
     }
 
-    /// Asks once before the lock is turned on or off.
+    /// Asks once before something that matters.
     func confirm() async -> Bool { await authenticate() }
+    /// The same for an action that must not end without a word: a phone without a passcode can never say yes.
+    func require() async throws {
+        if await authenticate() { return }
+        if Self.isAvailable { throw CancellationError() }
+        throw Problem(title: String(localized: "Set a passcode first"), message: String(localized: "This needs the passcode of your phone, and it has none. Nothing was changed."))
+    }
 
     public static func systemCheck() async -> Bool {
         let context = LAContext()
         return (try? await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: String(localized: "Open your health record"))) ?? false
     }
 
-    static var isAvailable: Bool { LAContext().canEvaluatePolicy(.deviceOwnerAuthentication, error: nil) }
+    public static var isAvailable: Bool { LAContext().canEvaluatePolicy(.deviceOwnerAuthentication, error: nil) }
 }

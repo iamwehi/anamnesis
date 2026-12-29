@@ -1,23 +1,35 @@
 package app.anamnesis
 
-import app.anamnesis.ui.LocalHealth
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import android.view.WindowManager
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import android.view.inputmethod.EditorInfo
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.platform.InterceptPlatformTextInput
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
-import app.anamnesis.security.AppLock
-import app.anamnesis.security.LocalAppLock
-import app.anamnesis.ui.LocalBackend
-import app.anamnesis.ui.LocalSettings
+import app.anamnesis.system.AppLock
+import app.anamnesis.system.LocalAppLock
+import app.anamnesis.ui.AnamnesisTheme
+import app.anamnesis.ui.LocalModel
+import app.anamnesis.ui.LocalOutside
+import app.anamnesis.ui.LocalPasskeys
 import app.anamnesis.ui.Root
-import app.anamnesis.ui.kit.AnamnesisTheme
 import kotlinx.coroutines.launch
+
+/** Keyboards learn from what is typed, and some send it to their maker. Health data is not for them. */
+@OptIn(ExperimentalComposeUiApi::class)
+@Composable
+private fun PrivateKeyboard(content: @Composable () -> Unit) = InterceptPlatformTextInput({ request, next ->
+    next.startInputMethod { info -> request.createInputConnection(info).also { info.imeOptions = info.imeOptions or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING } }
+}, content)
 
 /** A fragment activity because BiometricPrompt needs one. */
 class MainActivity : FragmentActivity() {
@@ -28,21 +40,17 @@ class MainActivity : FragmentActivity() {
         enableEdgeToEdge()
         val app = application as AnamnesisApp
         lock = AppLock.of(this, app.settings)
-        if (savedInstanceState == null) take(intent)
+        // The list of recent apps shows a blank page, with or without the lock.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) setRecentsScreenshotEnabled(false)
+        else window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         lifecycleScope.launch {
-            repeatOnLifecycle(Lifecycle.State.STARTED) { app.followChanges(this) }
+            begin(app)
+            repeatOnLifecycle(Lifecycle.State.STARTED) { app.model.keepUp() }
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            lifecycleScope.launch { app.settings.appLock.collect { on -> setRecentsScreenshotEnabled(!on) } }
-        }
+        if (savedInstanceState == null) take(intent)
         setContent {
-            CompositionLocalProvider(
-                LocalBackend provides app.backend,
-                LocalSettings provides app.settings,
-                LocalAppLock provides lock,
-                LocalHealth provides app.health,
-            ) {
-                AnamnesisTheme { Root() }
+            CompositionLocalProvider(LocalModel provides app.model, LocalAppLock provides lock, LocalPasskeys provides app.passkeys, LocalOutside provides app.outside) {
+                AnamnesisTheme { PrivateKeyboard { Root() } }
             }
         }
     }
@@ -51,22 +59,13 @@ class MainActivity : FragmentActivity() {
         super.onNewIntent(intent)
         take(intent)
     }
-
-    /** This activity is open to every app, so only a page that harms nothing is accepted. */
+    /** Whatever the link says, it only opens a page that asks. */
     private fun take(intent: Intent) {
-        intent.getStringExtra(PAGE)?.takeIf { PAGES.matches(it) }?.let { (application as AnamnesisApp).asked.value = it }
+        if (intent.action == Intent.ACTION_VIEW && intent.data?.scheme == "anamnesis") (application as AnamnesisApp).model.appLink = intent.dataString
     }
 
     override fun onStop() {
         super.onStop()
-        if (isChangingConfigurations) return
-        lock.left()
-        // A change made just now must reach the reminders, also when the app is left at once.
-        (application as AnamnesisApp).run { scope.launch { keepUp() } }
-    }
-
-    companion object {
-        const val PAGE = "page"
-        private val PAGES = Regex("scan|chat|feel|record/[A-Za-z0-9-]{1,64}")
+        if (!isChangingConfigurations) lock.left()
     }
 }

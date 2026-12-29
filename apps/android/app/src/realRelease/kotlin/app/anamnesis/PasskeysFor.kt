@@ -1,8 +1,9 @@
 package app.anamnesis
 
-import android.app.Application
-import app.anamnesis.data.AppSettings
-import app.anamnesis.data.Passkeys
+import android.content.Context
+import app.anamnesis.system.CredentialManagerPasskeys
+import app.anamnesis.system.Passkeys
 
+fun passkeys(context: Context): Passkeys = CredentialManagerPasskeys(context)
 @Suppress("UNUSED_PARAMETER")
-fun passkeysFor(app: Application, settings: AppSettings): Passkeys = CredentialManagerPasskeys(app)
+fun server(context: Context): String = BuildConfig.DEFAULT_SERVER

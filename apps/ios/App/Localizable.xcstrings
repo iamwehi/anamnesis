@@ -1,128 +1,34 @@
 {
   "sourceLanguage": "en",
   "strings": {
-    "": {
+    " (optional)": {
       "extractionState": "manual"
     },
-    "%@ at %@": {
+    " or ": {
       "extractionState": "manual"
     },
-    "%@ h": {
+    "%@ %@": {
       "extractionState": "manual"
     },
-    "%@ to %@": {
+    "%@ for %@": {
       "extractionState": "manual"
     },
-    "%@, %@": {
+    "%@: %lld entries contradict each other": {
       "extractionState": "manual"
     },
-    "%@, by the AI agent %@": {
+    "%@: part of the record is damaged, so something may be missing here.": {
       "extractionState": "manual"
     },
-    "%@, marked as wrong": {
+    "%lld changes are only on this phone.": {
       "extractionState": "manual"
     },
-    "%@: %lld files, %@": {
+    "%lld entries contradict each other": {
       "extractionState": "manual"
     },
-    "%@: read and suggest": {
+    "%lld more in the app": {
       "extractionState": "manual"
     },
-    "%@: read only": {
-      "extractionState": "manual"
-    },
-    "%@: the reminders now say": {
-      "extractionState": "manual"
-    },
-    "%@: the reminders were removed.": {
-      "extractionState": "manual"
-    },
-    "%lld days off": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "variations": {
-            "plural": {
-              "one": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "%lld day off"
-                }
-              },
-              "other": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "%lld days off"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "%lld days on": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "variations": {
-            "plural": {
-              "one": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "%lld day on"
-                }
-              },
-              "other": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "%lld days on"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "%lld h %lld min": {
-      "extractionState": "manual"
-    },
-    "%lld more to check with you, one at a time": {
-      "extractionState": "manual"
-    },
-    "%lld of %lld": {
-      "extractionState": "manual"
-    },
-    "%lld of %lld days": {
-      "extractionState": "manual"
-    },
-    "%lld of %lld ticked": {
-      "extractionState": "manual"
-    },
-    "%lld of 10": {
-      "extractionState": "manual"
-    },
-    "%lld of 10, %@": {
-      "extractionState": "manual"
-    },
-    "%lld per minute": {
-      "extractionState": "manual"
-    },
-    "%lld to check": {
-      "extractionState": "manual"
-    },
-    "%lld%%": {
-      "extractionState": "manual"
-    },
-    "0 means you checked and it was not there. 10 is the worst you can imagine.": {
-      "extractionState": "manual"
-    },
-    "0 of 10, not present": {
-      "extractionState": "manual"
-    },
-    "1 day": {
-      "extractionState": "manual"
-    },
-    "1 week": {
+    ". Prescribed at most: %@ a day": {
       "extractionState": "manual"
     },
     "1 year": {
@@ -131,993 +37,361 @@
     "30 days": {
       "extractionState": "manual"
     },
+    "7 days": {
+      "extractionState": "manual"
+    },
     "90 days": {
       "extractionState": "manual"
     },
-    "A change is added to the history. The earlier instructions stay as they were.": {
+    "A passkey opens your records": {
       "extractionState": "manual"
     },
-    "A change made on another phone can take a while to arrive here. Open Anamnesis to be sure.": {
+    "A year, a month or a day: 2019, 2019-04 or 2019-04-27": {
       "extractionState": "manual"
     },
-    "A clinician": {
+    "About": {
       "extractionState": "manual"
     },
-    "A code": {
+    "Accept": {
       "extractionState": "manual"
     },
-    "A device": {
+    "Account %@": {
       "extractionState": "manual"
     },
-    "A different product, same ingredient": {
-      "extractionState": "manual"
-    },
-    "A document": {
-      "extractionState": "manual"
-    },
-    "A gap means nothing was noted. It does not mean that it was gone.": {
-      "extractionState": "manual"
-    },
-    "A gap means that there is no value for that day. Tap a day to read it.": {
-      "extractionState": "manual"
-    },
-    "A medicine that is no longer in your records": {
-      "extractionState": "manual"
-    },
-    "A new agent asks you for these words.": {
-      "extractionState": "manual"
-    },
-    "A night counts for the day on which it ends.": {
-      "extractionState": "manual"
-    },
-    "A number": {
-      "extractionState": "manual"
-    },
-    "A prescription, a result or a letter. Whatever is on the table.": {
-      "extractionState": "manual"
-    },
-    "A question to ask": {
-      "extractionState": "manual"
-    },
-    "A record": {
-      "extractionState": "manual"
-    },
-    "A record that is no longer here": {
-      "extractionState": "manual"
-    },
-    "A reminder for this medicine is missing": {
-      "extractionState": "manual"
-    },
-    "A scan": {
-      "extractionState": "manual"
-    },
-    "A second passkey is a spare key. Save it in another place than the first one, for example in a password manager.": {
-      "extractionState": "manual"
-    },
-    "A spare key to your records": {
-      "extractionState": "manual"
-    },
-    "A summary for a doctor says that none are known.": {
-      "extractionState": "manual"
-    },
-    "A summary for a doctor says “unknown” here, not “none”.": {
-      "extractionState": "manual"
-    },
-    "AI agents": {
-      "extractionState": "manual"
-    },
-    "AI agents that may read your general records will see them too.": {
-      "extractionState": "manual"
-    },
-    "Abnormal": {
-      "extractionState": "manual"
-    },
-    "About %@: ": {
-      "extractionState": "manual"
-    },
-    "About this medicine": {
-      "extractionState": "manual"
-    },
-    "About this symptom": {
-      "extractionState": "manual"
-    },
-    "About your own records": {
-      "extractionState": "manual"
-    },
-    "Access ended %@": {
-      "extractionState": "manual"
-    },
-    "Access ends %@": {
-      "extractionState": "manual"
-    },
-    "Access ends after": {
-      "extractionState": "manual"
-    },
-    "Account": {
-      "extractionState": "manual"
-    },
-    "Active": {
-      "extractionState": "manual"
-    },
-    "Active ingredient": {
-      "extractionState": "manual"
-    },
-    "Active ingredients": {
+    "Account and server": {
       "extractionState": "manual"
     },
     "Add": {
       "extractionState": "manual"
     },
-    "Add a line": {
+    "Add a device": {
+      "extractionState": "manual"
+    },
+    "Add a file": {
       "extractionState": "manual"
     },
     "Add a medicine": {
       "extractionState": "manual"
     },
-    "Add a note, if you like": {
-      "extractionState": "manual"
-    },
     "Add a passkey": {
       "extractionState": "manual"
     },
-    "Add a passkey to this phone": {
+    "Add a person": {
       "extractionState": "manual"
     },
-    "Add a question": {
-      "extractionState": "manual"
-    },
-    "Add a record": {
+    "Add a private entry": {
       "extractionState": "manual"
     },
     "Add a time": {
       "extractionState": "manual"
     },
-    "Add a trigger": {
+    "Add an allergy": {
       "extractionState": "manual"
     },
-    "Add a unit, such as mg or tablet.": {
+    "Add an appointment": {
       "extractionState": "manual"
     },
-    "Add advice": {
+    "Add one more": {
       "extractionState": "manual"
     },
-    "Add an AI agent": {
+    "Add the medicine first.": {
       "extractionState": "manual"
     },
-    "Add an illness": {
+    "Add yourself or someone you care for.": {
       "extractionState": "manual"
     },
-    "Add an ingredient": {
+    "Address": {
       "extractionState": "manual"
     },
-    "Add at least one step.": {
+    "After %lld minutes": {
       "extractionState": "manual"
     },
-    "Add it": {
-      "extractionState": "manual"
-    },
-    "Add new": {
-      "extractionState": "manual"
-    },
-    "Add question": {
-      "extractionState": "manual"
-    },
-    "Add reminders for %@": {
-      "extractionState": "manual"
-    },
-    "Add the answer": {
-      "extractionState": "manual"
-    },
-    "Add the birth date": {
-      "extractionState": "manual"
-    },
-    "Add the unit, or choose No unit.": {
-      "extractionState": "manual"
-    },
-    "Add this step": {
-      "extractionState": "manual"
-    },
-    "Add to calendar": {
-      "extractionState": "manual"
-    },
-    "Add to reminders": {
-      "extractionState": "manual"
-    },
-    "Added %@": {
-      "extractionState": "manual"
-    },
-    "Added by": {
-      "extractionState": "manual"
-    },
-    "Added while the server was out of date": {
-      "extractionState": "manual"
-    },
-    "Advice": {
-      "extractionState": "manual"
-    },
-    "Advice given here": {
-      "extractionState": "manual"
-    },
-    "After a scan, we show you what we read. You check it, and we put it in order.": {
-      "extractionState": "manual"
-    },
-    "After some days": {
-      "extractionState": "manual"
-    },
-    "After some doses": {
-      "extractionState": "manual"
-    },
-    "Age when it began": {
-      "extractionState": "manual"
-    },
-    "All versions": {
-      "extractionState": "manual"
-    },
-    "All your records will be deleted on %@.": {
+    "All of them are right": {
       "extractionState": "manual"
     },
     "Allergies": {
       "extractionState": "manual"
     },
-    "Allergies and bad reactions": {
+    "Allow notifications": {
       "extractionState": "manual"
     },
-    "Allergy": {
+    "Also what was written before": {
       "extractionState": "manual"
     },
-    "Allergy or bad reaction": {
+    "Amount, such as 25 mg": {
       "extractionState": "manual"
     },
-    "Allow the camera in Settings": {
-      "extractionState": "manual"
-    },
-    "Allow this agent?": {
-      "extractionState": "manual"
-    },
-    "Amount": {
-      "extractionState": "manual"
-    },
-    "An International Patient Summary (FHIR). It leaves out symptoms, measurements, imaging, implants and medicines taken once.": {
-      "extractionState": "manual"
-    },
-    "Anamnesis does not give medical advice.": {
-      "extractionState": "manual"
-    },
-    "Anamnesis does not keep a list of what you ticked.": {
-      "extractionState": "manual"
-    },
-    "Anamnesis has no access to your reminders.": {
-      "extractionState": "manual"
-    },
-    "Anamnesis has no full access to your calendar.": {
-      "extractionState": "manual"
-    },
-    "Anamnesis has not asked to read Apple Health on this phone yet.": {
+    "Amount: %@, or type another": {
       "extractionState": "manual"
     },
     "Anamnesis is locked": {
       "extractionState": "manual"
     },
-    "Anamnesis keeps your records. It does not give medical advice. It has no advertising and does not track you.": {
+    "Another amount than planned": {
       "extractionState": "manual"
     },
-    "Anamnesis makes its own calendar and touches no other. iOS asks for full access, because an app cannot make or remove its own calendar without it. Appointments get an alert the day before and one hour before.": {
+    "Another app can read a part of this record.": {
       "extractionState": "manual"
     },
-    "Anamnesis may no longer change your Reminders app. The reminders for these medicines are out of date: %@. Delete them there yourself.": {
+    "Another medicine: %@": {
       "extractionState": "manual"
     },
-    "Anamnesis reads your steps, sleep, resting pulse and weight from Apple Health, and keeps one value a day. Only you can read them.": {
+    "Anyone who gets the file can read it.": {
       "extractionState": "manual"
     },
-    "Another device changed it first. Close this, look at the new version, then make your change again.": {
-      "extractionState": "manual"
-    },
-    "Another phone imports now.": {
-      "extractionState": "manual"
-    },
-    "Another phone imports now. If you turn this on, this phone does it instead.": {
-      "extractionState": "manual"
-    },
-    "Another phone of yours may still have them. If you delete them, they are gone there too.": {
-      "extractionState": "manual"
-    },
-    "Another phone: one of yours, or a stolen one": {
-      "extractionState": "manual"
-    },
-    "Another record": {
-      "extractionState": "manual"
-    },
-    "Answer": {
+    "Anyone who holds this phone can read the lines you pick, even when it is locked.": {
       "extractionState": "manual"
     },
     "App lock": {
       "extractionState": "manual"
     },
-    "Apple Health": {
-      "extractionState": "manual"
-    },
-    "Apple may copy your reminders to your account %@ and to your other devices.": {
-      "extractionState": "manual"
-    },
-    "Appointment": {
-      "extractionState": "manual"
-    },
     "Appointments": {
       "extractionState": "manual"
     },
-    "Appointments in the calendar": {
+    "Ask about a record, or say what to log. The chat proposes entries, and only you save them.": {
       "extractionState": "manual"
     },
-    "Appointments that you still have to book, and advice with a date.": {
-      "extractionState": "manual"
-    },
-    "Approve": {
-      "extractionState": "manual"
-    },
-    "Arrives through": {
-      "extractionState": "manual"
-    },
-    "Ask": {
-      "extractionState": "manual"
-    },
-    "Ask a question": {
-      "extractionState": "manual"
-    },
-    "Ask about this": {
-      "extractionState": "manual"
-    },
-    "Ask about your health": {
-      "extractionState": "manual"
-    },
-    "Ask for the exact date of a health appointment": {
-      "extractionState": "manual"
-    },
-    "Asked": {
+    "Ask what is written down for %@, or say what to log. Everything new is shown to you first, and only you save it.": {
       "extractionState": "manual"
     },
     "Asks when you come back after 30 seconds.": {
       "extractionState": "manual"
     },
-    "At least": {
+    "At most so many a day, as prescribed (optional)": {
       "extractionState": "manual"
     },
-    "At most": {
+    "Back": {
       "extractionState": "manual"
     },
-    "Average": {
+    "Backed up": {
       "extractionState": "manual"
     },
-    "Average %@": {
+    "Backup": {
       "extractionState": "manual"
     },
-    "Avoid": {
+    "Backup and recovery": {
       "extractionState": "manual"
     },
-    "Because of": {
+    "Before": {
       "extractionState": "manual"
     },
-    "Because of a symptom": {
-      "extractionState": "manual"
-    },
-    "Bedtime": {
-      "extractionState": "manual"
-    },
-    "Before the visit": {
-      "extractionState": "manual"
-    },
-    "Before: %@": {
-      "extractionState": "manual"
-    },
-    "Began": {
-      "extractionState": "manual"
-    },
-    "Birth date": {
-      "extractionState": "manual"
-    },
-    "Blood pressure": {
-      "extractionState": "manual"
-    },
-    "Book a health appointment": {
-      "extractionState": "manual"
-    },
-    "Booked": {
-      "extractionState": "manual"
-    },
-    "Bought in": {
-      "extractionState": "manual"
-    },
-    "Brand": {
-      "extractionState": "manual"
-    },
-    "Brand names differ between countries. The active ingredient does not.": {
-      "extractionState": "manual"
-    },
-    "Breakfast": {
-      "extractionState": "manual"
-    },
-    "Camera. Point it at the code of the agent.": {
+    "Blood type": {
       "extractionState": "manual"
     },
     "Cancel": {
       "extractionState": "manual"
     },
-    "Cancelled": {
-      "extractionState": "manual"
-    },
-    "Capsule": {
-      "extractionState": "manual"
-    },
-    "Certainty": {
-      "extractionState": "manual"
-    },
-    "Certainty not stated": {
-      "extractionState": "manual"
-    },
     "Change": {
       "extractionState": "manual"
     },
-    "Change it": {
+    "Change the dose or the times": {
       "extractionState": "manual"
     },
-    "Change it here to %@": {
+    "Change the role": {
       "extractionState": "manual"
     },
-    "Changed in two places. Choose which one to keep.": {
+    "Change the time": {
       "extractionState": "manual"
     },
-    "Changes go one way: from Anamnesis to the calendar. If you change or delete an entry there, it is left alone, and the appointment here shows it.": {
+    "Changes that were not sent are lost. You can open the rest again with your passkey, another device, or a backup and your recovery file.": {
       "extractionState": "manual"
     },
-    "Changing dose in steps": {
-      "extractionState": "manual"
-    },
-    "Chat of %@": {
-      "extractionState": "manual"
-    },
-    "Chats are kept only on this device.": {
-      "extractionState": "manual"
-    },
-    "Check and save": {
+    "Chat": {
       "extractionState": "manual"
     },
     "Check that your phone has a passcode, then try again.": {
       "extractionState": "manual"
     },
-    "Check-in": {
-      "extractionState": "manual"
-    },
-    "Checking the answer against your records": {
+    "Choose": {
       "extractionState": "manual"
     },
     "Choose a PDF or a picture.": {
       "extractionState": "manual"
     },
-    "Choose a photo or a file instead.": {
+    "Choose a file": {
       "extractionState": "manual"
     },
-    "Choose a photo or file": {
+    "Choose the lines in the app": {
       "extractionState": "manual"
     },
-    "Choose a unit": {
+    "Choose whose record": {
       "extractionState": "manual"
     },
-    "Choose the new product.": {
+    "Chosen": {
       "extractionState": "manual"
     },
     "Clear the records on this phone?": {
       "extractionState": "manual"
     },
-    "Clear this answer": {
-      "extractionState": "manual"
-    },
     "Clear this phone": {
-      "extractionState": "manual"
-    },
-    "Clinic or hospital": {
       "extractionState": "manual"
     },
     "Close": {
       "extractionState": "manual"
     },
-    "Closed": {
+    "Code to scan": {
       "extractionState": "manual"
     },
-    "Code": {
+    "Common units": {
       "extractionState": "manual"
     },
-    "Come back if": {
+    "Connect": {
       "extractionState": "manual"
     },
-    "Coming up": {
+    "Connect an app": {
       "extractionState": "manual"
     },
-    "Compare it with your paper.": {
+    "Connect to %@": {
       "extractionState": "manual"
     },
-    "Complications": {
+    "Connect to the server to use other devices or to share. It gets only encrypted data.": {
       "extractionState": "manual"
     },
-    "Conclusion": {
+    "Connect with another device": {
       "extractionState": "manual"
     },
-    "Condition": {
+    "Connected apps": {
       "extractionState": "manual"
     },
-    "Conditions": {
+    "Contacts": {
       "extractionState": "manual"
     },
-    "Confirmed": {
+    "Contradicting versions": {
       "extractionState": "manual"
     },
-    "Connected AI agents": {
-      "extractionState": "manual"
-    },
-    "Consultation": {
-      "extractionState": "manual"
-    },
-    "Contact": {
-      "extractionState": "manual"
-    },
-    "Continue": {
-      "extractionState": "manual"
-    },
-    "Copy entries to %@?": {
-      "extractionState": "manual"
-    },
-    "Copy these from the report. The app does not judge results.": {
+    "Contradictions": {
       "extractionState": "manual"
     },
     "Correct": {
       "extractionState": "manual"
     },
-    "Correct this entry": {
+    "Corrected": {
       "extractionState": "manual"
     },
-    "Cough": {
+    "Counted from": {
       "extractionState": "manual"
     },
-    "Count": {
+    "Create a passkey": {
       "extractionState": "manual"
     },
-    "Country": {
+    "Day after": {
       "extractionState": "manual"
     },
-    "Cream": {
+    "Day before": {
       "extractionState": "manual"
     },
-    "Create an account": {
+    "Delete everything": {
       "extractionState": "manual"
     },
-    "Critically high": {
+    "Delete my account": {
       "extractionState": "manual"
     },
-    "Critically low": {
+    "Delete the record of %@?": {
       "extractionState": "manual"
     },
-    "Daily habits": {
+    "Delete this chat": {
       "extractionState": "manual"
     },
-    "Daily summaries": {
+    "Delete this chat?": {
       "extractionState": "manual"
     },
-    "Daily summary": {
+    "Delete this record": {
       "extractionState": "manual"
     },
-    "Daily, set times": {
+    "Delete your account?": {
       "extractionState": "manual"
     },
-    "Daily, with meals": {
+    "Devices": {
       "extractionState": "manual"
     },
-    "Date": {
+    "Diagnoses": {
       "extractionState": "manual"
     },
-    "Date and time": {
+    "Disconnect": {
       "extractionState": "manual"
     },
-    "Date unknown": {
+    "Do not save": {
       "extractionState": "manual"
     },
-    "Day": {
+    "Do not store it next to a backup.": {
       "extractionState": "manual"
     },
-    "Days noted": {
-      "extractionState": "manual"
-    },
-    "Days on, days off": {
-      "extractionState": "manual"
-    },
-    "Decided at": {
-      "extractionState": "manual"
-    },
-    "Decided by": {
-      "extractionState": "manual"
-    },
-    "Decided by %@": {
-      "extractionState": "manual"
-    },
-    "Decided by you": {
-      "extractionState": "manual"
-    },
-    "Decline": {
-      "extractionState": "manual"
-    },
-    "Declined": {
-      "extractionState": "manual"
-    },
-    "Delete": {
-      "extractionState": "manual"
-    },
-    "Delete account": {
-      "extractionState": "manual"
-    },
-    "Delete all chats": {
-      "extractionState": "manual"
-    },
-    "Delete all chats?": {
-      "extractionState": "manual"
-    },
-    "Delete forever": {
-      "extractionState": "manual"
-    },
-    "Delete old files?": {
-      "extractionState": "manual"
-    },
-    "Delete them": {
-      "extractionState": "manual"
-    },
-    "Delete this entry?": {
-      "extractionState": "manual"
-    },
-    "Delete this forever?": {
-      "extractionState": "manual"
-    },
-    "Delete what nobody can read?": {
-      "extractionState": "manual"
-    },
-    "Details stay hidden, because these entries are copied to an online account.": {
-      "extractionState": "manual"
-    },
-    "Device": {
-      "extractionState": "manual"
-    },
-    "Device alert": {
-      "extractionState": "manual"
-    },
-    "Device alerts": {
-      "extractionState": "manual"
-    },
-    "Diagnosed at": {
-      "extractionState": "manual"
-    },
-    "Diagnosis": {
-      "extractionState": "manual"
-    },
-    "Different in your calendar": {
-      "extractionState": "manual"
-    },
-    "Different times": {
-      "extractionState": "manual"
-    },
-    "Dinner": {
-      "extractionState": "manual"
-    },
-    "Disagrees with": {
-      "extractionState": "manual"
-    },
-    "Discard": {
-      "extractionState": "manual"
-    },
-    "Discard your changes?": {
-      "extractionState": "manual"
-    },
-    "Dizziness": {
-      "extractionState": "manual"
-    },
-    "Do not use the calendar": {
-      "extractionState": "manual"
-    },
-    "Do this when a phone is lost or stolen.": {
-      "extractionState": "manual"
-    },
-    "Do you have another kind of phone too? Sign in there. It will offer you a passkey of its own.": {
-      "extractionState": "manual"
-    },
-    "Do you have another phone that works? Open Anamnesis there first, and do this there.": {
-      "extractionState": "manual"
-    },
-    "Do you have another phone with Anamnesis? Open the app there once. Then tap Try again here. That may be enough.": {
-      "extractionState": "manual"
-    },
-    "Do you want to keep it? You can still do that now.": {
-      "extractionState": "manual"
-    },
-    "Doctor or clinician": {
-      "extractionState": "manual"
-    },
-    "Doctor or place": {
-      "extractionState": "manual"
-    },
-    "Doctors and places": {
-      "extractionState": "manual"
-    },
-    "Document": {
-      "extractionState": "manual"
-    },
-    "Documents": {
-      "extractionState": "manual"
-    },
-    "Does someone know the passcode of your lost phone? Then change the password of your Apple or Google account too.": {
+    "Does not count": {
       "extractionState": "manual"
     },
     "Done": {
       "extractionState": "manual"
     },
-    "Done by": {
-      "extractionState": "manual"
-    },
-    "Done through": {
-      "extractionState": "manual"
-    },
-    "Don’t share": {
-      "extractionState": "manual"
-    },
     "Dose": {
       "extractionState": "manual"
     },
-    "Dose %lld": {
+    "Each of them can open all your records.": {
       "extractionState": "manual"
     },
-    "Dose before": {
+    "Editor: may write and correct everything": {
       "extractionState": "manual"
     },
-    "Dose each time": {
+    "Emergency card": {
       "extractionState": "manual"
     },
-    "Dose increased": {
+    "End this plan": {
       "extractionState": "manual"
     },
-    "Dose lowered": {
+    "Entered by mistake": {
       "extractionState": "manual"
     },
-    "Dose not known": {
-      "extractionState": "manual"
-    },
-    "Dose number": {
-      "extractionState": "manual"
-    },
-    "Dose of the next step": {
-      "extractionState": "manual"
-    },
-    "Drops": {
-      "extractionState": "manual"
-    },
-    "Due": {
-      "extractionState": "manual"
-    },
-    "ECG": {
-      "extractionState": "manual"
-    },
-    "Earlier appointments": {
-      "extractionState": "manual"
-    },
-    "Earlier version": {
-      "extractionState": "manual"
-    },
-    "Edit": {
-      "extractionState": "manual"
-    },
-    "Effect": {
-      "extractionState": "manual"
-    },
-    "Emergency": {
-      "extractionState": "manual"
-    },
-    "Empty": {
-      "extractionState": "manual"
-    },
-    "End access": {
-      "extractionState": "manual"
-    },
-    "End the access of %@?": {
-      "extractionState": "manual"
-    },
-    "Ended": {
-      "extractionState": "manual"
-    },
-    "Ends": {
-      "extractionState": "manual"
-    },
-    "Enter the new dose below.": {
-      "extractionState": "manual"
-    },
-    "Entered": {
+    "Entry": {
       "extractionState": "manual"
     },
     "Every %lld days": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "variations": {
-            "plural": {
-              "one": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "Every day"
-                }
-              },
-              "other": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "Every %lld days"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "Every %lld hours": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "variations": {
-            "plural": {
-              "one": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "Every hour"
-                }
-              },
-              "other": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "Every %lld hours"
-                }
-              }
-            }
-          }
-        }
-      }
+      "extractionState": "manual"
     },
     "Every day": {
-      "extractionState": "manual"
-    },
-    "Every day at": {
-      "extractionState": "manual"
-    },
-    "Every day at %@": {
-      "extractionState": "manual"
-    },
-    "Every day: %@": {
       "extractionState": "manual"
     },
     "Every few days": {
       "extractionState": "manual"
     },
-    "Every few hours": {
+    "Everyone here can see all the others, their roles and who wrote what.": {
       "extractionState": "manual"
     },
-    "Every version is deleted from all your phones and the server. This cannot be undone.": {
+    "Everyone in it can see who the others are and who wrote what.": {
       "extractionState": "manual"
     },
-    "Everyone else loses access: your other phones, your other passkeys and all AI agents.": {
+    "Everything": {
       "extractionState": "manual"
     },
-    "Everything in it is removed, also what you added there yourself. Your record does not change.": {
+    "Everything (JSON)": {
       "extractionState": "manual"
     },
-    "Expires": {
+    "Everything is encrypted on this phone before it leaves it. The server stores what it cannot read.": {
+      "extractionState": "manual"
+    },
+    "Everything is encrypted on this phone. We cannot read it, and we cannot bring it back if every key is lost.": {
       "extractionState": "manual"
     },
     "Export": {
       "extractionState": "manual"
     },
-    "Export for a hospital system": {
+    "Export without encryption": {
       "extractionState": "manual"
     },
-    "Family history": {
+    "Face ID or your passcode uses it. With the same passkey you can open the records on a new phone.": {
       "extractionState": "manual"
     },
-    "Fever": {
+    "Filter": {
       "extractionState": "manual"
     },
-    "File": {
+    "For %@": {
       "extractionState": "manual"
     },
-    "Fill in what you know. All of it is optional.": {
+    "For clinics (FHIR R4)": {
       "extractionState": "manual"
     },
-    "First seen": {
+    "For whom?": {
       "extractionState": "manual"
     },
-    "First sign in on your other phones. What you added there comes back by itself.": {
-      "extractionState": "manual"
-    },
-    "First, sign out everywhere else": {
-      "extractionState": "manual"
-    },
-    "Follow-up": {
-      "extractionState": "manual"
-    },
-    "For": {
-      "extractionState": "manual"
-    },
-    "For %lld days": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "variations": {
-            "plural": {
-              "one": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "For %lld day"
-                }
-              },
-              "other": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "For %lld days"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "For %lld doses": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "variations": {
-            "plural": {
-              "one": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "For %lld dose"
-                }
-              },
-              "other": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "For %lld doses"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "For a lost or stolen phone": {
-      "extractionState": "manual"
-    },
-    "For a medicine, name the active ingredient as well as the brand.": {
-      "extractionState": "manual"
-    },
-    "For example: for pain": {
-      "extractionState": "manual"
-    },
-    "For example: itching": {
-      "extractionState": "manual"
-    },
-    "For example: mother": {
-      "extractionState": "manual"
-    },
-    "For example: prescription": {
-      "extractionState": "manual"
-    },
-    "For something you share only when you want to.": {
-      "extractionState": "manual"
-    },
-    "For this chat": {
-      "extractionState": "manual"
-    },
-    "Form": {
-      "extractionState": "manual"
-    },
-    "Friday": {
+    "Format": {
       "extractionState": "manual"
     },
     "From": {
@@ -1126,643 +400,238 @@
     "From %@": {
       "extractionState": "manual"
     },
-    "From Anamnesis": {
+    "From %@: %@": {
       "extractionState": "manual"
     },
-    "From one of your phones": {
-      "extractionState": "manual"
-    },
-    "From these records": {
-      "extractionState": "manual"
-    },
-    "From your records": {
-      "extractionState": "manual"
-    },
-    "General": {
-      "extractionState": "manual"
-    },
-    "General records": {
-      "extractionState": "manual"
-    },
-    "Give these six words to the agent.": {
-      "extractionState": "manual"
-    },
-    "Given at": {
-      "extractionState": "manual"
-    },
-    "Given by": {
-      "extractionState": "manual"
-    },
-    "Go back": {
+    "Give access": {
       "extractionState": "manual"
     },
     "Go on": {
       "extractionState": "manual"
     },
-    "Go on and lose them": {
+    "Health records for you and the people you care for": {
       "extractionState": "manual"
     },
-    "Go on with hidden details": {
+    "History": {
       "extractionState": "manual"
     },
-    "Goal": {
+    "How long": {
       "extractionState": "manual"
     },
-    "Habit": {
+    "How often": {
       "extractionState": "manual"
     },
-    "Habits": {
+    "If every key is lost, the records are gone. Nobody can bring them back, and neither can we.": {
       "extractionState": "manual"
     },
-    "Headache": {
+    "If you lose the passkey, all your devices and the recovery file, the records are gone. Nobody can reset this, and neither can we.": {
       "extractionState": "manual"
     },
-    "Health Connect": {
-      "extractionState": "manual"
-    },
-    "Health appointment": {
-      "extractionState": "manual"
-    },
-    "Health reminder": {
-      "extractionState": "manual"
-    },
-    "Health summary": {
-      "extractionState": "manual"
-    },
-    "High": {
-      "extractionState": "manual"
-    },
-    "Highest": {
-      "extractionState": "manual"
-    },
-    "Home": {
-      "extractionState": "manual"
-    },
-    "Hospital stay": {
-      "extractionState": "manual"
-    },
-    "Hours to leave between doses": {
-      "extractionState": "manual"
-    },
-    "How": {
-      "extractionState": "manual"
-    },
-    "How do I feel?": {
-      "extractionState": "manual"
-    },
-    "How do you feel?": {
-      "extractionState": "manual"
-    },
-    "How has this changed: %@?": {
-      "extractionState": "manual"
-    },
-    "How many times": {
-      "extractionState": "manual"
-    },
-    "How strong is it now?": {
-      "extractionState": "manual"
-    },
-    "How you get it": {
-      "extractionState": "manual"
-    },
-    "How, for example by mouth": {
-      "extractionState": "manual"
-    },
-    "I do not need it": {
-      "extractionState": "manual"
-    },
-    "I have none that I know of": {
-      "extractionState": "manual"
-    },
-    "I prefer not to say": {
-      "extractionState": "manual"
-    },
-    "Illness": {
-      "extractionState": "manual"
-    },
-    "Imaging": {
-      "extractionState": "manual"
-    },
-    "Implant": {
+    "If you lose this phone, the records are gone.": {
       "extractionState": "manual"
     },
     "Implants": {
       "extractionState": "manual"
     },
-    "Import": {
+    "In an emergency, call your local emergency number. This chat gives no medical advice.": {
       "extractionState": "manual"
     },
-    "Import on this phone": {
+    "Invite someone": {
       "extractionState": "manual"
     },
-    "In person": {
+    "It calls itself “%@”": {
       "extractionState": "manual"
     },
-    "In remission": {
+    "It can also mean that the phone of %@ is offline. Our server learns only that some reminder of yours was due, not whose or for what.": {
       "extractionState": "manual"
     },
-    "In the device’s words": {
+    "It cannot open anything new. What it has stored stays on it.": {
       "extractionState": "manual"
     },
-    "In their words": {
+    "It gives no medical advice: nothing about doses, interactions, diagnoses or what a result means. It can make mistakes, so check what matters in the record itself.": {
       "extractionState": "manual"
     },
-    "In your Reminders app": {
+    "It is deleted for good, here and on the server, for everybody it is shared with. Nobody can bring it back.": {
       "extractionState": "manual"
     },
-    "In your records now": {
+    "It is encrypted and useless without one of your keys.": {
       "extractionState": "manual"
     },
-    "Include sensitive records": {
+    "It keeps records. It does not give medical advice.": {
       "extractionState": "manual"
     },
-    "Ingredient": {
+    "It may add entries": {
       "extractionState": "manual"
     },
-    "Inhaler": {
+    "It no longer counts, but stays in the history.": {
       "extractionState": "manual"
     },
-    "Injection": {
+    "It was at another time": {
       "extractionState": "manual"
     },
-    "Instructions": {
+    "It was connected to our server": {
       "extractionState": "manual"
     },
-    "Instructions as written": {
+    "It will be a private entry": {
       "extractionState": "manual"
     },
-    "Intake": {
+    "Its text is deleted from our server and from the devices of everyone who shares this record, as soon as they sync.": {
       "extractionState": "manual"
     },
-    "Intakes": {
+    "Keep new chats": {
       "extractionState": "manual"
     },
-    "Intolerance": {
+    "Keep the times of home": {
       "extractionState": "manual"
     },
-    "Is this right?": {
-      "extractionState": "manual"
-    },
-    "Issued": {
-      "extractionState": "manual"
-    },
-    "Issued by": {
-      "extractionState": "manual"
-    },
-    "It can be wrong. Ask your doctor before you change anything. In an emergency, call your local emergency number.": {
-      "extractionState": "manual"
-    },
-    "It can read": {
-      "extractionState": "manual"
-    },
-    "It can read nothing new. What it has already read cannot be taken back.": {
-      "extractionState": "manual"
-    },
-    "It can suggest changes": {
-      "extractionState": "manual"
-    },
-    "It could not be removed. Delete the calendar and the list named Anamnesis in the Calendar and Reminders apps yourself.": {
-      "extractionState": "manual"
-    },
-    "It felt worse": {
-      "extractionState": "manual"
-    },
-    "It helped": {
-      "extractionState": "manual"
-    },
-    "It is deleted for good, on all your phones.": {
-      "extractionState": "manual"
-    },
-    "It is gone": {
-      "extractionState": "manual"
-    },
-    "It is in your calendar too.": {
-      "extractionState": "manual"
-    },
-    "It is not a doctor": {
-      "extractionState": "manual"
-    },
-    "It leaves your lists, but stays in the history.": {
-      "extractionState": "manual"
-    },
-    "It may have been marked as a mistake or deleted.": {
-      "extractionState": "manual"
-    },
-    "It names no record, so there is nothing to check it against.": {
-      "extractionState": "manual"
-    },
-    "It reads your scans and answers your questions. Without it, scans are kept as pictures.": {
-      "extractionState": "manual"
-    },
-    "It starts with the last 30 days. Later it reads new days when you open the app. It never changes anything in Apple Health.": {
-      "extractionState": "manual"
-    },
-    "It took place": {
-      "extractionState": "manual"
-    },
-    "It was cancelled": {
-      "extractionState": "manual"
-    },
-    "It was changed on another phone. The change has not arrived here yet.": {
-      "extractionState": "manual"
-    },
-    "It was missed": {
-      "extractionState": "manual"
-    },
-    "Its key is no longer on this device, for example after restoring a backup. The account on the server is not affected.": {
-      "extractionState": "manual"
-    },
-    "Just this answer": {
-      "extractionState": "manual"
-    },
-    "Keep": {
-      "extractionState": "manual"
-    },
-    "Keep an eye on": {
-      "extractionState": "manual"
-    },
-    "Keep my account": {
-      "extractionState": "manual"
-    },
-    "Keep the entry that this one belongs to first.": {
-      "extractionState": "manual"
-    },
-    "Keep the one on the other phone": {
-      "extractionState": "manual"
-    },
-    "Keep the one on this phone": {
-      "extractionState": "manual"
-    },
-    "Keep them": {
-      "extractionState": "manual"
-    },
-    "Kept as sensitive": {
+    "Kept chats": {
       "extractionState": "manual"
     },
     "Kind": {
       "extractionState": "manual"
     },
-    "Kind, such as X-ray or MRI": {
-      "extractionState": "manual"
-    },
-    "Kind, such as smoking or exercise": {
-      "extractionState": "manual"
-    },
-    "Lab": {
-      "extractionState": "manual"
-    },
-    "Lab’s flag": {
-      "extractionState": "manual"
-    },
-    "Lab’s own range": {
-      "extractionState": "manual"
-    },
-    "Language": {
-      "extractionState": "manual"
-    },
-    "Languages": {
-      "extractionState": "manual"
-    },
-    "Last": {
-      "extractionState": "manual"
-    },
     "Last day": {
       "extractionState": "manual"
     },
-    "Last one": {
+    "Latest entries": {
       "extractionState": "manual"
     },
-    "Last updated %@.": {
+    "Leave": {
       "extractionState": "manual"
     },
-    "Lately": {
+    "Leave the record of %@?": {
       "extractionState": "manual"
     },
-    "Later": {
+    "Leave this record": {
       "extractionState": "manual"
     },
-    "Later you will be able to see why this changed.": {
-      "extractionState": "manual"
-    },
-    "Latest %@": {
-      "extractionState": "manual"
-    },
-    "Leave it out": {
-      "extractionState": "manual"
-    },
-    "Leave the dose empty if you are not sure. It is then shown as not known.": {
-      "extractionState": "manual"
-    },
-    "Less than": {
-      "extractionState": "manual"
-    },
-    "Life-threatening": {
-      "extractionState": "manual"
-    },
-    "Liquid": {
+    "Let it in": {
       "extractionState": "manual"
     },
     "Lock with Face ID or passcode": {
       "extractionState": "manual"
     },
-    "Look at it": {
+    "Log": {
       "extractionState": "manual"
     },
-    "Look at my records": {
+    "Log one more dose": {
       "extractionState": "manual"
     },
-    "Look at your medicine reminders": {
+    "Logged already": {
       "extractionState": "manual"
     },
-    "Look for changes now": {
+    "Logged on %@: %lld": {
       "extractionState": "manual"
     },
-    "Looking through your conditions": {
+    "Logged today: %lld": {
       "extractionState": "manual"
     },
-    "Looking through your documents": {
+    "Logger: may log doses, symptoms and notes": {
       "extractionState": "manual"
     },
-    "Looking through your medicines": {
-      "extractionState": "manual"
-    },
-    "Looking through your records": {
-      "extractionState": "manual"
-    },
-    "Looking through your symptoms": {
-      "extractionState": "manual"
-    },
-    "Looking through your visits and appointments": {
-      "extractionState": "manual"
-    },
-    "Lot": {
-      "extractionState": "manual"
-    },
-    "Low": {
-      "extractionState": "manual"
-    },
-    "Lower number (mmHg)": {
-      "extractionState": "manual"
-    },
-    "Lowest": {
-      "extractionState": "manual"
-    },
-    "Lunch": {
-      "extractionState": "manual"
-    },
-    "Make the file": {
-      "extractionState": "manual"
-    },
-    "Maker’s service": {
+    "Make a readable file with the record of %@?": {
       "extractionState": "manual"
     },
     "Mark as a mistake": {
       "extractionState": "manual"
     },
-    "Mark this as a mistake?": {
-      "extractionState": "manual"
-    },
-    "Marked as a mistake": {
-      "extractionState": "manual"
-    },
-    "May the private AI read this?": {
+    "Mark this as entered by mistake?": {
       "extractionState": "manual"
     },
     "Me": {
       "extractionState": "manual"
     },
-    "Measurement": {
-      "extractionState": "manual"
-    },
-    "Measurements": {
-      "extractionState": "manual"
-    },
     "Medicine": {
-      "extractionState": "manual"
-    },
-    "Medicine changes are shown by date only. This does not mean a medicine was the cause.": {
-      "extractionState": "manual"
-    },
-    "Medicine changes decided here": {
-      "extractionState": "manual"
-    },
-    "Medicine changes in this period": {
       "extractionState": "manual"
     },
     "Medicines": {
       "extractionState": "manual"
     },
-    "Messages": {
-      "extractionState": "manual"
-    },
-    "Method": {
-      "extractionState": "manual"
-    },
-    "Mild": {
-      "extractionState": "manual"
-    },
-    "Missed": {
-      "extractionState": "manual"
-    },
-    "Model": {
-      "extractionState": "manual"
-    },
-    "Moderate": {
-      "extractionState": "manual"
-    },
-    "Monday": {
-      "extractionState": "manual"
-    },
-    "Month": {
+    "Message": {
       "extractionState": "manual"
     },
     "More": {
       "extractionState": "manual"
     },
-    "More than": {
+    "Moved to different times on different devices": {
       "extractionState": "manual"
     },
-    "Most in one day, from the label": {
-      "extractionState": "manual"
-    },
-    "My health now": {
+    "My account code": {
       "extractionState": "manual"
     },
     "Name": {
       "extractionState": "manual"
     },
-    "Name on the box": {
+    "Name the medicines": {
       "extractionState": "manual"
     },
-    "Name this chat": {
+    "Name: %@": {
       "extractionState": "manual"
     },
-    "Nausea": {
+    "New code": {
       "extractionState": "manual"
     },
-    "Negative": {
+    "New person may": {
       "extractionState": "manual"
     },
-    "Never asked": {
+    "New record": {
       "extractionState": "manual"
     },
-    "New chat": {
+    "No chats are kept.": {
       "extractionState": "manual"
     },
-    "Next": {
+    "No doses are planned.": {
       "extractionState": "manual"
     },
-    "Next page": {
+    "No known allergies": {
       "extractionState": "manual"
     },
-    "No advice noted yet": {
+    "No plan is written down.": {
       "extractionState": "manual"
     },
-    "No agent can read your record.": {
+    "Nobody has checked this name. Go on only if you just opened this app yourself.": {
       "extractionState": "manual"
     },
-    "No appointment is booked.": {
-      "extractionState": "manual"
-    },
-    "No appointments or visits yet": {
-      "extractionState": "manual"
-    },
-    "No camera here": {
-      "extractionState": "manual"
-    },
-    "No change": {
-      "extractionState": "manual"
-    },
-    "No chats yet": {
-      "extractionState": "manual"
-    },
-    "No end set": {
-      "extractionState": "manual"
-    },
-    "No file": {
-      "extractionState": "manual"
-    },
-    "No finished day has come from Apple Health yet. If there are values, Anamnesis may not be allowed to read them. In the Health app, tap your picture, then Apps, then Anamnesis.": {
-      "extractionState": "manual"
-    },
-    "No longer active": {
-      "extractionState": "manual"
-    },
-    "No longer has access": {
-      "extractionState": "manual"
-    },
-    "No name is needed.": {
-      "extractionState": "manual"
-    },
-    "No reason noted": {
-      "extractionState": "manual"
-    },
-    "No reminder is possible": {
-      "extractionState": "manual"
-    },
-    "No unit": {
-      "extractionState": "manual"
-    },
-    "No value": {
-      "extractionState": "manual"
-    },
-    "No values in this period": {
-      "extractionState": "manual"
-    },
-    "Nobody can read some of your records any more.": {
-      "extractionState": "manual"
-    },
-    "Nobody. Not we, and not Tinfoil. Your phone checks the seal every time, and sends nothing if it is not right.": {
+    "Nobody has written down yet whether there are allergies. That does not mean that there are none.": {
       "extractionState": "manual"
     },
     "None": {
       "extractionState": "manual"
     },
-    "None known": {
-      "extractionState": "manual"
-    },
-    "Normal": {
-      "extractionState": "manual"
-    },
     "Not allowed": {
       "extractionState": "manual"
     },
-    "Not asked yet": {
+    "Not backed up": {
       "extractionState": "manual"
     },
-    "Not drawn, because the strength or the exact day is missing: %lld": {
+    "Not said": {
       "extractionState": "manual"
     },
-    "Not known": {
+    "Not saved": {
       "extractionState": "manual"
     },
-    "Not logged": {
+    "Not taken": {
       "extractionState": "manual"
     },
-    "Not now": {
+    "Note (optional)": {
       "extractionState": "manual"
     },
-    "Not ready yet": {
+    "Nothing contradicts itself.": {
       "extractionState": "manual"
     },
-    "Not set": {
+    "Nothing is planned.": {
       "extractionState": "manual"
     },
-    "Not stated": {
+    "Nothing is saved yet.": {
       "extractionState": "manual"
     },
-    "Not sure": {
+    "Nothing is written down here yet.": {
       "extractionState": "manual"
     },
-    "Not sure if still taken": {
+    "Nothing was added. Please try again.": {
       "extractionState": "manual"
     },
-    "Not updated yet. It tries again when you open the app.": {
-      "extractionState": "manual"
-    },
-    "Not yet": {
-      "extractionState": "manual"
-    },
-    "Note": {
-      "extractionState": "manual"
-    },
-    "Note a symptom": {
-      "extractionState": "manual"
-    },
-    "Nothing": {
-      "extractionState": "manual"
-    },
-    "Nothing here yet.": {
-      "extractionState": "manual"
-    },
-    "Nothing is lost. Unlock the device, wait a moment and try again. If it keeps happening, restart the device.": {
-      "extractionState": "manual"
-    },
-    "Nothing more to check": {
-      "extractionState": "manual"
-    },
-    "Nothing noted in this period": {
-      "extractionState": "manual"
-    },
-    "Nothing noted yet.": {
-      "extractionState": "manual"
-    },
-    "Nothing on this phone is lost.": {
-      "extractionState": "manual"
-    },
-    "Nothing to check": {
-      "extractionState": "manual"
-    },
-    "Nothing to show here.": {
-      "extractionState": "manual"
-    },
-    "Nothing was added. You can try again.": {
-      "extractionState": "manual"
-    },
-    "Nothing was saved. Please try again.": {
-      "extractionState": "manual"
-    },
-    "Nothing was sent. You can try again later. Your records work without it.": {
+    "Notifications are turned off for this app, so it cannot remind you.": {
       "extractionState": "manual"
     },
     "Now": {
@@ -1771,472 +640,184 @@
     "OK": {
       "extractionState": "manual"
     },
-    "Off: entries say only “Health appointment”. On: also the kind, the clinic, what to prepare and your questions. Other apps on this device may be able to read them. Diagnoses, reasons and notes are never added.": {
+    "Off: the lock screen shows only the person and the time.": {
       "extractionState": "manual"
     },
-    "Off: the widget shows only the time of your next appointment, not what it is.": {
+    "On some weekdays": {
       "extractionState": "manual"
     },
-    "Often": {
+    "On the lock screen": {
       "extractionState": "manual"
     },
-    "Old reminders on this phone": {
+    "On the new device choose “Connect with another device” and scan the code that it shows. Only do this with a device that you are holding yourself: it can open all your records.": {
       "extractionState": "manual"
     },
-    "Older versions of these documents have files that you no longer see.": {
+    "On your other device, open Settings, Devices, and choose “Add a device”. Then scan this code.": {
       "extractionState": "manual"
     },
-    "On 12 May. You noted six since then.": {
+    "One time": {
       "extractionState": "manual"
     },
-    "On 3 March, at your doctor’s.": {
+    "Only on this phone for now": {
       "extractionState": "manual"
     },
-    "On a date": {
+    "Only this phone knows this name.": {
       "extractionState": "manual"
     },
-    "On a sealed computer of the company Tinfoil. Everything travels encrypted, through our server.": {
+    "Only you and the people in this record can read it. It never appears in lists, on the emergency card or in the chat unless you ask for it.": {
       "extractionState": "manual"
     },
-    "On certain weekdays": {
+    "Open the file": {
       "extractionState": "manual"
     },
-    "On the other phone": {
-      "extractionState": "manual"
-    },
-    "On this phone": {
-      "extractionState": "manual"
-    },
-    "On your other phones, sign in again with your passkey. Connect your AI agents again.": {
-      "extractionState": "manual"
-    },
-    "Once": {
-      "extractionState": "manual"
-    },
-    "Once you share it, Anamnesis can no longer protect it. Send it only to people you trust.": {
-      "extractionState": "manual"
-    },
-    "Once, at %@": {
-      "extractionState": "manual"
-    },
-    "One more time, to unlock your records": {
-      "extractionState": "manual"
-    },
-    "Only here": {
-      "extractionState": "manual"
-    },
-    "Only keep the picture": {
-      "extractionState": "manual"
-    },
-    "Only say: take your medicine": {
-      "extractionState": "manual"
-    },
-    "Only this phone and the passkey you just used can open your records.": {
-      "extractionState": "manual"
-    },
-    "Only when needed": {
-      "extractionState": "manual"
-    },
-    "Only you can read it": {
-      "extractionState": "manual"
-    },
-    "Open": {
-      "extractionState": "manual"
-    },
-    "Open Anamnesis to see it.": {
-      "extractionState": "manual"
-    },
-    "Open Settings": {
-      "extractionState": "manual"
-    },
-    "Open advice": {
-      "extractionState": "manual"
-    },
-    "Open the Calendar or Reminders app once, then try again.": {
-      "extractionState": "manual"
-    },
-    "Open the Health app": {
+    "Open the settings of iOS": {
       "extractionState": "manual"
     },
     "Open your health record": {
       "extractionState": "manual"
     },
-    "Optional": {
+    "Or paste the link": {
       "extractionState": "manual"
     },
-    "Or type the code": {
+    "Or turn off “Another amount than planned”.": {
       "extractionState": "manual"
     },
-    "Other": {
+    "Or type it": {
       "extractionState": "manual"
     },
-    "Our server was restored from a backup": {
+    "Our server passes the messages on and cannot read them. This phone checks the enclave before anything is sent. If the check fails, the chat stops.": {
       "extractionState": "manual"
     },
-    "Our server went back to an older copy. Everyone you signed out before may have access again. Sign out everywhere else to end that.": {
+    "Owner: may do everything, also share": {
       "extractionState": "manual"
     },
-    "Outcome": {
+    "Part of the backup is damaged. Everything before the damage was restored. Keep the backup file.": {
       "extractionState": "manual"
     },
-    "Over": {
+    "People": {
       "extractionState": "manual"
     },
-    "Over the counter": {
+    "Pick the lines here. Then add the widget “Emergency card” to your lock screen or home screen.": {
       "extractionState": "manual"
     },
-    "Page %lld": {
-      "extractionState": "manual"
-    },
-    "Page %lld of %lld": {
-      "extractionState": "manual"
-    },
-    "Pages": {
-      "extractionState": "manual"
-    },
-    "Pain": {
-      "extractionState": "manual"
-    },
-    "Part of the body": {
-      "extractionState": "manual"
-    },
-    "Part of the day with data": {
-      "extractionState": "manual"
-    },
-    "Partly taken": {
-      "extractionState": "manual"
-    },
-    "Patch": {
-      "extractionState": "manual"
-    },
-    "Pattern": {
-      "extractionState": "manual"
-    },
-    "Pause": {
-      "extractionState": "manual"
-    },
-    "Paused": {
-      "extractionState": "manual"
-    },
-    "Period": {
-      "extractionState": "manual"
-    },
-    "Pharmacy": {
-      "extractionState": "manual"
-    },
-    "Phone": {
-      "extractionState": "manual"
-    },
-    "Phone, address or link": {
-      "extractionState": "manual"
-    },
-    "Photo": {
-      "extractionState": "manual"
-    },
-    "Photo %lld": {
-      "extractionState": "manual"
-    },
-    "Placed": {
+    "Plan": {
       "extractionState": "manual"
     },
     "Planned": {
       "extractionState": "manual"
     },
-    "Planned for": {
+    "Planned today": {
       "extractionState": "manual"
     },
-    "Planned for: %@": {
+    "Please check this": {
       "extractionState": "manual"
     },
-    "Please check it again. Nothing was added to your record.": {
+    "Please choose another place.": {
       "extractionState": "manual"
     },
-    "Please check this record": {
-      "extractionState": "manual"
-    },
-    "Please check: %@": {
-      "extractionState": "manual"
-    },
-    "Please confirm that it is you": {
-      "extractionState": "manual"
-    },
-    "Please keep Anamnesis open until it is done.": {
-      "extractionState": "manual"
-    },
-    "Please look at each one.": {
-      "extractionState": "manual"
-    },
-    "Please sign in again": {
-      "extractionState": "manual"
-    },
-    "Please sign out everywhere else. You find this in Settings, under Account.": {
-      "extractionState": "manual"
-    },
-    "Please try again in a moment.": {
+    "Please look again": {
       "extractionState": "manual"
     },
     "Please try again.": {
       "extractionState": "manual"
     },
-    "Poor sleep": {
+    "Private": {
       "extractionState": "manual"
     },
-    "Positive": {
+    "Private entries stay out, unless you add one to a chat.": {
       "extractionState": "manual"
     },
-    "Possible triggers": {
+    "Reads": {
       "extractionState": "manual"
     },
-    "Prefer not to say": {
-      "extractionState": "manual"
-    },
-    "Prepare a summary": {
-      "extractionState": "manual"
-    },
-    "Prescription": {
-      "extractionState": "manual"
-    },
-    "Prescription, result or letter": {
-      "extractionState": "manual"
-    },
-    "Previous page": {
-      "extractionState": "manual"
-    },
-    "Private AI": {
-      "extractionState": "manual"
-    },
-    "Private: ask me before the AI uses it": {
-      "extractionState": "manual"
-    },
-    "Private: ask me before the AI uses it later": {
-      "extractionState": "manual"
-    },
-    "Procedure": {
-      "extractionState": "manual"
-    },
-    "Procedures": {
-      "extractionState": "manual"
-    },
-    "Product": {
-      "extractionState": "manual"
-    },
-    "Product switched": {
-      "extractionState": "manual"
-    },
-    "Products": {
-      "extractionState": "manual"
-    },
-    "Protects against": {
-      "extractionState": "manual"
-    },
-    "Put it back in the calendar": {
-      "extractionState": "manual"
-    },
-    "Question": {
-      "extractionState": "manual"
-    },
-    "Questions": {
-      "extractionState": "manual"
-    },
-    "Questions to ask": {
-      "extractionState": "manual"
-    },
-    "Raw wearable readings": {
-      "extractionState": "manual"
-    },
-    "Reaction": {
-      "extractionState": "manual"
-    },
-    "Read from a scan": {
-      "extractionState": "manual"
-    },
-    "Reading a document": {
-      "extractionState": "manual"
-    },
-    "Reading a record": {
-      "extractionState": "manual"
-    },
-    "Reading what changed": {
-      "extractionState": "manual"
-    },
-    "Reading your measurements": {
-      "extractionState": "manual"
-    },
-    "Reading your paper…": {
+    "Reads and adds": {
       "extractionState": "manual"
     },
     "Reason": {
       "extractionState": "manual"
     },
-    "Records": {
+    "Reason (optional)": {
       "extractionState": "manual"
     },
-    "Referral": {
+    "Recovery file": {
       "extractionState": "manual"
     },
-    "Rejected": {
+    "Refuse": {
       "extractionState": "manual"
     },
-    "Related": {
+    "Remind me of the doses of": {
       "extractionState": "manual"
     },
-    "Relation": {
+    "Reminders": {
       "extractionState": "manual"
     },
-    "Remind me to note this": {
+    "Reminders are off": {
       "extractionState": "manual"
     },
-    "Reminders and calendar": {
+    "Reminders come from this phone and work offline. Open the app now and then: iOS keeps only the next 64.": {
       "extractionState": "manual"
     },
     "Remove": {
       "extractionState": "manual"
     },
-    "Remove the Anamnesis calendar?": {
+    "Remove them from the record of %@?": {
       "extractionState": "manual"
     },
-    "Remove the Anamnesis list from Reminders?": {
+    "Remove this device?": {
       "extractionState": "manual"
     },
-    "Remove the reminder “How do you feel?”": {
+    "Restore": {
       "extractionState": "manual"
     },
-    "Remove the reminders": {
+    "Restore from a backup": {
       "extractionState": "manual"
     },
-    "Removed": {
+    "Restore with a passkey": {
       "extractionState": "manual"
     },
-    "Rename": {
-      "extractionState": "manual"
-    },
-    "Repeats": {
-      "extractionState": "manual"
-    },
-    "Replaced": {
-      "extractionState": "manual"
-    },
-    "Replaces": {
-      "extractionState": "manual"
-    },
-    "Report": {
-      "extractionState": "manual"
-    },
-    "Reported": {
-      "extractionState": "manual"
-    },
-    "Resolved": {
-      "extractionState": "manual"
-    },
-    "Resting pulse": {
-      "extractionState": "manual"
-    },
-    "Result": {
-      "extractionState": "manual"
-    },
-    "Result is": {
-      "extractionState": "manual"
-    },
-    "Results": {
-      "extractionState": "manual"
-    },
-    "Resumed": {
-      "extractionState": "manual"
-    },
-    "Ruled out": {
-      "extractionState": "manual"
-    },
-    "Run": {
-      "extractionState": "manual"
-    },
-    "Sample paper": {
-      "extractionState": "manual"
-    },
-    "Sample taken": {
-      "extractionState": "manual"
-    },
-    "Saturday": {
+    "Restored, but not completely": {
       "extractionState": "manual"
     },
     "Save": {
       "extractionState": "manual"
     },
-    "Save it": {
+    "Save a backup": {
       "extractionState": "manual"
     },
-    "Save these %lld": {
+    "Save a file that can open everything?": {
       "extractionState": "manual"
     },
-    "Save without the dose": {
+    "Save a recovery file": {
+      "extractionState": "manual"
+    },
+    "Save as skipped": {
+      "extractionState": "manual"
+    },
+    "Save for %@": {
+      "extractionState": "manual"
+    },
+    "Save the recovery file": {
       "extractionState": "manual"
     },
     "Saved": {
       "extractionState": "manual"
     },
-    "Scan": {
+    "Scan the account code of the person who gets access to the record of %@.": {
       "extractionState": "manual"
     },
-    "Scan a code": {
+    "Scan the code": {
       "extractionState": "manual"
     },
-    "Scan a document": {
-      "extractionState": "manual"
-    },
-    "Scan a document instead": {
-      "extractionState": "manual"
-    },
-    "Scan a document, ask a question, note how you feel, and see your next appointment.": {
-      "extractionState": "manual"
-    },
-    "Scan of %@": {
-      "extractionState": "manual"
-    },
-    "Scan your first document": {
-      "extractionState": "manual"
-    },
-    "Scan your papers": {
-      "extractionState": "manual"
-    },
-    "Scan, ask and note": {
-      "extractionState": "manual"
-    },
-    "Search your records": {
-      "extractionState": "manual"
-    },
-    "Season": {
-      "extractionState": "manual"
-    },
-    "Section": {
-      "extractionState": "manual"
-    },
-    "Section answer": {
-      "extractionState": "manual"
-    },
-    "Section answers": {
-      "extractionState": "manual"
-    },
-    "See what to do": {
+    "Scan the code that the other app shows, or paste its link. Get it from the app itself.": {
       "extractionState": "manual"
     },
     "Send": {
       "extractionState": "manual"
     },
-    "Send them now": {
+    "Server": {
       "extractionState": "manual"
     },
-    "Sensitive": {
-      "extractionState": "manual"
-    },
-    "Sensitive records": {
-      "extractionState": "manual"
-    },
-    "Serial number": {
-      "extractionState": "manual"
-    },
-    "Session": {
-      "extractionState": "manual"
-    },
-    "Sessions": {
+    "Set a passcode first": {
       "extractionState": "manual"
     },
     "Set a passcode for your phone first. It also protects your records.": {
@@ -2245,127 +826,46 @@
     "Settings": {
       "extractionState": "manual"
     },
-    "Severe": {
+    "Shared, %lld accounts": {
       "extractionState": "manual"
     },
-    "Severity": {
+    "Sharing": {
       "extractionState": "manual"
     },
-    "Severity %lld": {
+    "Show it as text": {
       "extractionState": "manual"
     },
-    "Share": {
+    "Show older entries": {
       "extractionState": "manual"
     },
-    "Share as text": {
+    "Show private entries": {
       "extractionState": "manual"
     },
-    "Share the file": {
-      "extractionState": "manual"
-    },
-    "Share these sensitive records with the AI?": {
-      "extractionState": "manual"
-    },
-    "Show all": {
-      "extractionState": "manual"
-    },
-    "Show details": {
-      "extractionState": "manual"
-    },
-    "Show names in the widget": {
-      "extractionState": "manual"
-    },
-    "Show the text": {
-      "extractionState": "manual"
-    },
-    "Show to a doctor": {
-      "extractionState": "manual"
-    },
-    "Side effect": {
-      "extractionState": "manual"
-    },
-    "Sign in": {
-      "extractionState": "manual"
-    },
-    "Sign in again": {
-      "extractionState": "manual"
-    },
-    "Sign out": {
-      "extractionState": "manual"
-    },
-    "Sign out and lose the changes": {
-      "extractionState": "manual"
-    },
-    "Sign out anyway": {
-      "extractionState": "manual"
-    },
-    "Sign out everywhere else": {
-      "extractionState": "manual"
-    },
-    "Signing out everywhere else…": {
+    "Sign in with a passkey": {
       "extractionState": "manual"
     },
     "Skipped": {
       "extractionState": "manual"
     },
-    "Sleep": {
+    "Someone wants to share a record with you.": {
       "extractionState": "manual"
     },
-    "Some changes are only on this phone. Connect to the internet and try again, so they are not lost.": {
+    "Someone who wants to share a record with you scans this. It opens nothing by itself.": {
       "extractionState": "manual"
     },
-    "Some files will be lost": {
-      "extractionState": "manual"
-    },
-    "Some of your records look different on our server than before. Nothing new is loaded until you sign in again.": {
-      "extractionState": "manual"
-    },
-    "Some records will be lost": {
-      "extractionState": "manual"
-    },
-    "Something changed?": {
-      "extractionState": "manual"
-    },
-    "Something else": {
-      "extractionState": "manual"
-    },
-    "Something is wrong with your account": {
-      "extractionState": "manual"
-    },
-    "Something to do or bring": {
-      "extractionState": "manual"
-    },
-    "Something was added while our server was out of date. Please look at it.": {
+    "Something in the record is damaged": {
       "extractionState": "manual"
     },
     "Something went wrong": {
       "extractionState": "manual"
     },
-    "Specialty": {
+    "Start a new record": {
       "extractionState": "manual"
     },
-    "Start": {
+    "Start a plan": {
       "extractionState": "manual"
     },
-    "Started": {
-      "extractionState": "manual"
-    },
-    "Started by": {
-      "extractionState": "manual"
-    },
-    "Status": {
-      "extractionState": "manual"
-    },
-    "Status unknown": {
-      "extractionState": "manual"
-    },
-    "Stay signed in": {
-      "extractionState": "manual"
-    },
-    "Steps": {
-      "extractionState": "manual"
-    },
-    "Steps, sleep and weight": {
+    "Still to do": {
       "extractionState": "manual"
     },
     "Stop": {
@@ -2374,250 +874,124 @@
     "Stopped": {
       "extractionState": "manual"
     },
-    "Stopped or finished": {
+    "Stopped on %@": {
       "extractionState": "manual"
     },
-    "Strength": {
+    "Such as 25 mg": {
       "extractionState": "manual"
     },
-    "Substance": {
+    "Suggestions": {
       "extractionState": "manual"
     },
-    "Suggested by the AI agent %@": {
+    "Symptoms that go on": {
       "extractionState": "manual"
     },
-    "Suggestions wait until you check them. An agent can never change your record by itself.": {
+    "Sync now": {
       "extractionState": "manual"
     },
-    "Summary": {
-      "extractionState": "manual"
-    },
-    "Summary for a doctor": {
-      "extractionState": "manual"
-    },
-    "Sunday": {
-      "extractionState": "manual"
-    },
-    "Supplement": {
-      "extractionState": "manual"
-    },
-    "Suspected": {
-      "extractionState": "manual"
-    },
-    "Suspected cause": {
-      "extractionState": "manual"
-    },
-    "Symptom": {
-      "extractionState": "manual"
-    },
-    "Symptom entries": {
-      "extractionState": "manual"
-    },
-    "Symptom entry": {
-      "extractionState": "manual"
-    },
-    "Symptoms": {
-      "extractionState": "manual"
-    },
-    "Tablet": {
-      "extractionState": "manual"
-    },
-    "Take a new picture": {
-      "extractionState": "manual"
-    },
-    "Take a photo of a prescription, result or letter. We put it in order.": {
-      "extractionState": "manual"
-    },
-    "Take it again": {
-      "extractionState": "manual"
-    },
-    "Take the picture": {
-      "extractionState": "manual"
-    },
-    "Take your medicine": {
+    "Take a picture": {
       "extractionState": "manual"
     },
     "Taken": {
       "extractionState": "manual"
     },
-    "Taken for": {
+    "Taken at another time": {
       "extractionState": "manual"
     },
-    "Taking": {
+    "Taken now": {
       "extractionState": "manual"
     },
-    "Taking now": {
+    "Tell them when a dose is not logged": {
       "extractionState": "manual"
     },
-    "Tap Add to add one.": {
+    "The code has expired.": {
       "extractionState": "manual"
     },
-    "Test": {
+    "The code works once, for five minutes. Whoever scans it with their own device gets this phone into their account, so show it to nobody else.": {
       "extractionState": "manual"
     },
-    "Test result": {
+    "The entry itself": {
       "extractionState": "manual"
     },
-    "Test results": {
+    "The file cannot be read": {
       "extractionState": "manual"
     },
-    "Text that was read": {
+    "The file is not encrypted. Whoever gets it can read it.": {
       "extractionState": "manual"
     },
-    "The AI reads at most %lld files at a time. Remove some, or only keep the document.": {
+    "The file was not saved": {
       "extractionState": "manual"
     },
-    "The AI reads at most %lld pages at a time. You can still keep the document.": {
+    "The limit is 25 MB for each file.": {
       "extractionState": "manual"
     },
-    "The AI reads files up to 20 MB. You can still keep the document.": {
+    "The lines you picked in the app. Anyone who holds the phone can read them.": {
       "extractionState": "manual"
     },
-    "The Anamnesis calendar is still there": {
+    "The makers of the app can see what it reads.": {
       "extractionState": "manual"
     },
-    "The Reminders app cannot repeat this plan exactly. A wrong reminder is worse than none.": {
+    "The name is encrypted like everything else.": {
       "extractionState": "manual"
     },
-    "The Reminders app has a newer plan than this page": {
-      "extractionState": "manual"
-    },
-    "The agent needs them to check that it is connected to your account and to nobody else’s. If it says that they do not match, end its access under AI agents.": {
-      "extractionState": "manual"
-    },
-    "The agent shows it. Never approve a code that somebody sent you.": {
-      "extractionState": "manual"
-    },
-    "The answer is ready": {
-      "extractionState": "manual"
-    },
-    "The calendar could not be made": {
-      "extractionState": "manual"
-    },
-    "The code must be the same on the other screen.": {
-      "extractionState": "manual"
-    },
-    "The company behind this agent’s AI will see everything the agent reads. That happens outside the private AI of this app, and it cannot be undone later.": {
-      "extractionState": "manual"
-    },
-    "The dates are too vague to say whether you take this now. Correct a date below, or add what changed.": {
-      "extractionState": "manual"
-    },
-    "The documents themselves stay.": {
-      "extractionState": "manual"
-    },
-    "The dose and times below are copied from your last instructions. Check that they still apply.": {
-      "extractionState": "manual"
-    },
-    "The dose is not known, so the reminder does not name one.": {
-      "extractionState": "manual"
-    },
-    "The dose went down": {
-      "extractionState": "manual"
-    },
-    "The dose went up": {
-      "extractionState": "manual"
-    },
-    "The file could not be opened": {
-      "extractionState": "manual"
-    },
-    "The limit is 64 MB for each file.": {
-      "extractionState": "manual"
-    },
-    "The new dose is not higher than before. Please check the number.": {
-      "extractionState": "manual"
-    },
-    "The new dose is not lower than before. Please check the number.": {
-      "extractionState": "manual"
-    },
-    "The newest value is from %@.": {
-      "extractionState": "manual"
-    },
-    "The original document": {
-      "extractionState": "manual"
-    },
-    "The papers you scan, your questions, and the parts of your records that are needed to answer them.": {
+    "The one you choose can be read in this chat only.": {
       "extractionState": "manual"
     },
     "The passkey did not work": {
       "extractionState": "manual"
     },
-    "The picture is saved": {
+    "The plans contradict each other": {
       "extractionState": "manual"
     },
-    "The private AI could not be verified": {
+    "The plans contradict each other. Choose what is right.": {
       "extractionState": "manual"
     },
-    "The reason": {
+    "The scan did not work": {
       "extractionState": "manual"
     },
-    "The record was marked as wrong. If you keep this entry, the record goes away.": {
+    "The server did not accept this": {
       "extractionState": "manual"
     },
-    "The records needed for the summary go encrypted to an AI in a sealed computer of the company Tinfoil, which neither we nor Tinfoil can look into. It can be wrong. Read it before you share it.": {
+    "Then this phone connects again and gets what was written since the backup.": {
       "extractionState": "manual"
     },
-    "The scan did not finish": {
+    "There are no known allergies": {
       "extractionState": "manual"
     },
-    "The upper number is usually the higher one. Please check.": {
+    "There are no private entries.": {
       "extractionState": "manual"
     },
-    "Then look at each entry here. Keep only what you know.": {
+    "They cannot read anything new. What they have seen already, they may keep.": {
       "extractionState": "manual"
     },
-    "Then you can sign in here without your other phone.": {
+    "They find their code in Settings, Account.": {
       "extractionState": "manual"
     },
-    "There is no calendar on this device": {
+    "They were written on different devices at the same time. We do not choose for you.": {
       "extractionState": "manual"
     },
-    "These AI agents will see them too: %@": {
+    "This app keeps health records. It shows what people wrote down. It does not check doses, warn about interactions or say what a result means. Ask a doctor or pharmacist about that.": {
       "extractionState": "manual"
     },
-    "They match your question. Nothing from them was sent yet. Untick what you want to keep to yourself.": {
+    "This app keeps records. It does not give medical advice. It has no advertising and does not track you.": {
       "extractionState": "manual"
     },
-    "Things to do in the Reminders app": {
+    "This can mean two numbers. Write %@, or %@0 for the smaller one.": {
       "extractionState": "manual"
     },
-    "This also leaves out: %@": {
+    "This cannot be changed here": {
       "extractionState": "manual"
     },
-    "This and the condition are enough. The rest is optional.": {
+    "This chat may read the private entry “%@”.": {
       "extractionState": "manual"
     },
-    "This and the result are enough. The rest is optional.": {
+    "This chat was not kept": {
       "extractionState": "manual"
     },
-    "This and the value are enough. The rest is optional.": {
+    "This entry is gone": {
       "extractionState": "manual"
     },
-    "This can take a few minutes.": {
-      "extractionState": "manual"
-    },
-    "This can take a minute.": {
-      "extractionState": "manual"
-    },
-    "This can take several minutes.": {
-      "extractionState": "manual"
-    },
-    "This copy of your record cannot be opened": {
-      "extractionState": "manual"
-    },
-    "This course finished as planned.": {
-      "extractionState": "manual"
-    },
-    "This device has no calendar of its own. Every entry would be copied to your account “%@” and to all devices that use it. Entries would only say “Health appointment”, with date and time.": {
-      "extractionState": "manual"
-    },
-    "This did not work": {
-      "extractionState": "manual"
-    },
-    "This document has no stored pages.": {
-      "extractionState": "manual"
-    },
-    "This file cannot be shown": {
+    "This file cannot be shown here": {
       "extractionState": "manual"
     },
     "This file cannot be used": {
@@ -2626,292 +1000,115 @@
     "This file is too large": {
       "extractionState": "manual"
     },
-    "This is enough. The rest is optional.": {
-      "extractionState": "manual"
-    },
-    "This is too much at once": {
-      "extractionState": "manual"
-    },
-    "This is what we read": {
-      "extractionState": "manual"
-    },
-    "This may be incomplete. A statement could not be checked and was removed, or there was too much to read.": {
-      "extractionState": "manual"
-    },
-    "This may be incomplete. Some records did not fit, or a statement was removed because it could not be checked.": {
-      "extractionState": "manual"
-    },
-    "This medicine was stopped. If you take it again, add it as a new medicine so both periods stay clear.": {
-      "extractionState": "manual"
-    },
     "This needs an internet connection. Your records still work without one.": {
       "extractionState": "manual"
     },
-    "This passkey cannot protect your records": {
+    "This needs the passcode of your phone, and it has none. Nothing was changed.": {
       "extractionState": "manual"
     },
-    "This password manager cannot do it yet. Please try again and choose Apple’s Passwords app.": {
+    "This one is right": {
       "extractionState": "manual"
     },
-    "This phone cannot get in yet": {
+    "This passkey cannot open encrypted data": {
       "extractionState": "manual"
     },
-    "This phone cannot open some of your pictures or files. If you go on, nobody can ever open them again.": {
+    "This password manager cannot do it. Choose another one, for example Apple’s Passwords app.": {
       "extractionState": "manual"
     },
-    "This phone cannot read some of your records. If you go on, nobody can ever read them again.": {
+    "This phone": {
       "extractionState": "manual"
     },
-    "This phone has no calendar of its own, so your account gets a copy of every entry. Entries only say “Health appointment”.": {
+    "This phone cannot remind you until you allow notifications.": {
       "extractionState": "manual"
     },
-    "This question has no answer yet.": {
+    "This phone could not connect to the server: %@. The records are here. To try again, clear this phone and restore once more.": {
       "extractionState": "manual"
     },
-    "This record changed elsewhere": {
+    "This phone has the only key. Without it nobody can ever open these records again, and neither can we.": {
       "extractionState": "manual"
     },
-    "This record is not here": {
+    "This plan points to a medicine that is not here yet.": {
       "extractionState": "manual"
     },
-    "This schedule needs the exact day it starts.": {
+    "This record is no longer on this phone": {
       "extractionState": "manual"
     },
-    "This suggestion changed": {
+    "This record is only on this phone.": {
       "extractionState": "manual"
     },
-    "This summary may be incomplete.": {
-      "extractionState": "manual"
-    },
-    "This version": {
-      "extractionState": "manual"
-    },
-    "This was changed on two phones. Both are kept until you choose.": {
-      "extractionState": "manual"
-    },
-    "Thursday": {
-      "extractionState": "manual"
-    },
-    "Tick all": {
-      "extractionState": "manual"
-    },
-    "Tick the reminder each time. If you do not, your phone may stay quiet the next day.": {
+    "This was corrected in different ways. Choose what is right.": {
       "extractionState": "manual"
     },
     "Time": {
       "extractionState": "manual"
     },
-    "Times": {
+    "Timeline": {
       "extractionState": "manual"
     },
-    "Times changed": {
+    "To hand it over, make someone else an owner first.": {
       "extractionState": "manual"
     },
-    "Tiredness": {
-      "extractionState": "manual"
-    },
-    "Title": {
-      "extractionState": "manual"
-    },
-    "To book": {
-      "extractionState": "manual"
-    },
-    "To check": {
-      "extractionState": "manual"
-    },
-    "To check: %lld": {
-      "extractionState": "manual"
-    },
-    "To prepare": {
-      "extractionState": "manual"
-    },
-    "To see them again, sign in with your passkey.": {
-      "extractionState": "manual"
-    },
-    "Total": {
-      "extractionState": "manual"
-    },
-    "Trigger": {
+    "Today": {
       "extractionState": "manual"
     },
     "Try again": {
       "extractionState": "manual"
     },
-    "Try again. You are asked again before anything sensitive is shared.": {
+    "Turn on the chat": {
       "extractionState": "manual"
     },
-    "Tuesday": {
+    "Turn the card off": {
       "extractionState": "manual"
     },
-    "Turn off and remove": {
-      "extractionState": "manual"
-    },
-    "Type it in yourself": {
-      "extractionState": "manual"
-    },
-    "Undo": {
-      "extractionState": "manual"
-    },
-    "Unit": {
+    "Unknown medicine": {
       "extractionState": "manual"
     },
     "Unlock": {
       "extractionState": "manual"
     },
-    "Unnamed product": {
+    "Until %@": {
       "extractionState": "manual"
     },
-    "Untick all": {
-      "extractionState": "manual"
-    },
-    "Until": {
-      "extractionState": "manual"
-    },
-    "Until then, you can sign in and keep your account. After that, nobody can bring your records back.": {
-      "extractionState": "manual"
-    },
-    "Upper number (mmHg)": {
-      "extractionState": "manual"
-    },
-    "Use Apple Health": {
-      "extractionState": "manual"
-    },
-    "Use the appointment as it is here": {
-      "extractionState": "manual"
-    },
-    "Use the plan on this page": {
-      "extractionState": "manual"
-    },
-    "Use the private AI": {
-      "extractionState": "manual"
-    },
-    "Use your passkey, then try again.": {
-      "extractionState": "manual"
-    },
-    "Used only in this file. The app does not store your name or birth date.": {
-      "extractionState": "manual"
-    },
-    "Uses sensitive records that you shared": {
-      "extractionState": "manual"
-    },
-    "Vaccination": {
-      "extractionState": "manual"
-    },
-    "Vaccinations": {
-      "extractionState": "manual"
-    },
-    "Vaccine": {
-      "extractionState": "manual"
-    },
-    "Value": {
+    "Use the local time": {
       "extractionState": "manual"
     },
     "Version %lld": {
       "extractionState": "manual"
     },
-    "Video": {
+    "Viewer: may only read": {
       "extractionState": "manual"
     },
-    "Visit": {
+    "Waiting for the answer": {
       "extractionState": "manual"
     },
-    "Visit, %@": {
+    "Waiting to be sent": {
       "extractionState": "manual"
     },
-    "Visits": {
+    "We cannot read your health records. When you use the built-in chat, the records it needs are decrypted inside a verified enclave run by Tinfoil. When you connect another AI, that AI's provider sees what it reads.": {
       "extractionState": "manual"
     },
-    "Visits and appointments": {
+    "What else came out of the visit?": {
       "extractionState": "manual"
     },
-    "Visits and procedures": {
+    "What happened?": {
       "extractionState": "manual"
     },
-    "Waiting for you": {
+    "What it leaves out": {
       "extractionState": "manual"
     },
-    "We could not read this": {
+    "What it may read": {
       "extractionState": "manual"
     },
-    "We do not know at what time you take it. Open the medicine, tap “Different times” and add the times. Then try again.": {
+    "What others wrote may be missing here.": {
       "extractionState": "manual"
     },
-    "We do not know the exact day on which it starts or changes. Open the medicine and correct the date. Then try again.": {
-      "extractionState": "manual"
-    },
-    "We left it empty and did not guess. Look at your paper and add it yourself.": {
-      "extractionState": "manual"
-    },
-    "We show you what we read. You check it before it goes into your records.": {
-      "extractionState": "manual"
-    },
-    "Wearable source": {
-      "extractionState": "manual"
-    },
-    "Wearable sources": {
-      "extractionState": "manual"
-    },
-    "Wednesday": {
-      "extractionState": "manual"
-    },
-    "Week": {
-      "extractionState": "manual"
-    },
-    "Weight": {
-      "extractionState": "manual"
-    },
-    "What am I taking now?": {
-      "extractionState": "manual"
-    },
-    "What changed in the last three months?": {
-      "extractionState": "manual"
-    },
-    "What changed, and why": {
-      "extractionState": "manual"
-    },
-    "What do you feel?": {
-      "extractionState": "manual"
-    },
-    "What do you want to add?": {
-      "extractionState": "manual"
-    },
-    "What do you want to change?": {
-      "extractionState": "manual"
-    },
-    "What do you want to know?": {
-      "extractionState": "manual"
-    },
-    "What happened": {
-      "extractionState": "manual"
-    },
-    "What is in your records now stays.": {
-      "extractionState": "manual"
-    },
-    "What it gets": {
-      "extractionState": "manual"
-    },
-    "What they said": {
-      "extractionState": "manual"
-    },
-    "What was added": {
-      "extractionState": "manual"
-    },
-    "What was measured": {
-      "extractionState": "manual"
-    },
-    "What was said": {
+    "What you do not pick is not on the card, and the card does not say that something is left out. Private entries are never offered.": {
       "extractionState": "manual"
     },
     "When": {
       "extractionState": "manual"
     },
-    "When did my headaches start?": {
-      "extractionState": "manual"
-    },
-    "When is it needed?": {
-      "extractionState": "manual"
-    },
-    "When is my next appointment?": {
+    "When is it taken?": {
       "extractionState": "manual"
     },
     "When needed": {
@@ -2920,331 +1117,82 @@
     "When needed: %@": {
       "extractionState": "manual"
     },
-    "When was my last blood test?": {
+    "When travelling": {
       "extractionState": "manual"
     },
-    "Where it runs": {
+    "When you use the built-in chat, the records it needs are decrypted inside a verified enclave run by Tinfoil.": {
       "extractionState": "manual"
     },
-    "Which one is right?": {
+    "Who can open this record": {
       "extractionState": "manual"
     },
-    "Who": {
+    "Who can read it": {
       "extractionState": "manual"
     },
-    "Who can look": {
+    "Who is it?": {
       "extractionState": "manual"
     },
-    "Who is this about?": {
+    "Who is this record for?": {
       "extractionState": "manual"
     },
-    "Why": {
+    "Whoever has this file and a copy of your data can open everything. Keep it away from the backup, for example on a stick in a drawer.": {
       "extractionState": "manual"
     },
-    "Why this status": {
+    "Whose card": {
       "extractionState": "manual"
     },
-    "Why: %@": {
+    "Whose record": {
       "extractionState": "manual"
     },
-    "With": {
+    "Why it changes": {
       "extractionState": "manual"
     },
-    "Words": {
+    "With private entries": {
       "extractionState": "manual"
     },
-    "Words for the agent": {
+    "Without a plan": {
       "extractionState": "manual"
     },
-    "Words of your account": {
+    "Without them this phone cannot remind you.": {
       "extractionState": "manual"
     },
-    "Working on your question": {
+    "Without this, a chat is gone when you leave it. Kept chats are encrypted like everything else. Everyone who can read this record can read them.": {
       "extractionState": "manual"
     },
-    "Workout": {
+    "Write down for %@ that no allergies are known?": {
       "extractionState": "manual"
     },
-    "Works at": {
+    "Write the amount": {
       "extractionState": "manual"
     },
-    "Worst": {
+    "Written by": {
       "extractionState": "manual"
     },
-    "Write a plain number, such as 2 or 0%@5.": {
-      "extractionState": "manual"
-    },
-    "Write the summary": {
-      "extractionState": "manual"
-    },
-    "Write the warning signs exactly as the clinician gave them.": {
-      "extractionState": "manual"
-    },
-    "Written by AI. It can be wrong and is not medical advice.": {
-      "extractionState": "manual"
-    },
-    "Written by AI. It can be wrong. Check the records below.": {
-      "extractionState": "manual"
-    },
-    "Written with": {
-      "extractionState": "manual"
-    },
-    "Year": {
-      "extractionState": "manual"
-    },
-    "Yes": {
-      "extractionState": "manual"
-    },
-    "Yes, allow": {
-      "extractionState": "manual"
-    },
-    "Yes, save it": {
-      "extractionState": "manual"
-    },
-    "You": {
+    "Written by %@": {
       "extractionState": "manual"
     },
     "You already have a passkey here": {
       "extractionState": "manual"
     },
-    "You are no longer signed in here.": {
-      "extractionState": "manual"
-    },
     "You are offline": {
       "extractionState": "manual"
     },
-    "You are signed out everywhere else": {
+    "You are safe with two keys that you cannot lose together: a passkey and a second device, passkeys from two providers, or one of them and a recovery file.": {
       "extractionState": "manual"
     },
-    "You are still signed in": {
-      "extractionState": "manual"
-    },
-    "You asked: %@": {
-      "extractionState": "manual"
-    },
-    "You can now sign in with it too.": {
-      "extractionState": "manual"
-    },
-    "You can turn it off at any time. What is already saved stays in your records until you delete it.": {
-      "extractionState": "manual"
-    },
-    "You changed this appointment in your calendar.": {
-      "extractionState": "manual"
-    },
-    "You chose not to say": {
-      "extractionState": "manual"
-    },
-    "You deleted the Anamnesis calendar or list. Nothing is added until you turn this off and on again.": {
-      "extractionState": "manual"
-    },
-    "You deleted this appointment in your calendar. It is still booked here.": {
+    "You can no longer open it afterwards.": {
       "extractionState": "manual"
     },
     "You do not need another one in the same place.": {
       "extractionState": "manual"
     },
-    "You do not take this medicine now.": {
+    "You need the backup, and the recovery file or a passkey that opens it.": {
       "extractionState": "manual"
     },
-    "You find it in Records, under Documents.": {
+    "Your account and all your records are deleted for good, on the server and on this phone. Nobody can bring them back.": {
       "extractionState": "manual"
     },
-    "You find this in Settings, under Account.": {
-      "extractionState": "manual"
-    },
-    "You get an answer from your own records, with links to check it.": {
-      "extractionState": "manual"
-    },
-    "You get an answer from your own records.": {
-      "extractionState": "manual"
-    },
-    "You have 7 days to change your mind": {
-      "extractionState": "manual"
-    },
-    "You kept some records private, so this may be incomplete.": {
-      "extractionState": "manual"
-    },
-    "You signed in again, so the import has stopped. Import on this phone again?": {
-      "extractionState": "manual"
-    },
-    "You take this medicine only when you need it.": {
-      "extractionState": "manual"
-    },
-    "You ticked this off in the Reminders app. It is still open here.": {
-      "extractionState": "manual"
-    },
-    "You were signed out from another phone. Changes you made here are kept.": {
-      "extractionState": "manual"
-    },
-    "Your account has too many phones, or needs a repair.": {
-      "extractionState": "manual"
-    },
-    "Your account stays on the server. Changes that were not sent from this phone are lost.": {
-      "extractionState": "manual"
-    },
-    "Your account will be deleted on %@": {
-      "extractionState": "manual"
-    },
-    "Your account will be deleted soon": {
-      "extractionState": "manual"
-    },
-    "Your calendar then shows “Health appointment” for this one and later ones.": {
-      "extractionState": "manual"
-    },
-    "Your chats": {
-      "extractionState": "manual"
-    },
-    "Your latest changes are only on this phone.": {
-      "extractionState": "manual"
-    },
-    "Your new passkey is ready": {
-      "extractionState": "manual"
-    },
-    "Your notes": {
-      "extractionState": "manual"
-    },
-    "Your paper is in Records, under Documents.": {
-      "extractionState": "manual"
-    },
-    "Your passkey is saved. Please use it once more.": {
-      "extractionState": "manual"
-    },
-    "Your passkey is the only key to your records. It is saved in your Apple account or password manager. If you lose that and all your phones, nobody can open your records, not even us.": {
-      "extractionState": "manual"
-    },
-    "Your passkey opens your records": {
-      "extractionState": "manual"
-    },
-    "Your phone will say": {
-      "extractionState": "manual"
-    },
-    "Your question": {
-      "extractionState": "manual"
-    },
-    "Your record cannot be read right now": {
-      "extractionState": "manual"
-    },
-    "Your records are locked with your face or fingerprint. Not even we can open them.": {
-      "extractionState": "manual"
-    },
-    "Your records are removed from this phone. They stay in your account.": {
-      "extractionState": "manual"
-    },
-    "Your records are still on this phone.": {
-      "extractionState": "manual"
-    },
-    "Your records changed meanwhile": {
-      "extractionState": "manual"
-    },
-    "Your records do not answer this.": {
-      "extractionState": "manual"
-    },
-    "Your records do not change.": {
-      "extractionState": "manual"
-    },
-    "Your records stay.": {
-      "extractionState": "manual"
-    },
-    "Your reminders changed": {
-      "extractionState": "manual"
-    },
-    "at bedtime": {
-      "extractionState": "manual"
-    },
-    "at least %lld hours apart": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "variations": {
-            "plural": {
-              "one": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "at least %lld hour apart"
-                }
-              },
-              "other": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "at least %lld hours apart"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "at most %@ a day": {
-      "extractionState": "manual"
-    },
-    "for %lld days": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "variations": {
-            "plural": {
-              "one": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "for %lld day"
-                }
-              },
-              "other": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "for %lld days"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "for %lld doses": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "variations": {
-            "plural": {
-              "one": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "for %lld dose"
-                }
-              },
-              "other": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "for %lld doses"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "from %@": {
-      "extractionState": "manual"
-    },
-    "today": {
-      "extractionState": "manual"
-    },
-    "until %@": {
-      "extractionState": "manual"
-    },
-    "with breakfast": {
-      "extractionState": "manual"
-    },
-    "with dinner": {
-      "extractionState": "manual"
-    },
-    "with lunch": {
-      "extractionState": "manual"
-    },
-    "yesterday": {
-      "extractionState": "manual"
-    },
-    "“For this chat” ends when you close the chat or the app, or after an hour without a message.": {
+    "stopped": {
       "extractionState": "manual"
     }
   },

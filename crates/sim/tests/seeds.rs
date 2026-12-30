@@ -20,10 +20,11 @@ fn seeds_3() {
     range(3);
 }
 
-/// Runs that failed once: a copied device whose log was closed, by another device, by itself or with a new key.
+/// Runs that failed once: a copied device whose log was closed, by another device, by itself or with a new key; and an
+/// app whose time ran out in another record while the server kept two histories.
 #[test]
 fn seeds_that_failed() {
-    for seed in [1244, 2367, 7415, 53_769, 61_870, 71_912, 89_054, 89_133, 901_256] {
+    for seed in [1244, 2367, 4787, 7415, 53_769, 61_870, 71_912, 89_054, 89_133, 901_256] {
         hl_sim::run(seed);
     }
 }

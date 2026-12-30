@@ -175,7 +175,13 @@ impl World {
                 let copy = self.runtime.block_on(self.storage.copy());
                 let other = server(copy, &self.clock);
                 *lock(&self.evil) = Some(Evil::Fork { devices: BTreeSet::from([victim]), other });
-                let admin = || free(&self.device(victim).core).vault_seq(&p).expect("a vault");
+                // In all records: a sync is never about one alone.
+                let admin = || {
+                    let d = self.device(victim);
+                    let people = d.people();
+                    let core = free(&d.core);
+                    people.into_iter().map(|q| (q, core.vault_seq(&q).expect("a vault"))).collect::<Vec<_>>()
+                };
                 let before = admin();
                 self.say(victim, &p);
                 // The access of an app that is over ends with any sync, so also on the wrong server.

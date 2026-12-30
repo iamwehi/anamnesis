@@ -262,6 +262,16 @@ impl Tx for PostgresTx {
         self.run(sql, &[&&vault[..], &&log[..], &big(seq)?, &big(cursor)?]).await
     }
 
+    async fn log_bytes(&mut self, vault: &Id) -> Result<Vec<(Id, u64)>> {
+        let rows = self.rows("select log, bytes from log_bytes where vault = $1", &[&&vault[..]]).await?;
+        rows.iter().map(|r| Ok((fixed(r, 0)?, small(r, 1)?))).collect()
+    }
+    async fn set_log_bytes(&mut self, vault: &Id, log: &Id, bytes: u64) -> Result<()> {
+        let sql = "insert into log_bytes (vault, log, bytes) values ($1, $2, $3)
+                   on conflict (vault, log) do update set bytes = excluded.bytes";
+        self.run(sql, &[&&vault[..], &&log[..], &big(bytes)?]).await
+    }
+
     async fn blob(&mut self, vault: &Id, id: &Id) -> Result<Option<BlobRow>> {
         let sql = "select account, size, hash, object from blobs where vault = $1 and id = $2";
         let read = |r: Row| {

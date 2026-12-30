@@ -21,6 +21,7 @@ struct Vault {
     entries: BTreeMap<(Id, u64), (u64, Entry)>,
     order: BTreeMap<u64, (Id, u64)>,
     blobs: BTreeMap<Id, BlobRow>,
+    log_bytes: BTreeMap<Id, u64>,
 }
 /// Every table is shared until it is changed, so that a transaction copies only what it touches.
 #[derive(Clone, Default)]
@@ -207,6 +208,17 @@ impl Tx for MemoryTx {
             v.order.remove(old);
             v.order.insert(cursor, (*log, seq));
             *old = cursor;
+        }
+        Ok(())
+    }
+
+    async fn log_bytes(&mut self, vault: &Id) -> Result<Vec<(Id, u64)>> {
+        let list = |v: &Arc<Vault>| v.log_bytes.iter().map(|(log, n)| (*log, *n)).collect();
+        Ok(self.data.vaults.get(vault).map(list).unwrap_or_default())
+    }
+    async fn set_log_bytes(&mut self, vault: &Id, log: &Id, bytes: u64) -> Result<()> {
+        if let Some(v) = self.vault(vault) {
+            v.log_bytes.insert(*log, bytes);
         }
         Ok(())
     }

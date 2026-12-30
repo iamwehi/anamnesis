@@ -959,7 +959,7 @@ fn an_app_gets_what_the_user_chooses_and_no_more() {
     run.sees("It calls itself “Pill box”");
     run.sees("Nobody has checked this name");
     run.snap("connect-app");
-    run.click("Notes and files");
+    run.click("Notes, and the names of files");
     run.click("Also what was written before");
     run.click("Connect to Ann Example");
     run.sees("Pill box");

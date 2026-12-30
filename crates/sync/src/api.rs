@@ -37,6 +37,8 @@ pub struct Page {
     /// The newest position in the vault log.
     pub seq: u64,
     pub more: bool,
+    /// How much of the room for entries is used, in percent. An older server does not say.
+    pub used: u64,
     pub entries: Vec<(u64, Entry)>,
 }
 
@@ -259,6 +261,7 @@ impl<'a> Api<'a> {
             cursor: v.need("cursor")?.as_u64()?,
             seq: v.need("seq")?.as_u64()?,
             more: v.need("more")?.as_bool().ok_or(Error::Malformed)?,
+            used: v.get("used").map_or(Ok(0), Read::as_u64)?,
             entries: v.need("entries")?.as_list()?.iter().map(one).collect::<Result<_>>()?,
         })
     }

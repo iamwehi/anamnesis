@@ -373,10 +373,10 @@ If the clock is wrong by more than five minutes, the answer is 401 `clock` with 
 | `DELETE /v1/vaults/{vault}` | | |
 | `GET /v1/vaults/{vault}/log?from=SEQ` | | list of admin entries |
 | `POST /v1/vaults/{vault}/log` | `{seq: of the first entry, entries, cursor: the newest known}` | |
-| `GET /v1/vaults/{vault}/entries?after=CURSOR` | | `{cursor, seq, more, entries: [[cursor, entry]]}` |
-| `POST /v1/vaults/{vault}/entries` | `{seq: newest known of the vault log, entries: [entry]}`, up to 100 | `{cursor}` |
+| `GET /v1/vaults/{vault}/entries?after=CURSOR` | | `{cursor, seq, more, used, entries: [[cursor, entry]]}`; `used`: how full the record is for whoever asks, in percent |
+| `POST /v1/vaults/{vault}/entries` | `{seq: newest known of the vault log, entries: [entry]}`, up to 100 | `{cursor}`, or 403 `record_full` |
 | `DELETE /v1/vaults/{vault}/entries/{log}/{seq}/body` | | |
-| `PUT`, `GET`, `DELETE /v1/vaults/{vault}/blobs/{id}` | the blob itself | the blob itself |
+| `PUT`, `GET`, `DELETE /v1/vaults/{vault}/blobs/{id}` | the blob itself | the blob itself; for apps 403 `not_for_apps` |
 | `PUT /v1/devices/push` | `{platform: "apns" / "apns-sandbox" / "fcm" / "none", token}` | |
 | `POST /v1/timers` | `{vault, timers: [{id, fire, cancel_hash, accounts}], cursor?}` | |
 | `DELETE /v1/timers/{id}` | `{cancel}` | |

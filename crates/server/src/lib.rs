@@ -45,6 +45,10 @@ pub const MAX_WRITTEN_BY_OWNER: u64 = 64 << 20;
 pub const LOG_PAGE: u64 = 4 << 20;
 pub const MAX_ACCOUNT_LOG: u64 = 10_000;
 pub const MAX_BLOB_BYTES: u64 = 5_000_000_000;
+/// All entries of one record together, and those of one member or app that is not an owner. Otherwise one of them could
+/// use up the room of the others.
+pub const MAX_RECORD_BYTES: u64 = 1 << 30;
+pub const MAX_MEMBER_BYTES: u64 = 100 << 20;
 pub const PAGE: u64 = 500;
 pub const BATCH: usize = 100;
 /// A 25 MB file after padding and encryption.
@@ -58,6 +62,9 @@ pub struct Config {
     pub requests_per_minute: u32,
     /// For requests without an account: creating one, signing in, pairing.
     pub anonymous_per_minute: u32,
+    /// See `MAX_RECORD_BYTES` and `MAX_MEMBER_BYTES`. Tests use less.
+    pub record_bytes: u64,
+    pub member_bytes: u64,
     pub relying_party: RelyingParty,
     /// `None`: this server has no AI service.
     pub ai: Option<ai::Settings>,
@@ -68,6 +75,8 @@ impl Default for Config {
             clock: Box::new(|| jiff::Timestamp::now().as_second().try_into().unwrap_or(0)),
             requests_per_minute: 120,
             anonymous_per_minute: 30,
+            record_bytes: MAX_RECORD_BYTES,
+            member_bytes: MAX_MEMBER_BYTES,
             relying_party: RelyingParty::localhost(),
             ai: None,
         }

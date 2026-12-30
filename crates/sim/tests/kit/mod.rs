@@ -34,12 +34,18 @@ pub struct Local<S> {
 }
 impl<S: Storage> Local<S> {
     pub fn new(runtime: tokio::runtime::Runtime, storage: S, per_minute: u32) -> Self {
+        Self::with_room(runtime, storage, per_minute, (hl_server::MAX_RECORD_BYTES, hl_server::MAX_MEMBER_BYTES))
+    }
+    /// `room`: how much a record holds, and how much of it one member can use who is not an owner.
+    pub fn with_room(runtime: tokio::runtime::Runtime, storage: S, per_minute: u32, room: (u64, u64)) -> Self {
         let clock = Arc::new(AtomicU64::new(START));
         let now = clock.clone();
         let config = Config {
             clock: Box::new(move || now.load(Relaxed)),
             requests_per_minute: per_minute,
             anonymous_per_minute: per_minute,
+            record_bytes: room.0,
+            member_bytes: room.1,
             ..Config::default()
         };
         let (push, blobs) = (Arc::new(LocalSink::default()), Arc::new(object_store::memory::InMemory::new()));

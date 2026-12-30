@@ -110,6 +110,9 @@ impl crate::model::Model {
 pub fn attachment(core: &Mutex<Core>, transport: &dyn Transport, person: &Id, id: &Id) -> Result<Vec<u8>> {
     let a = {
         let mut core = lock(core);
+        if core.m.is_app {
+            return Err(Error::Refused("an app cannot open files"));
+        }
         if let Some(data) = core.attachment(person, id)? {
             return Ok(data);
         }

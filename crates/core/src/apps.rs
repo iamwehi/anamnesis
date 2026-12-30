@@ -38,7 +38,7 @@ pub fn collection_title(name: &str) -> &str {
         "symptoms" => "Symptoms, measurements and how days were",
         "care" => "Appointments, visits, diagnoses, tests and vaccinations",
         "background" => "Allergies, implants, family history, lifestyle and personal details",
-        "notes" => "Notes and files",
+        "notes" => "Notes, and the names of files",
         "private" => "Private entries, such as cycle and pregnancy",
         other => other,
     }

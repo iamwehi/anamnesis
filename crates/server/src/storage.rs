@@ -124,6 +124,9 @@ pub trait Tx: Send + 'static {
         fn add_entry(vault: &Id, log: &Id, seq: u64, cursor: u64, entry: &Entry) -> ();
         /// Removes the body and gives the entry a new cursor, so that other devices hear of it.
         fn delete_body(vault: &Id, log: &Id, seq: u64, cursor: u64) -> ();
+        /// How much the entries of every log take. Whoever adds or deletes something counts it.
+        fn log_bytes(vault: &Id) -> Vec<(Id, u64)>;
+        fn set_log_bytes(vault: &Id, log: &Id, bytes: u64) -> ();
 
         fn blob(vault: &Id, id: &Id) -> Option<BlobRow>;
         /// Names in the object store.

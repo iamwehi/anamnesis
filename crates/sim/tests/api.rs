@@ -17,6 +17,7 @@ use serde_json::json;
 fn in_memory() {
     all(|| Local::new(runtime(), Memory::default(), 100_000));
     rate_limits(&Local::new(runtime(), Memory::default(), 10));
+    room(&Local::with_room(runtime(), Memory::default(), 100_000, ROOM));
 }
 
 #[test]
@@ -32,6 +33,71 @@ fn in_postgres() {
     // Starting twice on one database is fine.
     let storage = r.block_on(cluster.connect());
     rate_limits(&Local::new(r, storage, 10));
+
+    let r = runtime();
+    let storage = r.block_on(cluster.connect());
+    room(&Local::with_room(r, storage, 100_000, ROOM));
+    // A database from before there was a limit: the first start counts what is there.
+    let r = runtime();
+    r.block_on(async {
+        let (db, connection) = tokio_postgres::connect(&cluster.url(), tokio_postgres::NoTls).await.unwrap();
+        tokio::spawn(connection);
+        let sql = "select vault, log, bytes from log_bytes where bytes > 0 order by 1, 2";
+        let read = async || {
+            let rows = db.query(sql, &[]).await.unwrap();
+            rows.iter().map(|r| (r.get(0), r.get(1), r.get(2))).collect::<Vec<(Vec<u8>, Vec<u8>, i64)>>()
+        };
+        let counted = read().await;
+        assert!(counted.len() > 3, "{}", counted.len());
+        db.batch_execute("drop table log_bytes").await.unwrap();
+        cluster.connect().await;
+        assert_eq!(read().await, counted);
+        cluster.connect().await;
+        assert_eq!(read().await, counted);
+    });
+}
+
+const ROOM: (u64, u64) = (60_000, 20_000);
+/// Nobody can fill the server, and nobody but an owner the whole record.
+fn room<S: Storage>(l: &Local<S>) {
+    let (mut a, mut eve) = (Raw::joined(l, &l.clock), Raw::joined(l, &l.clock));
+    let (v, log) = a.vault();
+    a.invite(&v, &eve.account, Role::Logger);
+    let hers = eve.open_log(&v);
+    // Writes until the server refuses, and returns what it took.
+    let fill = |who: &mut Raw, log: Id, sent: &mut Vec<hl_crypto::entry::Entry>, text: &str| {
+        let from = sent.len();
+        loop {
+            let e = who.seal(&v, log, sent, "NoteAdded", json!({"text": text})).1;
+            match why(who.send(&v, std::slice::from_ref(&e))) {
+                (200, _) => sent.push(e),
+                refused => break assert_eq!(refused, (403, "record_full".into())),
+            }
+            assert!(sent.len() < 500, "no limit");
+        }
+        let size = |e: &hl_crypto::entry::Entry| e.header.len() + 64 + e.body.as_ref().unwrap().len();
+        sent[from..].iter().map(size).sum::<usize>()
+    };
+    let long = "x".repeat(5000);
+    let (mut of_eve, mut of_ann) = (vec![], vec![]);
+    let first = fill(&mut eve, hers, &mut of_eve, &long);
+    assert!((10_000..=20_000).contains(&first), "{first}");
+    assert!(eve.api().entries(&v, 0).unwrap().used >= 80);
+    assert!(a.api().entries(&v, 0).unwrap().used < 40);
+    // There is still room for a dose, but not for any number.
+    let small = fill(&mut eve, hers, &mut of_eve, "x");
+    assert!((19_000..=22_000).contains(&(first + small)), "{first} {small}");
+    // The owner has what is left.
+    let owner = fill(&mut a, log, &mut of_ann, &long);
+    assert!((50_000..=60_000).contains(&(first + small + owner)), "{owner}");
+    // What was refused left nothing behind, and an entry sent twice counts once.
+    a.send(&v, &of_ann[..1]).unwrap();
+    let (_, next) = a.seal(&v, log, &of_ann, "NoteAdded", json!({"text": long}));
+    assert_eq!(why(a.send(&v, std::slice::from_ref(&next))).0, 403);
+    // Without the content of another one there is room again.
+    a.api().delete_body(&v, &log, 0).unwrap();
+    a.api().delete_body(&v, &log, 0).unwrap();
+    a.send(&v, &[next]).unwrap();
 }
 
 fn all<S: Storage>(new: impl Fn() -> Local<S>) {
@@ -272,6 +338,34 @@ fn blobs<S: Storage>(l: &Local<S>) {
     assert_eq!(b.api().blob(&v, &id).unwrap(), b"sealed");
     assert_eq!(why(b.api().put_blob(&v, &[5; 16], b"x")), (403, "read_only".into()));
     assert_eq!(why(b.api().delete_blob(&v, &id)), (403, "not_your_blob".into()));
+
+    // An app may read the notes, which name the file and hold its key, but it does not get the file.
+    let app = keys::unlocker(&Secret::new([7; 32]));
+    let grant = Grant {
+        sign_pk: app.sign.public(),
+        kem_pk: app.kem.public(),
+        collections: ["notes".to_owned()].into(),
+        write: true,
+        history: true,
+    };
+    let vault = a.see(&v);
+    let e = grant_app(&vault, &a.epochs(&vault), grant, &a.keys().sign, &mut a.rng).unwrap();
+    a.append(&v, &vault, e).unwrap();
+    let clock = l.clock.clone();
+    let count = std::sync::atomic::AtomicU64::new(0);
+    let stamp = move || {
+        let mut nonce = [3; 16];
+        nonce[..8].copy_from_slice(&count.fetch_add(1, std::sync::atomic::Ordering::Relaxed).to_be_bytes());
+        Ok((clock.load(std::sync::atomic::Ordering::Relaxed), nonce))
+    };
+    let app_id = hl_crypto::hash::app_id(&app.sign.public(), &app.kem.public());
+    let app = hl_sync::Api::new(l, app_id, app.sign, &stamp);
+    app.entries(&v, 0).unwrap();
+    let no = (403, "not_for_apps".to_owned());
+    assert_eq!(why(app.blob(&v, &id)), no);
+    assert_eq!(why(app.put_blob(&v, &[6; 16], b"x")), no);
+    assert_eq!(why(app.delete_blob(&v, &id)), no);
+    assert_eq!(b.api().blob(&v, &id).unwrap(), b"sealed");
 
     // An object without a row goes with the next sweep, once it is old enough.
     let orphan = object_store::path::Path::from(format!("{}/{}/{}", hex::encode(v), "0".repeat(32), "0".repeat(32)));

@@ -90,7 +90,8 @@ One line for each place where `ARCHITECTURE.md` left a choice. The option that i
 - Account and vault logs are sent in parts of about 4 MiB, and the client asks for the rest.
 - An answer that nobody takes is given up after 20 seconds, or below 1 KiB a second. Files are passed on as they are read and are never held in memory as a whole.
 - A request signed with the key of a passkey needs a ticket on every route, and reaches nothing but adding a device.
-- There is no limit yet for all entries of one record together. It needs a decision about how much a free record may hold.
+- All entries of one record can take 1 GiB on the server, and those of one member or app that is not an owner 100 MiB. Small entries, such as doses and deletions, get a tenth more. From 80 percent on the client warns. What does not fit stays on the device, and the client says that nobody else sees it. Only clearing chats makes room: other deleted entries keep their content on the server.
+- The warning about room does not make a client download everything again, as other problems do: such a record is large.
 - Signed requests that are refused are counted by address. Devices that are known are not held up by a neighbour.
 - Every upload of a blob gets its own name in the object store, so two uploads at once cannot replace each other.
 - Requests that stand in each other's way in the database are answered with 409 `busy`; the client looks again.
@@ -260,7 +261,7 @@ One line for each place where `ARCHITECTURE.md` left a choice. The option that i
 - Nobody checks the name of an app, and every client says so. Names lose invisible characters and those that turn the direction of the text.
 - The name and the end of the access are written into the record (`AccessLogged` with `tool` "connect") before the access is given. So every device of an owner or editor can end it on time, and there is no access without an end. `grant_app` has no field for either.
 - "From now on" changes the key of the record first, so the app cannot open what was written before.
-- An app never gets `chat` or `audit`, and no attached files. It cannot resolve conflicts or change what others wrote.
+- An app never gets `chat` or `audit`, and no attached files. The server refuses them. An app that may read notes sees the names of files and also has their keys, so only the server stands in between; the permission is called "Notes, and the names of files". A collection for files would need a change of the format. It cannot resolve conflicts or change what others wrote.
 - An app whose access ended can still read the vault log up to that point, and what it has already downloaded. Its makers may have kept that; the page says that they can see what it reads.
 - If an entry uses a key that no member knows, the client warns that data may be held back.
 - The SDK is a crate of its own (`hl-sdk`) with few calls, and gives no access to accounts, sharing or keys. Its examples and `tools/gocheck` run in CI.

@@ -126,11 +126,12 @@ impl<S: Storage> Server<S> {
     async fn blob_in(&self, tx: &mut S::Tx, r: &Request, vault: Id, id: Id) -> Result<Next> {
         let who = self.who(tx, r).await?;
         let (_, role) = self.vault_for(tx, &who, &vault).await?;
+        // An app that may read notes has the keys of the files as well, but nobody was asked about the files.
+        let Who::Account(account) = &who else { return Err(Failure::new(403, "not_for_apps")) };
         let stored = tx.blob(&vault, &id).await?;
         match r.method.as_str() {
             "GET" => stored.map(|b| Next::Get(b.object)).ok_or(Failure::not_found()),
             "PUT" => {
-                let Who::Account(account) = &who else { return Err(Failure::new(403, "not_for_apps")) };
                 if role == Some(Role::Viewer) {
                     return Err(Failure::new(403, "read_only"));
                 }
@@ -150,7 +151,7 @@ impl<S: Storage> Server<S> {
             }
             "DELETE" => {
                 let Some(b) = stored else { return Ok(Next::Done) };
-                if b.account != who.id() && !matches!(role, Some(Role::Owner | Role::Editor)) {
+                if b.account != account.id && !matches!(role, Some(Role::Owner | Role::Editor)) {
                     return Err(Failure::new(403, "not_your_blob"));
                 }
                 tx.delete_blob(&vault, &id).await?;

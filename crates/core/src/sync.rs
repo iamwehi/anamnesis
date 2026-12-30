@@ -48,6 +48,14 @@ pub enum Problem {
     /// It stays on this device.
     #[error("An entry made here is too long to be sent now; write it again in two parts")]
     TooLong,
+    /// They stay on this device, and go out when there is room again.
+    #[error(
+        "There is no more room on the server for new entries in this record; they are only on this device, and nobody \
+         else sees them. Clearing old chats makes room"
+    )]
+    Full,
+    #[error("The room on the server for entries in this record is almost used up")]
+    AlmostFull,
     #[error("This record changes too often right now; sync again")]
     Busy,
     /// A member sealed something useless. New entries wait, because the older keys may be known to people who left.
@@ -59,6 +67,11 @@ impl Problem {
     /// The server does not do what it should. The others are for the user to solve.
     pub fn is_serious(self) -> bool {
         matches!(self, Self::HoldingBack | Self::OtherHistory | Self::Invalid | Self::NotAvailable)
+    }
+    /// Whether this remembered text speaks of anything but room. Only then everything is downloaded again: a record
+    /// that is almost full is large.
+    fn is_doubt(text: &str) -> bool {
+        text.lines().any(|l| l != Self::Full.to_string() && l != Self::AlmostFull.to_string())
     }
 }
 
@@ -77,6 +90,8 @@ pub struct SyncReport {
     pub failed: Vec<(String, String)>,
 }
 
+/// Percent of the room on the server from which on the user is warned.
+const ALMOST: u64 = 80;
 /// Under this ID the problems of the account itself are stored.
 const ACCOUNT: Id = [0; 16];
 pub(crate) const SENT_ACCOUNT: &str = "sent/account";
@@ -302,7 +317,9 @@ pub fn sync(core: &Mutex<Core>, transport: &dyn Transport) -> Result<SyncReport>
             report.ended.push(id_hex(&id));
         }
         report.claims.extend(run.claims.iter().map(|a| (id_hex(&id), hex::encode(a))));
-        s.settle(&mut report, id, &run.problems | &run.warnings)?;
+        let mut found = &run.problems | &run.warnings;
+        found.extend(run.room);
+        s.settle(&mut report, id, found)?;
     }
     s.send_files(&mut report, synced)?;
     Ok(report)
@@ -324,6 +341,8 @@ struct Run {
     /// These are reported, and the work goes on. Otherwise one member could stop the others by claiming things.
     warnings: BTreeSet<Problem>,
     claims: BTreeSet<Hash>,
+    /// `Full` or `AlmostFull`. Neither says anything about what we know.
+    room: Option<Problem>,
     sent: usize,
     received: usize,
     /// Where the last admin entry was sent to, and how often in a row it was the same place. Accepted or not, there is
@@ -333,7 +352,7 @@ struct Run {
 impl Run {
     fn new(id: Id) -> Self {
         let (problems, warnings, claims) = Default::default();
-        Self { id, problems, warnings, claims, sent: 0, received: 0, tried: None }
+        Self { id, problems, warnings, claims, room: None, sent: 0, received: 0, tried: None }
     }
     fn clear(&mut self) {
         self.problems.clear();
@@ -641,7 +660,8 @@ impl<'a> Session<'a> {
         let id = run.id;
         let mut full = {
             let core = self.lock();
-            core.m.problems.contains_key(&id) || core.m.vaults.get(&id).is_some_and(|p| p.read.is_damaged())
+            core.m.problems.get(&id).is_some_and(|t| Problem::is_doubt(t))
+                || core.m.vaults.get(&id).is_some_and(|p| p.read.is_damaged())
         };
         let mut behind = None;
         for _ in 0..8 {
@@ -797,6 +817,7 @@ impl<'a> Session<'a> {
                 run.problems.insert(Problem::Invalid);
                 return Ok(Some(out));
             }
+            run.room = (page.used >= ALMOST).then_some(Problem::AlmostFull);
             if page.seq < head || page.cursor < after {
                 run.problems.insert(Problem::HoldingBack);
                 return Ok(Some(out));
@@ -1048,6 +1069,8 @@ impl<'a> Session<'a> {
         if wait {
             return Ok(if run.problems.is_empty() { Next::Again } else { Next::Done });
         }
+        // How many at once, and whether deleting has already been tried to make room.
+        let (mut most, mut erased) = (100, false);
         loop {
             let (seq, batch) = self.lock().change(|m, tx| {
                 let p = m.person(&id)?;
@@ -1059,7 +1082,7 @@ impl<'a> Session<'a> {
                 let current = |e: &StoredEntry| {
                     p.log != Some(e.log) || Header::decode(&e.entry.header).is_ok_and(|h| p.ring.is_current(&h.key_id))
                 };
-                let list: Vec<StoredEntry> = tx.unsent(&id)?.into_iter().filter(ours).take(100).collect();
+                let list: Vec<StoredEntry> = tx.unsent(&id)?.into_iter().filter(ours).take(most).collect();
                 let stale = list.iter().any(|e| !current(e));
                 Ok((p.vault.head().seq, if stale { None } else { Some(list) }))
             })?;
@@ -1071,6 +1094,19 @@ impl<'a> Session<'a> {
             let entries: Vec<Entry> = batch.iter().map(|e| e.entry.clone()).collect();
             match self.api.add_entries(&id, seq, &entries) {
                 Ok(()) => {}
+                Err(e) if e.code() == "record_full" => {
+                    // What was deleted here makes room, and perhaps not all of them are too much.
+                    if !erased {
+                        erased = true;
+                        self.erase(&id)?;
+                    } else if batch.len() > 1 {
+                        most = batch.len() / 2;
+                    } else {
+                        run.room = Some(Problem::Full);
+                        break;
+                    }
+                    continue;
+                }
                 Err(e) if e.is_conflict() || matches!(e.code(), "no_such_log" | "not_your_log") => {
                     return Ok(again);
                 }
@@ -1161,6 +1197,12 @@ impl<'a> Session<'a> {
         let prefix = format!("erase/{}/", id_hex(id));
         // On a line of its own: in the head of the loop, the lock would be held all the way through.
         let list = self.lock().db.read(|tx| tx.metas(&prefix))?;
+        let waiting: BTreeSet<(Id, u64)> = {
+            let core = &mut *self.lock();
+            let p = core.m.person(id)?;
+            let ours = |e: &StoredEntry| p.vault.logs.get(&e.log).is_some_and(|l| l.accepts(e.seq));
+            core.db.read(|tx| tx.unsent(id))?.iter().filter(|e| ours(e)).map(|e| (e.log, e.seq)).collect()
+        };
         for (name, _) in list {
             let event = name.strip_prefix(&prefix).and_then(hl_schema::parse_id);
             let places = {
@@ -1170,6 +1212,10 @@ impl<'a> Session<'a> {
             };
             // Still held back by a role that does not allow it.
             let Some(places) = places else { continue };
+            // Without its content it could not be sent any more, nor anything after it.
+            if places.iter().any(|at| waiting.contains(at)) {
+                continue;
+            }
             for (log, seq) in &places {
                 match self.api.delete_body(id, log, *seq) {
                     // Not there any more, or not ours to delete now.

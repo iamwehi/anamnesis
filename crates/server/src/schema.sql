@@ -51,6 +51,17 @@ create table if not exists entries (
     primary key (vault, log, seq)
 );
 create unique index if not exists entries_cursor on entries (vault, cursor);
+-- How much the entries of each log take, for the limits. Adding it up every time would be slow.
+create table if not exists log_bytes (
+    vault bytea not null references vaults on delete cascade,
+    log bytea not null,
+    bytes bigint not null,
+    primary key (vault, log)
+);
+-- Once, for entries that are older than this table.
+insert into log_bytes (vault, log, bytes)
+    select vault, log, sum(length(header) + length(signature) + coalesce(length(body), 0)) from entries
+    where not exists (select 1 from log_bytes) group by vault, log;
 create table if not exists blobs (
     vault bytea not null references vaults on delete cascade,
     id bytea not null,

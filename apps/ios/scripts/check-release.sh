@@ -10,7 +10,7 @@ has() { # app, text
   [[ "$count" =~ ^[0-9]+$ ]] || { echo "Could not read $1" >&2; exit 2; }
   (( count > 0 ))
 }
-passkey="anamnesis-debug-passkey"; demo="Example assistant"
+passkey="anamnesis-debug-passkey"; demo="anamnesis-demo-content"
 has "$2" "$passkey" || { echo "The debug build has no debug passkey: the check does not work." >&2; exit 2; }
 has "$3" "$demo" || { echo "The demo build has no demo data: the check does not work." >&2; exit 2; }
 for text in "$passkey" "$demo"; do

@@ -1,0 +1,24 @@
+[package]
+name = "pain-diary"
+description = "A sample third-party app: a pain diary in the terminal"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+clap.workspace = true
+hl-sdk.workspace = true
+jiff.workspace = true
+qrcode.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+hl-mobile.workspace = true
+hl-server.workspace = true
+object_store.workspace = true
+tempfile.workspace = true
+tokio.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,18 @@
+[package]
+name = "hl-account"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[features]
+default = ["keys"]
+keys = ["hl-crypto/keys"]
+
+[dependencies]
+hl-crypto.workspace = true
+hl-schema.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

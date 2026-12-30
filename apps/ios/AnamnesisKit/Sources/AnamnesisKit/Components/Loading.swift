@@ -5,14 +5,14 @@ import SwiftUI
 struct Loaded<Value: Sendable, Content: View>: View {
     @Environment(AppModel.self) private var model
     private let key: String
-    private let load: @Sendable (any HealthCore) async throws -> Value
+    private let load: @Sendable (Health) throws -> Value
     private let content: (Value) -> Content
     @State private var value: Value?
     @State private var problem: Problem?
     @State private var attempt = 0
 
     /// `key` names anything besides the records that the result depends on.
-    init(_ key: String = "", load: @escaping @Sendable (any HealthCore) async throws -> Value, @ViewBuilder content: @escaping (Value) -> Content) {
+    init(_ key: String = "", load: @escaping @Sendable (Health) throws -> Value, @ViewBuilder content: @escaping (Value) -> Content) {
         self.key = key
         self.load = load
         self.content = content
@@ -42,7 +42,7 @@ struct Loaded<Value: Sendable, Content: View>: View {
         }
         .task(id: Trigger(key: key, revision: model.revision, attempt: attempt)) {
             do {
-                let result = try await load(model.core)
+                let result = try await model.load(load)
                 guard !Task.isCancelled else { return }
                 value = result
                 problem = nil

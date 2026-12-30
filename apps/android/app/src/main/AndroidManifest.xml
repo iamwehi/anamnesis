@@ -4,18 +4,13 @@
     <!-- INTERNET is declared only by the real flavour, for the Rust core. -->
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
-    <!-- Asked for only when the person adds reminders or turns the calendar on. -->
-    <uses-permission android:name="android.permission.READ_CALENDAR" />
-    <uses-permission android:name="android.permission.WRITE_CALENDAR" />
-    <!-- To see whether a calendar app is there and can ring. -->
-    <queries>
-        <intent>
-            <action android:name="android.intent.action.MAIN" />
-            <category android:name="android.intent.category.APP_CALENDAR" />
-        </intent>
-    </queries>
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Off until the user allows it. Without it, reminders can come some minutes late, and the app says so. -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-feature android:name="android.hardware.camera.any" android:required="false" />
 
+    <!-- The activity handles every change of the screen itself, so nothing that is being typed is written to a saved state. -->
     <application
         android:name=".AnamnesisApp"
         android:allowBackup="false"
@@ -24,13 +19,13 @@
         android:enableOnBackInvokedCallback="true"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
-        android:localeConfig="@xml/locales"
         android:supportsRtl="true"
         android:theme="@style/Theme.Anamnesis"
         tools:targetApi="37">
 
         <activity
             android:name=".MainActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode|density|fontScale|locale|layoutDirection"
             android:exported="true"
             android:launchMode="singleTask"
             android:windowSoftInputMode="adjustResize">
@@ -38,18 +33,27 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="anamnesis" android:host="connect" />
+            </intent-filter>
         </activity>
 
-        <!-- Reminders follow the clock on the wall. -->
-        <receiver android:name=".KeepUpReceiver" android:exported="false">
+        <receiver android:name=".system.ReminderReceiver" android:exported="false" />
+        <receiver android:name=".system.KeepUpReceiver" android:exported="false">
             <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
                 <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" />
             </intent-filter>
         </receiver>
-        <receiver android:name=".widgets.MainWidgetReceiver" android:exported="false" android:label="@string/app_name">
+        <receiver android:name=".system.CardWidgetReceiver" android:exported="false" android:label="@string/card_name">
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
-            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget" />
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/card_widget" />
         </receiver>
     </application>
 </manifest>

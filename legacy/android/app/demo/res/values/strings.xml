@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Anamnesis Demo</string>
+    <string name="demo_passkey_title">Your phone asks here</string>
+    <string name="demo_passkey_create">In the real app, your phone now asks for your fingerprint, face or PIN, and saves a passkey.</string>
+    <string name="demo_passkey_use">In the real app, your phone now asks for your fingerprint, face or PIN.</string>
+    <string name="demo_passkey_yes">OK</string>
+    <string name="demo_passkey_other">Use another phone</string>
+</resources>

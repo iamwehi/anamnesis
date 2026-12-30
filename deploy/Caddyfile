@@ -2,10 +2,10 @@
 	# Caddy gets and renews the certificate, and by default replaces X-Forwarded-For from outside.
 	# No access log: it would hold addresses and paths.
 	request_body {
-		max_size 80MB
+		max_size 40MB
 	}
 	reverse_proxy server:8080 {
-		# Send streamed AI answers on at once.
+		# Send answers of the AI on at once.
 		flush_interval -1
 	}
 }

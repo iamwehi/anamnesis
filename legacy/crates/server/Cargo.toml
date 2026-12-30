@@ -1,0 +1,56 @@
+[package]
+name = "anamnesis-server"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+default = []
+# Test helpers for this crate and for others' end-to-end tests. Does not compile in release builds.
+test-support = ["dep:p256", "dep:postgresql_embedded", "dep:tempfile"]
+
+[dependencies]
+anamnesis-crypto.workspace = true
+anamnesis-protocol.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["net", "signal", "io-util"] }
+axum = { version = "0.8", default-features = false, features = ["http1", "http2", "json", "matched-path", "query", "tokio"] }
+base64 = "0.23"
+futures-util = { version = "0.3", default-features = false }
+hex = "0.4"
+object_store = { version = "0.14", features = ["aws", "fs"] }
+rand = "0.10"
+reqwest = { version = "0.13", default-features = false, features = ["http2", "rustls", "stream", "system-proxy"] }
+# The version that webauthn-rs reads attestation objects with.
+serde_cbor_2 = "0.13"
+sha2 = "0.11"
+# Not the features json, macros or migrate of `sqlx` itself: they make Cargo resolve its SQLite driver,
+# which conflicts with the client's. The two crates below provide json and migrate.
+sqlx = { version = "0.9", default-features = false, features = ["derive", "postgres", "runtime-tokio", "tls-rustls-aws-lc-rs"] }
+sqlx-core = { version = "0.9", default-features = false, features = ["json", "migrate"] }
+sqlx-postgres = { version = "0.9", default-features = false, features = ["json", "migrate"] }
+subtle = "2"
+tower-http = { version = "0.7", features = ["catch-panic"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
+url = "2"
+uuid = { version = "1", features = ["v4"] }
+webauthn-rs = { version = "0.6", default-features = false, features = ["conditional-ui", "danger-allow-state-serialisation"] }
+
+p256 = { version = "0.14", features = ["ecdsa", "getrandom"], optional = true }
+postgresql_embedded = { version = "0.22", default-features = false, features = ["theseus", "tls-rustls-aws-lc-rs", "tokio"], optional = true }
+tempfile = { version = "3", optional = true }
+
+[dev-dependencies]
+# Turns on `test-support` for this crate's own tests only.
+anamnesis-server = { path = ".", features = ["test-support"] }
+reqwest = { version = "0.13", default-features = false, features = ["json", "stream"] }
+tempfile = "3"
+futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
+uuid = { version = "1", features = ["v4"] }

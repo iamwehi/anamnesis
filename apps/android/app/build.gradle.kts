@@ -6,13 +6,13 @@ import org.gradle.process.ExecOperations
 plugins {
     alias(libs.plugins.android)
     alias(libs.plugins.compose)
+    alias(libs.plugins.serialization)
 }
 
 /** Builds the core for this computer and generates the Kotlin bindings from it. */
 @CacheableTask
 abstract class GenerateBindings @Inject constructor(private val exec: ExecOperations) : DefaultTask() {
     @get:InputFiles @get:PathSensitive(PathSensitivity.RELATIVE) abstract val rustSources: ConfigurableFileCollection
-    @get:InputFile @get:PathSensitive(PathSensitivity.NONE) abstract val config: RegularFileProperty
     @get:Internal abstract val rustRoot: DirectoryProperty
     @get:Internal abstract val targetDir: DirectoryProperty
     @get:OutputDirectory abstract val outputDir: DirectoryProperty
@@ -23,16 +23,16 @@ abstract class GenerateBindings @Inject constructor(private val exec: ExecOperat
         fun cargo(vararg arguments: String) = exec.exec {
             workingDir = rustRoot.get().asFile
             environment("CARGO_TARGET_DIR", target.path)
-            environment("CARGO_BUILD_JOBS", "2")
+            environment("CARGO_BUILD_JOBS", maxOf(2, Runtime.getRuntime().availableProcessors() / 2).toString())
             environment("CARGO_INCREMENTAL", "0")
             commandLine("cargo", "gc", *arguments)
         }
-        cargo("build", "-p", "anamnesis-ffi")
-        val library = System.mapLibraryName("anamnesis_ffi")
+        cargo("build", "-p", "hl-mobile")
+        val library = System.mapLibraryName("hl_mobile")
         cargo(
-            "run", "-p", "anamnesis-ffi", "--features", "bindgen", "--bin", "uniffi-bindgen", "--",
+            "run", "-p", "hl-mobile", "--features", "bindgen", "--bin", "uniffi-bindgen", "--",
             "generate", "--library", target.resolve("debug/$library").path, "--language", "kotlin", "--no-format",
-            "--config", config.get().asFile.path, "--out-dir", outputDir.get().asFile.path,
+            "--out-dir", outputDir.get().asFile.path,
         )
     }
 }
@@ -53,13 +53,13 @@ abstract class BuildRustLibraries @Inject constructor(private val exec: ExecOper
         exec.exec {
             workingDir = rustRoot.get().asFile
             environment("CARGO_TARGET_DIR", targetDir.get().asFile.path)
-            environment("CARGO_BUILD_JOBS", "2")
+            environment("CARGO_BUILD_JOBS", maxOf(2, Runtime.getRuntime().availableProcessors() / 2).toString())
             environment("CARGO_INCREMENTAL", "0")
             environment("ANDROID_NDK_HOME", ndk.get().asFile.path)
             commandLine(
                 listOf("cargo", "gc", "ndk") + abis.get().flatMap { listOf("-t", it) } +
                     listOf("-P", minSdk.get().toString(), "-o", outputDir.get().asFile.path) +
-                    listOf("build", "--release", "-p", "anamnesis-ffi"),
+                    listOf("build", "--release", "-p", "hl-mobile"),
             )
         }
     }
@@ -91,10 +91,16 @@ val oldestAndroid = 29
 /** Set `-Panamnesis.abis=arm64-v8a` to save time and disk while developing. */
 val rustAbis = providers.gradleProperty("anamnesis.abis").map { it.split(",") }.getOrElse(listOf("arm64-v8a", "x86_64"))
 val rust: File = providers.gradleProperty("anamnesis.rustRoot").orNull?.let(::file) ?: rootDir.resolve("../..").canonicalFile
-val cargoTarget: File = providers.gradleProperty("anamnesis.cargoTargetDir").orNull?.let(::file) ?: rust.resolve("target-android")
+val cargoTarget: File = providers.gradleProperty("anamnesis.cargoTargetDir").orNull?.let(::file) ?: rootDir.resolve("../../target-android").canonicalFile
 /** Where the bindings are made on this computer. It may be shared with other Rust work. */
 val hostTarget: File = providers.gradleProperty("anamnesis.hostTargetDir").orNull?.let(::file) ?: cargoTarget
-val rustInputs = fileTree(rust) { include("Cargo.toml", "Cargo.lock", "crates/**/*.rs", "crates/**/*.toml", "crates/**/*.json") }
+val rustInputs = fileTree(rust) { include("Cargo.toml", "Cargo.lock", "crates/**/*.rs", "crates/**/*.toml", "crates/**/*.json", "crates/**/*.md") }
+
+val generateBindings = tasks.register<GenerateBindings>("generateBindings") {
+    rustSources.from(rustInputs)
+    rustRoot = rust
+    targetDir = hostTarget
+}
 
 android {
     namespace = "app.anamnesis"
@@ -108,6 +114,7 @@ android {
         targetSdk = 37
         versionCode = 1
         versionName = "0.1.0"
+        ndk { abiFilters += rustAbis }
         buildConfigField(
             "String", "DEFAULT_SERVER",
             "\"${providers.gradleProperty("anamnesis.serverUrl").getOrElse("https://anamnesis.powehi.dev")}\"",
@@ -115,10 +122,7 @@ android {
     }
     flavorDimensions += "data"
     productFlavors {
-        create("real") {
-            dimension = "data"
-            ndk { abiFilters += rustAbis }
-        }
+        create("real") { dimension = "data" }
         create("demo") {
             dimension = "data"
             applicationIdSuffix = ".demo"
@@ -136,10 +140,10 @@ android {
         compose = true
         buildConfig = true
     }
-    // The invented data is compiled into the demo app and the tests, never into the real app.
+    // Invented people are compiled into the demo app and the tests, never into the real app.
     sourceSets {
-        getByName("demo").kotlin.directories.add("src/fake/kotlin")
-        getByName("testReal").kotlin.directories.add("src/fake/kotlin")
+        getByName("demo").kotlin.directories.add("src/sample/kotlin")
+        getByName("testReal").kotlin.directories.add("src/sample/kotlin")
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_21
@@ -150,6 +154,9 @@ android {
         all {
             it.maxHeapSize = "1536m"
             it.systemProperty("robolectric.graphicsMode", "NATIVE")
+            // The tests use the real core, built for this computer.
+            it.systemProperty("jna.library.path", hostTarget.resolve("debug").path)
+            it.dependsOn(generateBindings)
             providers.gradleProperty("screenshots").orNull?.let { dir ->
                 it.systemProperty("roborazzi.test.record", "true")
                 it.systemProperty("anamnesis.screenshots", dir)
@@ -164,12 +171,6 @@ android {
     packaging.resources.excludes += listOf("/META-INF/{AL2.0,LGPL2.1}")
 }
 
-val generateBindings = tasks.register<GenerateBindings>("generateBindings") {
-    rustSources.from(rustInputs)
-    config = layout.projectDirectory.file("../bindgen/uniffi.toml")
-    rustRoot = rust
-    targetDir = hostTarget
-}
 val buildRustLibraries = tasks.register<BuildRustLibraries>("buildRustLibraries") {
     rustSources.from(rustInputs)
     abis = rustAbis
@@ -182,8 +183,8 @@ val buildRustLibraries = tasks.register<BuildRustLibraries>("buildRustLibraries"
 val softwarePasskeyChecks = mutableListOf<TaskProvider<CheckSoftwarePasskey>>()
 androidComponents.onVariants { variant ->
     variant.sources.kotlin?.addGeneratedSourceDirectory(generateBindings, GenerateBindings::outputDir)
+    variant.sources.jniLibs?.addGeneratedSourceDirectory(buildRustLibraries, BuildRustLibraries::outputDir)
     if (variant.flavorName == "real") {
-        variant.sources.jniLibs?.addGeneratedSourceDirectory(buildRustLibraries, BuildRustLibraries::outputDir)
         val release = variant.buildType == "release"
         fun checks(what: String, app: Provider<out FileSystemLocation>) = tasks.register<CheckSoftwarePasskey>("checkSoftwarePasskeyIn${what}Real${if (release) "Release" else "Debug"}") {
             apps.from(app)
@@ -229,15 +230,16 @@ dependencies {
     implementation(libs.zxing)
     implementation(libs.coroutines.android)
     implementation(variantOf(libs.jna) { artifactType("aar") })
-    "realImplementation"(libs.credentials)
-    "realImplementation"(libs.credentials.play)
-    "realImplementation"(libs.health.connect)
+    implementation(libs.serialization.json)
+    implementation(libs.credentials)
+    implementation(libs.credentials.play)
     debugImplementation(libs.compose.tooling)
     debugImplementation(libs.compose.test.manifest)
 
     testImplementation(platform(libs.compose.bom))
     testImplementation(libs.compose.test)
     testImplementation(libs.junit.ext)
+    testImplementation(libs.jna) // The native part for this computer.
     testImplementation(libs.work.testing)
     testImplementation(libs.robolectric)
     testImplementation(libs.roborazzi)

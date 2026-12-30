@@ -3,8 +3,8 @@ package app.anamnesis
 import androidx.compose.material3.ColorScheme
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
-import app.anamnesis.ui.kit.Dark
-import app.anamnesis.ui.kit.Light
+import app.anamnesis.ui.Dark
+import app.anamnesis.ui.Light
 import org.junit.Assert.assertTrue
 import org.junit.Test
 

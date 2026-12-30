@@ -1,0 +1,162 @@
+name: CI
+on:
+  # Other branches are checked by their pull request.
+  push:
+    branches: [main]
+  pull_request:
+  # Only `audit`: new advisories appear without any change here.
+  schedule:
+    - cron: "17 5 * * 1"
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: always
+jobs:
+  # Every other job runs only if a file changed that it depends on. The rules are in the script.
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      lint: ${{ steps.changes.outputs.lint }}
+      audit: ${{ steps.changes.outputs.audit }}
+      test: ${{ steps.changes.outputs.test }}
+      simulator: ${{ steps.changes.outputs.simulator }}
+      ios: ${{ steps.changes.outputs.ios }}
+      android: ${{ steps.changes.outputs.android }}
+      formats: ${{ steps.changes.outputs.formats }}
+      sdk: ${{ steps.changes.outputs.sdk }}
+      fuzz: ${{ steps.changes.outputs.fuzz }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      # A pull request is compared as a whole, a push with what was there before it.
+      - id: changes
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" == schedule ]]; then echo audit=true | tee -a "$GITHUB_OUTPUT"; exit; fi
+          if [[ -n "$PR_BASE" ]]; then BASE="$(git merge-base "$PR_BASE" "$HEAD")"; fi
+          .github/scripts/changes.sh "$BASE" "$HEAD" | tee -a "$GITHUB_OUTPUT"
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          BASE: ${{ github.event.before }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+  lint:
+    needs: changes
+    if: needs.changes.outputs.lint == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install 1.100 --profile minimal -c clippy,rustfmt && rustup default 1.100
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - name: The server holds no decryption code
+        run: |
+          set -euo pipefail
+          tree=$(cargo tree --locked -p hl-server -e normal)
+          grep -q hl-account <<< "$tree"
+          if grep -E 'hpke|x-wing|chacha20poly1305' <<< "$tree"; then exit 1; fi
+  audit:
+    needs: changes
+    if: needs.changes.outputs.audit == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo install --locked cargo-audit && cargo audit
+      - name: What .cargo/audit.toml allows is used by the enclave verifier only
+        run: |
+          set -euo pipefail
+          tree=$(cargo tree --locked --workspace -e all --target all --prune tinfoil-verifier --prefix none)
+          grep -q hl-chat <<< "$tree"
+          if grep -E '^(rsa v0\.9\.|crypto-bigint v0\.5\.)' <<< "$tree"; then exit 1; fi
+  test:
+    needs: changes
+    if: needs.changes.outputs.test == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install 1.100 --profile minimal && rustup default 1.100
+      # The tests download PostgreSQL. Without the token, GitHub soon refuses the shared addresses of its runners.
+      - run: cargo test --locked --workspace --no-fail-fast
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+  simulator:
+    needs: changes
+    if: needs.changes.outputs.simulator == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install 1.100 --profile minimal && rustup default 1.100
+      - run: cargo run --locked --release -p hl-sim -- 10000
+      - run: cargo run --locked --release -p hl-sim -- noise 20000
+  ios:
+    needs: changes
+    if: needs.changes.outputs.ios == 'true'
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install 1.100 --profile minimal && rustup default 1.100
+      - uses: leostera/cargo-gc@d7a3f3ee0a58355f3446161ddebbf3750f772c83
+      - run: apps/ios/scripts/build-core.sh --macos --debug
+      - run: apps/ios/scripts/test.sh
+  android:
+    needs: changes
+    if: needs.changes.outputs.android == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 21 }
+      - run: rustup toolchain install 1.100 --profile minimal -t x86_64-linux-android && rustup default 1.100
+      - uses: leostera/cargo-gc@d7a3f3ee0a58355f3446161ddebbf3750f772c83
+      - run: cargo install --locked cargo-ndk
+      - run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.2" "ndk;30.0.16248370" > /dev/null
+      # The last one looks into the finished apps: no passkey for tests may be in the release.
+      - run: ./gradlew testRealDebugUnitTest lintRealDebug assembleDemoDebug checkSoftwarePasskey -Panamnesis.abis=x86_64
+        working-directory: apps/android
+  # A program in another language, written from FORMAT.md, opens what the core sealed, and the reverse.
+  formats:
+    needs: changes
+    if: needs.changes.outputs.formats == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version-file: tools/gocheck/go.mod, cache-dependency-path: tools/gocheck/go.sum }
+      - run: rustup toolchain install 1.100 --profile minimal && rustup default 1.100
+      - uses: leostera/cargo-gc@d7a3f3ee0a58355f3446161ddebbf3750f772c83
+      - run: tools/gocheck/run.sh
+  # Each example connects to a record on a real server, writes, and reads.
+  sdk:
+    needs: changes
+    if: needs.changes.outputs.sdk == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { language: rust, os: ubuntu-latest }
+          - { language: kotlin, os: ubuntu-latest }
+          - { language: swift, os: macos-latest }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - if: matrix.language == 'kotlin'
+        uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 21 }
+      - run: rustup toolchain install 1.100 --profile minimal && rustup default 1.100
+      - uses: leostera/cargo-gc@d7a3f3ee0a58355f3446161ddebbf3750f772c83
+      - run: examples/run.sh ${{ matrix.language }}
+  fuzz:
+    needs: changes
+    if: needs.changes.outputs.fuzz == 'true'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [event, entry, admin, backup, recovery, request, answer, model, mcp, link]
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install nightly --profile minimal && cargo install --locked cargo-fuzz
+      - run: cargo +nightly fuzz run ${{ matrix.target }} -- -max_total_time=60 -len_control=0 -max_len=4096

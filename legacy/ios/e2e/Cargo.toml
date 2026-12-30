@@ -1,0 +1,31 @@
+[package]
+name = "anamnesis-ios-e2e"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "A real server with a first device and an agent, for UITests/RealTour.swift."
+
+# Its own workspace: a test tool of the iOS app and not part of the product.
+[workspace]
+
+[lints.rust]
+unsafe_code = "deny"
+
+[dependencies]
+anamnesis-client = { path = "../../../legacy/crates/client" }
+anamnesis-core = { path = "../../../legacy/crates/core" }
+anamnesis-protocol = { path = "../../../legacy/crates/protocol" }
+anamnesis-server = { path = "../../../legacy/crates/server", features = ["test-support"] }
+base64 = "0.23"
+p256 = { version = "0.14", features = ["ecdsa"] }
+serde_json = "1"
+sha2 = "0.11"
+sqlx = { version = "0.9", default-features = false, features = ["postgres", "runtime-tokio"] }
+tempfile = "3"
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread"] }
+
+[profile.dev]
+debug = false
+
+[profile.dev.package.anamnesis-client]
+opt-level = 1

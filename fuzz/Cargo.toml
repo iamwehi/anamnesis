@@ -1,0 +1,78 @@
+[package]
+name = "hl-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+hl-account = { path = "../crates/account" }
+hl-chat = { path = "../crates/chat" }
+hl-core = { path = "../crates/core" }
+hl-crypto = { path = "../crates/crypto" }
+hl-mcp = { path = "../crates/mcp" }
+hl-schema = { path = "../crates/schema" }
+hl-server = { path = "../crates/server" }
+hl-sim = { path = "../crates/sim" }
+hl-store = { path = "../crates/store" }
+hl-sync = { path = "../crates/sync" }
+hl-tools = { path = "../crates/tools" }
+object_store = "0.14"
+serde_json = "1"
+tokio = { version = "1", features = ["rt"] }
+
+[workspace]
+
+[[bin]]
+name = "event"
+path = "fuzz_targets/event.rs"
+test = false
+doc = false
+[[bin]]
+name = "entry"
+path = "fuzz_targets/entry.rs"
+test = false
+doc = false
+[[bin]]
+name = "admin"
+path = "fuzz_targets/admin.rs"
+test = false
+doc = false
+[[bin]]
+name = "backup"
+path = "fuzz_targets/backup.rs"
+test = false
+doc = false
+[[bin]]
+name = "recovery"
+path = "fuzz_targets/recovery.rs"
+test = false
+doc = false
+[[bin]]
+name = "request"
+path = "fuzz_targets/request.rs"
+test = false
+doc = false
+[[bin]]
+name = "answer"
+path = "fuzz_targets/answer.rs"
+test = false
+doc = false
+[[bin]]
+name = "model"
+path = "fuzz_targets/model.rs"
+test = false
+doc = false
+[[bin]]
+name = "mcp"
+path = "fuzz_targets/mcp.rs"
+test = false
+doc = false
+[[bin]]
+name = "link"
+path = "fuzz_targets/link.rs"
+test = false
+doc = false

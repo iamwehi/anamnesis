@@ -2,14 +2,16 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>AnamnesisAppGroup</key>
+	<string>group.$(APP_ID)</string>
+	<key>AnamnesisKeychainPrefix</key>
+	<string>$(AppIdentifierPrefix)</string>
+	<key>AnamnesisServerURL</key>
+	<string>https://$(ANAMNESIS_DOMAIN)</string>
 	<key>BGTaskSchedulerPermittedIdentifiers</key>
 	<array>
 		<string>$(APP_ID).refresh</string>
 	</array>
-	<key>AnamnesisAppGroup</key>
-	<string>group.$(APP_ID)</string>
-	<key>AnamnesisServerURL</key>
-	<string>https://$(ANAMNESIS_DOMAIN)</string>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
@@ -26,20 +28,25 @@
 	<string>$(PRODUCT_BUNDLE_PACKAGE_TYPE)</string>
 	<key>CFBundleShortVersionString</key>
 	<string>$(MARKETING_VERSION)</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>$(APP_ID).connect</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>anamnesis</string>
+			</array>
+		</dict>
+	</array>
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
-	<key>NSCalendarsFullAccessUsageDescription</key>
-	<string>Anamnesis makes its own calendar for your appointments, keeps it up to date and removes it when you ask. iOS allows that only with full access. It does not use your other calendars.</string>
 	<key>NSCameraUsageDescription</key>
-	<string>The camera takes pictures of the papers you scan, and reads the code of an AI agent you connect.</string>
+	<string>The camera takes pictures of papers you add, and reads the codes of other devices and people.</string>
 	<key>NSFaceIDUsageDescription</key>
-	<string>Face ID opens the app when you turn on the app lock.</string>
-	<key>NSHealthShareUsageDescription</key>
-	<string>Anamnesis reads your steps, sleep, resting pulse and weight, and keeps one value a day in your encrypted records. It changes nothing in Apple Health.</string>
-	<key>NSRemindersFullAccessUsageDescription</key>
-	<string>Anamnesis makes its own list for your medicines and for things you still have to do. It corrects or removes them when your records change. It does not use your other lists.</string>
+	<string>Face ID opens the app.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>
@@ -48,6 +55,7 @@
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>fetch</string>
+		<string>remote-notification</string>
 	</array>
 	<key>UILaunchScreen</key>
 	<dict/>

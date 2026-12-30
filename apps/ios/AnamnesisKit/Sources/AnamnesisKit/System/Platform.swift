@@ -21,6 +21,17 @@ typealias PlatformImage = NSImage
         #endif
     }
 
+    /// iOS may stop the app as soon as it is put away. This asks for the time to finish. Call the result when done.
+    static func finishing() -> @MainActor () -> Void {
+        #if os(iOS)
+        let task = Finishing()
+        task.id = UIApplication.shared.beginBackgroundTask { MainActor.assumeIsolated { task.end() } }
+        return { task.end() }
+        #else
+        return {}
+        #endif
+    }
+
     static func openSettings() {
         #if os(iOS)
         if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
@@ -37,6 +48,17 @@ typealias PlatformImage = NSImage
         AccessibilityNotification.Announcement(text).post()
     }
 }
+
+#if os(iOS)
+@MainActor private final class Finishing {
+    var id = UIBackgroundTaskIdentifier.invalid
+    func end() {
+        guard id != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(id)
+        id = .invalid
+    }
+}
+#endif
 
 extension Image {
     init(platform image: PlatformImage) {

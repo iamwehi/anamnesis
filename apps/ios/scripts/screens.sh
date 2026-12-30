@@ -13,20 +13,18 @@ cleanup() { for id in ${made[@]+"${made[@]}"}; do xcrun simctl shutdown "$id" 2>
 trap cleanup EXIT
 xcodebuild build-for-testing -quiet -project Anamnesis.xcodeproj -scheme "Anamnesis Demo" -destination "generic/platform=iOS Simulator" -derivedDataPath "$data" ARCHS=arm64
 failed=0
-mkdir -p screens/widgets
-tour() { # simulator, folder, appearance, text size, more xcodebuild flags
+tour() { # simulator, folder, appearance, text size
   local folder="$here/screens/$2"; mkdir -p "$folder"
   xcrun simctl ui "$1" appearance "$3"; xcrun simctl ui "$1" content_size "$4"
-  shift 1; local flags=("${@:4}")
-  echo "== $1"
-  TEST_RUNNER_SCREENS="$folder" TEST_RUNNER_WIDGET_PICTURES="$here/screens/widgets" xcodebuild test-without-building -quiet -project Anamnesis.xcodeproj -scheme "Anamnesis Demo" -destination "id=$current" -derivedDataPath "$data" ${flags[@]+"${flags[@]}"} || failed=1
+  echo "== $2"
+  TEST_RUNNER_SCREENS="$folder" xcodebuild test-without-building -quiet -project Anamnesis.xcodeproj -scheme "Anamnesis Demo" -destination "id=$current" -derivedDataPath "$data" -only-testing:AnamnesisUITests/ScreenTour || failed=1
 }
 for kind in ${1:-phone pad}; do
   if [[ $kind == phone ]]; then name=anamnesis-test; model='iPhone \d+'; else name=anamnesis-test-pad; model='iPad Air 11-inch.*'; fi
   current="$(xcrun simctl create "$name" "$(type "$model")" "$runtime")"; made+=("$current")
   xcrun simctl bootstatus "$current" -b >/dev/null
   tour "$current" "$kind-light" light large
-  tour "$current" "$kind-dark" dark large -only-testing:AnamnesisUITests/ScreenTour/testMainScreens -only-testing:AnamnesisUITests/ScreenTour/testSettings -only-testing:AnamnesisUITests/ScreenTour/testChat -only-testing:AnamnesisUITests/ScreenTour/testFirstScan -only-testing:AnamnesisUITests/ScreenTour/testWaysBackIn -only-testing:AnamnesisUITests/ScreenTour/testSymptoms -only-testing:AnamnesisUITests/ScreenTour/testAdd
-  tour "$current" "$kind-largest" light accessibility-extra-extra-extra-large -skip-testing:AnamnesisUITests/ScreenTour/testWidgets
+  tour "$current" "$kind-dark" dark large
+  tour "$current" "$kind-largest" light accessibility-extra-extra-extra-large
 done
 exit $failed

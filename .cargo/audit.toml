@@ -1,0 +1,5 @@
+# Both are about secret numbers that leak through timing. The affected versions come only with `tinfoil-verifier`, which
+# checks signatures of an enclave with public keys and has no secret there. CI makes sure that nothing else brings
+# them in. Remove this when Tinfoil has moved on.
+[advisories]
+ignore = ["RUSTSEC-2023-0071", "RUSTSEC-2026-0387"]

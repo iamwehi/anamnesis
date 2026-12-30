@@ -2,12 +2,15 @@ package app.anamnesis
 
 import android.app.Activity
 import android.app.AlertDialog
-import android.app.Application
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
 import android.util.Base64
-import app.anamnesis.data.AppSettings
-import app.anamnesis.data.Cancelled
-import app.anamnesis.data.PasskeyUnavailable
-import app.anamnesis.data.Passkeys
+import app.anamnesis.data.Problem
+import app.anamnesis.system.Cancelled
+import app.anamnesis.system.CredentialManagerPasskeys
+import app.anamnesis.system.Passkeys
+import app.anamnesis.system.Push
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.math.BigInteger
@@ -23,6 +26,7 @@ import java.security.spec.PKCS8EncodedKeySpec
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -35,24 +39,39 @@ import org.json.JSONObject
  *
  * This file is only in the debug build. `checkSoftwarePasskey` looks for [SOFTWARE_PASSKEY] in the finished apps.
  */
-fun passkeysFor(app: Application, settings: AppSettings): Passkeys {
-    val real = CredentialManagerPasskeys(app)
-    val soft = SoftwarePasskeys(File(app.noBackupFilesDir, SOFTWARE_PASSKEY)) { settings.serverUrl }
+fun passkeys(context: Context): Passkeys {
+    val real = CredentialManagerPasskeys(context)
+    val soft = SoftwarePasskeys(File(context.noBackupFilesDir, SOFTWARE_PASSKEY)) { server(context) }
     return object : Passkeys {
-        private fun kind() = ProcessBuilder("getprop", "debug.anamnesis.passkey").start().inputStream.bufferedReader().readText().trim()
+        private fun kind() = property("debug.anamnesis.passkey")
 
-        override suspend fun create(activity: Activity, optionsJson: String): String {
+        override suspend fun create(activity: Activity, options: String): String {
             val kind = withContext(Dispatchers.IO) { kind() }
-            if (kind.isEmpty()) return real.create(activity, optionsJson)
+            if (kind.isEmpty()) return real.create(activity, options)
             confirm(activity, "Make a test passkey?")
-            return withContext(Dispatchers.IO) { soft.create(optionsJson, kind) }
+            return withContext(Dispatchers.IO) { soft.create(options, kind) }
         }
 
-        override suspend fun get(activity: Activity, optionsJson: String): String {
-            if (withContext(Dispatchers.IO) { kind() }.isEmpty()) return real.get(activity, optionsJson)
+        override suspend fun get(activity: Activity, options: String): String {
+            if (withContext(Dispatchers.IO) { kind() }.isEmpty()) return real.get(activity, options)
             confirm(activity, "Use the test passkey?")
-            return withContext(Dispatchers.IO) { soft.get(optionsJson) }
+            return withContext(Dispatchers.IO) { soft.get(options) }
         }
+    }
+}
+
+private fun property(name: String) = ProcessBuilder("getprop", name).start().inputStream.bufferedReader().readText().trim()
+
+/** `adb shell setprop debug.anamnesis.server http://localhost:PORT` for a server on this computer. */
+@Suppress("UNUSED_PARAMETER")
+fun server(context: Context): String = property("debug.anamnesis.server").ifEmpty { BuildConfig.DEFAULT_SERVER }
+
+/** Stands in for a push until there are push keys: `adb shell am broadcast -n app.anamnesis/.PushReceiver --es timer ID`. */
+class PushReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val app = context.applicationContext as AnamnesisApp
+        val pending = goAsync()
+        app.model.scope.launch { try { Push.received(app, intent.getStringExtra(Push.TIMER)) } finally { pending.finish() } }
     }
 }
 
@@ -101,7 +120,7 @@ class SoftwarePasskeys(private val file: File, private val origin: () -> String)
         val options = JSONObject(optionsJson)
         val allowed = options.optJSONArray("allowCredentials")?.objects().orEmpty().map { it.getString("id") }
         val passkey = all().objects().lastOrNull { it.getString("rp") == options.getString("rpId") && (allowed.isEmpty() || it.getString("id") in allowed) }
-            ?: throw PasskeyUnavailable(noneFound = true)
+            ?: throw Problem("No passkey found", "Make a test passkey first.")
         val clientData = clientData("webauthn.get", options)
         val authData = authData(passkey, 0)
         val signature = Signature.getInstance("SHA256withECDSA").run {

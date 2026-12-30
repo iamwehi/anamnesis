@@ -255,11 +255,11 @@ An operation or a closed value (role, kind, rights) that a program does not know
 
 | Operation | Payload | Signed by a device of |
 | --- | --- | --- |
-| `genesis` | `vault`, `epoch` = 1, `members` (one owner), `logs` | that owner |
+| `genesis` | `vault`, `epoch` = 1, `commit`, `members` (one owner), `logs` | that owner |
 | `add_log` | `log` | the member or the app that the log belongs to, by the key in it |
 | `add_member` | `member` | an owner |
 | `set_role` | `account`, `role`, `closed` | an owner |
-| `rotate` | `epoch` (the next one), `chain`, `members` (all who stay), `apps` (all that stay), `remove`: list of accounts, `closed` | an owner; any member if `remove` is empty |
+| `rotate` | `epoch` (the next one), `commit`, `chain`, `members` (all who stay), `apps` (all that stay), `remove`: list of accounts, `closed` | an owner; any member if `remove` is empty |
 | `leave` | `account`, `closed` | that member |
 | `grant_app` | `app` | an owner or editor |
 | `revoke_app` | `app_id`, `closed` | an owner or editor |
@@ -277,6 +277,8 @@ closed = {log ID: the last seq that counts, or -1 if none does}
 - `closed` lists every open log of whoever loses a right, and no log that the signer may not close. The logs of devices that were removed from an account are closed by the `rotate` that names the newer `kem_pk`; for a member other than the signer, only an owner may do that.
 - In a `rotate`, each app gets the keys of the same collections for the new epoch. An app that was connected by a device whose account is no longer owner or editor is *stale* and is left out. If an owner or editor signs, that ends its access, and `closed` lists its open logs too. If a logger or viewer signs, the app stays connected without the new key, its logs stay open, and an owner or editor has to `rotate` again.
 - After `leave` and `revoke_app`, somebody has to `rotate`.
+- `commit` = `SHA-256(label("hl/v1/vault/commit", vault ID, vault key))` of the key of this epoch. A key that somebody opens and that does not fit is not used. Logs from before `commit` existed have none; once one epoch has it, every later one must.
+- A device key speaks only for the accounts for which it added a log in this vault. Anybody can list the public key of somebody else in their own account log. A key that added no log yet speaks for every account of the vault that lists it, and the one with the strongest role counts first.
 - A vault always has an owner.
 
 A log keeps the role that its owner had when it was added:

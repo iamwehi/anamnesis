@@ -69,6 +69,15 @@ impl Desk {
             core.forget_shown()?;
             self.begun = true;
         }
+        // Nobody can say yes to a card of a record that is gone, and it must not stand in the way of the others.
+        let (gone, list) = std::mem::take(&mut self.list)
+            .into_iter()
+            .partition::<Vec<_>, _>(|e| core.person_info(e.session.person()).is_err());
+        self.list = list;
+        for e in gone {
+            // An answer would need the key of the record. Without one the AI hears that the app did not answer.
+            core.forget_ask(&e.ask.id)?;
+        }
         let mut new = false;
         for ask in core.asked()? {
             match propose(core, &ask) {

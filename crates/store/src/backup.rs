@@ -89,12 +89,17 @@ impl RecoveryFile {
             let s = s.ok_or(Error::Invalid("this is another kind of file"))?;
             hex::decode(s).map(Zeroizing::new).map_err(|_| Error::Invalid("damaged"))
         }
-        let v: serde_json::Value = serde_json::from_slice(bytes).map_err(|_| Error::Invalid("not JSON"))?;
+        let mut v: serde_json::Value = serde_json::from_slice(bytes).map_err(|_| Error::Invalid("not JSON"))?;
         check_format(v["format"].as_str(), RECOVERY)?;
+        // Taken out, so that it is wiped.
+        let secret = match v["secret"].take() {
+            serde_json::Value::String(s) => Some(Zeroizing::new(s)),
+            _ => None,
+        };
         let account = unhex(v["account"].as_str())?;
         Ok(Self {
             account: account.as_slice().try_into().map_err(|_| Error::Invalid("damaged"))?,
-            secret: Secret::from_slice(&unhex(v["secret"].as_str())?)?,
+            secret: Secret::from_slice(&unhex(secret.as_ref().map(|s| s.as_str()))?)?,
         })
     }
 }

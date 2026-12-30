@@ -150,7 +150,7 @@ fun AppointmentsPage(person: Person) {
                     list.forEachIndexed { i, item ->
                         if (i > 0) Line()
                         Item(
-                            item.starts.joinToString(" or ") { Clock.moment(it.local) },
+                            item.starts.joinToString(" or ") { it.here },
                             listOfNotNull(
                                 "Moved to different times on different devices".takeIf { item.starts.size > 1 },
                                 listOfNotNull(item.appointment.data.clinician?.name, item.appointment.data.purpose).joinToString().ifEmpty { null },

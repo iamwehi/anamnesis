@@ -1,6 +1,7 @@
 use super::*;
 use crate::{Kind, MAX_BLOB, MAX_BLOB_BYTES, storage::BlobRow};
-use futures_util::StreamExt;
+use bytes::Bytes;
+use futures_util::{StreamExt, stream::BoxStream};
 use hl_crypto::sha256;
 use object_store::{ObjectStoreExt, PutPayload, path::Path};
 
@@ -20,24 +21,36 @@ impl<S: Storage> Server<S> {
         }
     }
 
-    pub(super) async fn blob(&self, r: &Request, vault: Id, id: Id) -> Result<Response> {
+    /// The size of a file, and the file as it comes from the store. Many can load one at the same time.
+    pub(crate) async fn download(&self, r: &Request) -> Result<(u64, BoxStream<'static, std::io::Result<Bytes>>)> {
+        self.check_signature(r)?;
+        let segments: Vec<&str> = r.path.strip_prefix("/v1/").unwrap_or_default().split('/').collect();
+        let ["vaults", vault, "blobs", blob] = segments[..] else { return Err(Failure::not_found()) };
+        let Next::Get(object) = self.next(r, fixed(vault)?, fixed(blob)?).await? else {
+            return Err(Failure::not_found());
+        };
+        let object = self.blobs.get(&Path::from(object)).await.map_err(|_| Failure::storage("reading a blob"))?;
+        Ok((object.meta.size, object.into_stream().map(|part| part.map_err(std::io::Error::other)).boxed()))
+    }
+
+    async fn next(&self, r: &Request, vault: Id, id: Id) -> Result<Next> {
         let mut tx = self.storage.begin().await?;
-        let next = match self.blob_in(&mut tx, r, vault, id).await {
+        match self.blob_in(&mut tx, r, vault, id).await {
             // A connection is not kept while a slow store answers.
             Ok(next @ Next::Put(_)) => {
                 tx.rollback().await;
-                next
+                Ok(next)
             }
-            Ok(next) => {
-                tx.commit().await?;
-                next
-            }
+            Ok(next) => tx.commit().await.map(|()| next),
             Err(e) => {
                 tx.rollback().await;
-                return Err(e);
+                Err(e)
             }
-        };
-        match next {
+        }
+    }
+
+    pub(super) async fn blob(&self, r: &Request, vault: Id, id: Id) -> Result<Response> {
+        match self.next(r, vault, id).await? {
             Next::Done => Ok(Response::ok()),
             Next::Delete(object) => {
                 self.delete_object(&object).await;

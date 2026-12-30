@@ -27,6 +27,8 @@ pub struct Graph {
     /// Entries that reuse the ID of a different event. They count under another ID.
     pub reused: Vec<(Id, u64)>,
     resolutions: Vec<Resolution>,
+    /// What each retracted entry was about, see [`Graph::settle`].
+    pub topics: BTreeMap<usize, BTreeSet<String>>,
 }
 
 struct Resolution {
@@ -112,13 +114,24 @@ impl Graph {
     }
     /// Those that no other one in the list comes after.
     pub fn latest(&self, list: &[usize]) -> Vec<usize> {
-        list.iter().copied().filter(|a| !list.iter().any(|b| self.before(*a, *b))).collect()
+        let mut out: Vec<usize> = list.iter().copied().filter(|a| !list.iter().any(|b| self.before(*a, *b))).collect();
+        // Every other one leads to one of these, unless somebody lied about what they knew and made a ring. Then
+        // nothing in it is older than the rest, and hiding all of it would be worst.
+        let mut rest: Vec<usize> = list.iter().copied().filter(|a| !out.contains(a)).collect();
+        let mut from = out.clone();
+        while let Some(b) = from.pop() {
+            let (older, others) = rest.into_iter().partition::<Vec<_>, _>(|a| self.before(*a, b));
+            from.extend(older);
+            rest = others;
+        }
+        out.extend(rest);
+        out
     }
 
     /// For groups where a later event replaces the earlier ones: those that nothing replaced. More than one is a
     /// conflict. What an undone resolution brought back is replaced only by an event that knew of that resolution.
-    pub fn standing(&self, group: &[usize]) -> Vec<usize> {
-        let settled = self.settle(group);
+    pub fn standing(&self, group: &[usize], topic: &str) -> Vec<usize> {
+        let settled = self.settle(group, topic);
         let mut out: BTreeSet<usize> = self.latest(&settled.counts).into_iter().collect();
         let informed: Vec<usize> =
             settled.counts.iter().copied().filter(|e| settled.undone.iter().all(|r| self.before(*r, *e))).collect();
@@ -128,15 +141,17 @@ impl Graph {
         out
     }
 
-    /// Applies the resolutions that concern this group.
-    pub fn settle(&self, group: &[usize]) -> Settled {
+    /// Applies the resolutions that concern this group. `topic` names what the group is about: a decision still holds
+    /// after one of its entries was retracted, so what it put aside does not come back.
+    pub fn settle(&self, group: &[usize], topic: &str) -> Settled {
         let mut out = Settled::default();
         let relevant: Vec<usize> = (0..self.resolutions.len())
             // Only a decision between entries that are about the same thing. One that lists entries about different
             // things ends no conflict, so it cannot make a dose disappear.
             .filter(|r| {
                 let c = &self.resolutions[*r].conflict;
-                !c.is_empty() && c.iter().all(|e| group.contains(e))
+                let gone = |e| self.topics.get(e).is_some_and(|t| t.contains(topic));
+                !c.is_empty() && c.iter().all(|e| group.contains(e) || gone(e))
             })
             .collect();
         for e in group {

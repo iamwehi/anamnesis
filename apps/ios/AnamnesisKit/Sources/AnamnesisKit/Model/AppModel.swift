@@ -278,7 +278,12 @@ import Observation
         health = nil
         cards?.choice = nil
         await updateCard()
-        try await Work.run { try phone.erase() }
+        told = false
+        do { try await Work.run { try phone.erase() } } catch {
+            // No page can show a record that is closed. This one says so and can try again.
+            phase = .failed(Problem(error) ?? Problem(title: "", message: ""))
+            throw error
+        }
         await reminders.clear()
         cards?.choice = nil
         cards?.clear()

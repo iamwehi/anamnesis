@@ -4,11 +4,11 @@ use axum::{
     Router,
     body::Body,
     extract::{ConnectInfo, State, WebSocketUpgrade, ws::Message},
-    http::{HeaderMap, Response as HttpResponse, StatusCode, header},
+    http::{HeaderMap, HeaderValue, Response as HttpResponse, StatusCode, header},
     response::IntoResponse,
 };
 use bytes::{Bytes, BytesMut};
-use futures_util::StreamExt;
+use futures_util::{StreamExt, stream::BoxStream};
 use hl_crypto::Hash;
 use hl_schema::cbor;
 use std::{
@@ -28,6 +28,8 @@ const SMALL: usize = 64;
 const EACH: usize = 64 * 1024;
 /// Memory is taken in steps of this size, as the data arrives. What is only announced takes none.
 const STEP: usize = 16;
+/// Longest time in which nothing moves.
+const STALLED: Duration = Duration::from_secs(20);
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Holder {
@@ -123,19 +125,56 @@ fn address(headers: &HeaderMap, peer: IpAddr, proxies: usize) -> IpAddr {
     all.iter().rev().nth(skip).and_then(|a| a.parse().ok()).unwrap_or(peer)
 }
 
-fn answer(r: Response) -> HttpResponse<Body> {
-    let kind = match r.kind {
+fn name(kind: Kind) -> &'static str {
+    match kind {
         Kind::Cbor => "application/cbor",
         Kind::Json => "application/json",
         Kind::Bytes => "application/octet-stream",
-    };
+    }
+}
+fn answer(r: Response) -> HttpResponse<Body> {
     let status = StatusCode::from_u16(r.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
     let headers = [
-        (header::CONTENT_TYPE, kind),
+        (header::CONTENT_TYPE, name(r.kind)),
         (header::CACHE_CONTROL, "no-store"),
         (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
     ];
     (status, headers, r.body).into_response()
+}
+
+/// Sends a large answer. Whoever asks and then does not read must not keep it in memory.
+fn send(
+    status: StatusCode,
+    kind: &'static str,
+    size: u64,
+    mut parts: BoxStream<'static, std::io::Result<Bytes>>,
+    held: Option<Held>,
+) -> HttpResponse<Body> {
+    let (to, mut from) = tokio::sync::mpsc::channel(1);
+    tokio::spawn(async move {
+        let _held = held;
+        let begin = tokio::time::Instant::now();
+        let mut sent = 0;
+        while let Some(part) = parts.next().await {
+            // An answer that was cut off does not look complete: its length was announced.
+            let Ok(part) = part else { break };
+            let length = part.len();
+            let slow = sent < (begin.elapsed().as_secs() as usize).saturating_sub(STALLED.as_secs() as usize) * 1024;
+            if slow || !matches!(tokio::time::timeout(STALLED, to.send(Ok(part))).await, Ok(Ok(()))) {
+                let _ = to.try_send(Err(std::io::Error::other("nobody reads the answer")));
+                break;
+            }
+            sent += length;
+        }
+    });
+    let body = Body::from_stream(futures_util::stream::poll_fn(move |cx| from.poll_recv(cx)));
+    let headers = [
+        (header::CONTENT_TYPE, HeaderValue::from_static(kind)),
+        (header::CACHE_CONTROL, HeaderValue::from_static("no-store")),
+        (header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff")),
+        (header::CONTENT_LENGTH, HeaderValue::from(size)),
+    ];
+    (status, headers, body).into_response()
 }
 
 /// A slow connection may take long. One that stands still may not, nor one that sends just enough to keep a place.
@@ -151,7 +190,7 @@ async fn read(
     let begin = tokio::time::Instant::now();
     let all = async {
         loop {
-            let next = tokio::time::timeout(Duration::from_secs(20), parts.next()).await;
+            let next = tokio::time::timeout(STALLED, parts.next()).await;
             match next.map_err(|_| StatusCode::REQUEST_TIMEOUT)? {
                 None => return Ok(()),
                 Some(Ok(part)) if out.len() + part.len() <= limit => {
@@ -218,15 +257,33 @@ async fn any<S: Storage>(
         Err(status) => return status.into_response(),
     };
     // On its own task: a client that hangs up must not stop a transaction halfway.
+    let pool = http.memory.clone();
     let work = async move {
+        if request.method == "GET" && request.path.contains("/blobs/") {
+            let file = http.server.download(&request).await;
+            return match http.server.after(&request, file).await {
+                Ok((size, parts)) => send(StatusCode::OK, "application/octet-stream", size, parts, None),
+                Err(e) => answer(e.response()),
+            };
+        }
+        let account = request.signature.map(|s| s.account);
         let response = http.server.handle(request).await;
         drop(memory);
-        response
+        // Whoever gets something this large has an account, whose signature was checked.
+        let Some(account) = account.filter(|_| response.status == 200 && response.body.len() > SMALL * 1024) else {
+            return answer(response);
+        };
+        let mut held = Held { memory: pool, holder: Holder::Account(account), size: 0, permits: vec![] };
+        if let Err(status) = held.grow(response.body.len()).await {
+            return status.into_response();
+        }
+        let mut rest = response.body;
+        let size = rest.len() as u64;
+        let parts =
+            std::iter::from_fn(move || (!rest.is_empty()).then(|| Ok(rest.split_to(rest.len().min(64 * 1024)))));
+        send(StatusCode::OK, name(response.kind), size, futures_util::stream::iter(parts).boxed(), Some(held))
     };
-    match tokio::spawn(work).await {
-        Ok(response) => answer(response),
-        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
-    }
+    tokio::spawn(work).await.unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
 }
 
 async fn stream<S: Storage>(

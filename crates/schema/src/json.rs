@@ -48,12 +48,17 @@ pub fn event_to_json(event: &Event) -> Json {
 /// corrected) has it: a typing mistake must not hide a value.
 pub fn data_from_json(def: &TypeDef, json: &Json, known: Option<&Map>) -> Result<Map> {
     let Some(object) = json.as_object() else { return bad("data", "expected a JSON object") };
-    let mut out = Map::new();
+    // Unchanged fields, exactly as they were stored.
+    let same = |(name, old): &(&String, &Value)| object.get(*name).is_some_and(|v| to_json(old) == *v);
+    let mut out: Map =
+        known.into_iter().flatten().filter(same).map(|(name, old)| (name.clone(), old.clone())).collect();
     for (name, v) in object {
         let value = match def.fields.iter().find(|f| f.name == name) {
+            // What stays as it was may hold more than this version knows.
+            Some(_) if known.and_then(|m| m.get(name)).is_some_and(|old| to_json(old) == *v) => continue,
             Some(f) => typed(&f.kind, v, name)?,
             None => match known.and_then(|m| m.get(name)) {
-                Some(old) if to_json(old) == *v => old.clone(),
+                Some(old) if to_json(old) == *v => continue,
                 Some(_) => return bad(name, "was written by a newer version and cannot be changed here"),
                 None => return bad(name, "this type has no such field"),
             },
@@ -93,17 +98,39 @@ fn typed(kind: &Kind, json: &Json, path: &str) -> Result<Value> {
             None => bad(path, "expected a list"),
         },
         Kind::Object(defs) => object(defs, json, path),
-        Kind::Rule => object(
+        // Nothing but these: what no client shows, nobody has agreed to.
+        Kind::Moment => object(
             &[
-                Field { name: "kind", required: true, kind: Kind::Text },
-                Field { name: "days", required: false, kind: Kind::List(&Kind::Uint, 1) },
-                Field { name: "n", required: false, kind: Kind::Uint },
-                Field { name: "anchor", required: false, kind: Kind::Date },
-                Field { name: "max_per_day", required: false, kind: Kind::Decimal },
+                Field { name: "instant", required: true, kind: Kind::Text },
+                Field { name: "zone", required: true, kind: Kind::Text },
+                Field { name: "local", required: true, kind: Kind::Text },
             ],
             json,
             path,
         ),
+        Kind::Rule => {
+            let fields: &[&str] = match json["kind"].as_str() {
+                Some("daily") => &["kind"],
+                Some("weekdays") => &["kind", "days"],
+                Some("every_n_days") => &["kind", "n", "anchor"],
+                Some("as_needed") => &["kind", "max_per_day"],
+                _ => return bad(path, "unknown kind of schedule"),
+            };
+            if let Some(other) = json.as_object().and_then(|o| o.keys().find(|k| !fields.contains(&k.as_str()))) {
+                return bad(format!("{path}.{other}"), "does not belong to this kind of schedule");
+            }
+            object(
+                &[
+                    Field { name: "kind", required: true, kind: Kind::Text },
+                    Field { name: "days", required: false, kind: Kind::List(&Kind::Uint, 1) },
+                    Field { name: "n", required: false, kind: Kind::Uint },
+                    Field { name: "anchor", required: false, kind: Kind::Date },
+                    Field { name: "max_per_day", required: false, kind: Kind::Decimal },
+                ],
+                json,
+                path,
+            )
+        }
         // A JSON number would lose how it was written: 2.50 is not 2.5 on a prescription.
         Kind::Decimal | Kind::DecimalOrText if json.is_number() => {
             bad(path, "write the number as text, such as \"2.5\"")

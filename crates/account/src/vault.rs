@@ -138,8 +138,8 @@ pub struct App {
     pub kem_pk: Vec<u8>,
     pub write: bool,
     pub keys: Vec<AppKey>,
-    /// The device that connected the app. Not in the payload; taken from the signature.
-    pub granted_by: SignPk,
+    /// The account and the device that connected the app. Not in the payload; known from who signed.
+    pub granted_by: Option<(Hash, SignPk)>,
 }
 
 impl App {
@@ -162,7 +162,7 @@ impl App {
             ("keys", cbor::array(self.keys.iter().map(key))),
         ])
     }
-    fn from_value(v: &Value, granted_by: SignPk) -> Result<Self> {
+    fn from_value(v: &Value, granted_by: Option<(Hash, SignPk)>) -> Result<Self> {
         let write = match v.need("rights")?.as_str()? {
             "read" => false,
             "read_write" => true,
@@ -214,8 +214,14 @@ pub struct Vault {
     pub members: Vec<Member>,
     pub logs: BTreeMap<Id, LogInfo>,
     pub apps: Vec<App>,
+    /// The accounts that a device key named when it added a log.
+    speaks_for: BTreeMap<SignPk, BTreeSet<Hash>>,
+    /// Bytes of this log that each account or app signed.
+    pub written: BTreeMap<Hash, u64>,
     /// Each epoch's previous vault key, encrypted under the new one; from epoch 2.
     pub chains: Vec<Vec<u8>>,
+    /// What each epoch's vault key must be, from epoch 1. Missing only in records from before there was one.
+    pub commits: Vec<Option<Hash>>,
     /// Hash of every entry, so that an event's `vault_head` can be checked.
     pub hashes: Vec<Hash>,
     /// Someone who left, or an app that was revoked, still has the current key.
@@ -266,13 +272,17 @@ impl Vault {
         self.logs.iter().filter(|(_, l)| l.owner == owner && l.closed.is_none()).map(|(id, _)| *id).collect()
     }
     /// Apps whose connecting device does not belong to an owner or editor any more. Whoever was removed must not go on
-    /// reading through an app that they connected.
+    /// reading through an app that they connected. Another member who lists the same key does not keep the app.
     pub fn stale_apps(&self, members: &[Member], accounts: &dyn AccountSource) -> Result<BTreeSet<Hash>> {
-        let mut out: BTreeSet<Hash> = self.apps.iter().map(|a| a.app_id).collect();
-        for m in members.iter().filter(|m| matches!(m.role, Role::Owner | Role::Editor)) {
-            let account = accounts.need(&m.account)?;
-            for a in self.apps.iter().filter(|a| account.is_device_in(&a.granted_by, m.account_epoch)) {
-                out.remove(&a.app_id);
+        let mut out = BTreeSet::new();
+        for a in &self.apps {
+            let by = a.granted_by.and_then(|(who, key)| Some((members.iter().find(|m| m.account == who)?, key)));
+            let stays = match by.filter(|(m, _)| matches!(m.role, Role::Owner | Role::Editor)) {
+                Some((m, key)) => accounts.need(&m.account)?.is_device_in(&key, m.account_epoch),
+                None => false,
+            };
+            if !stays {
+                out.insert(a.app_id);
             }
         }
         Ok(out)
@@ -305,7 +315,10 @@ impl Vault {
             members: vec![owner],
             logs: BTreeMap::new(),
             apps: vec![],
+            speaks_for: BTreeMap::new(),
+            written: BTreeMap::from([(account.id, signed.entry.len() as u64)]),
             chains: vec![],
+            commits: vec![commit(p)?],
             hashes: vec![signed.hash()],
             needs_rotation: false,
             former: BTreeMap::new(),
@@ -332,16 +345,27 @@ impl Vault {
         Ok(())
     }
 
-    /// Everyone this key speaks for. Usually one, but an account can list any public key as its own device, also one
-    /// that belongs to somebody else. So a key never proves that an entry is *not* from another member, and a key
-    /// that is claimed later cannot change how an older entry is judged.
+    /// Everyone this key speaks for. An account can list any public key as its own device, also one that belongs to
+    /// somebody else, and it can do so long after the key was used here. That must not change how an older entry is
+    /// judged. So a key speaks for the account that it named itself: a device signs the entry that adds its log, and
+    /// does that before anything else. Only a key without a log can stand for several, strongest first.
     fn signers(&self, key: &SignPk, accounts: &dyn AccountSource) -> Result<Vec<Signer>> {
         let mut out: Vec<_> = self.apps.iter().filter(|a| a.sign_pk == *key).map(|a| Signer::App(a.app_id)).collect();
+        let named = self.speaks_for.get(key);
+        let mut members = Vec::new();
         for m in &self.members {
-            if accounts.need(&m.account)?.is_device_in(key, m.account_epoch) {
-                out.push(Signer::Member(m.account, m.role));
+            let is_theirs = accounts.need(&m.account)?.is_device_in(key, m.account_epoch);
+            if is_theirs && named.is_none_or(|n| n.contains(&m.account)) {
+                members.push(m);
             }
         }
+        members.sort_by_key(|m| match m.role {
+            Role::Owner => 0,
+            Role::Editor => 1,
+            Role::Logger => 2,
+            Role::Viewer => 3,
+        });
+        out.extend(members.into_iter().map(|m| Signer::Member(m.account, m.role)));
         Ok(out)
     }
 
@@ -373,23 +397,25 @@ impl Vault {
         continues(Some(self.head()), &entry)?;
         let signers = self.signers(&signed.signer, accounts)?;
         let before: Vec<Hash> = self.with_access().collect();
-        match signers[..] {
+        let by = match signers[..] {
             [] => return Err(self.unknown(&entry, &signed.signer, accounts)),
-            [one] => self.apply_as(one, signed, &entry, accounts)?,
+            [one] => self.apply_as(one, signed, &entry, accounts).map(|()| one)?,
             _ => {
-                // The entry counts if any of them may do this. What it does never depends on which one it is.
+                // The entry counts if any of them may do this.
                 let mut result = Err(Error::UnknownSigner);
                 for signer in signers {
                     let mut next = self.clone();
-                    result = next.apply_as(signer, signed, &entry, accounts);
+                    result = next.apply_as(signer, signed, &entry, accounts).map(|()| signer);
                     if result.is_ok() {
                         *self = next;
                         break;
                     }
                 }
-                result?;
+                result?
             }
-        }
+        };
+        let (Signer::Member(by, _) | Signer::App(by)) = by;
+        *self.written.entry(by).or_default() += signed.entry.len() as u64;
         ensure(self.owners() > 0, "a vault always keeps an owner")?;
         let now: BTreeSet<Hash> = self.with_access().collect();
         self.former.retain(|id, _| !now.contains(id));
@@ -451,7 +477,7 @@ impl Vault {
                 self.needs_rotation |= !self.stale_apps(&self.members, accounts)?.is_empty();
                 self.close(closed(p)?, &logs, &BTreeSet::new())?;
             }
-            "rotate" => self.rotate(p, me, owner, signed.signer, accounts)?,
+            "rotate" => self.rotate(p, me, owner, accounts)?,
             "leave" => {
                 let account: Hash = p.need("account")?.as_fixed()?;
                 ensure(me == Some(account), "a member can only leave for themselves")?;
@@ -462,7 +488,7 @@ impl Vault {
             }
             "grant_app" => {
                 ensure(editor, "only an owner or editor can connect an app")?;
-                let app = App::from_value(p.need("app")?, signed.signer)?;
+                let app = App::from_value(p.need("app")?, me.map(|a| (a, signed.signer)))?;
                 ensure(self.app(&app.app_id).is_none(), "the app is already connected")?;
                 ensure(!app.keys.is_empty(), "an app needs at least one collection")?;
                 ensure(app.keys.iter().all(|k| k.epoch <= self.epoch), "a key of a later epoch")?;
@@ -496,6 +522,9 @@ impl Vault {
             _ => return Err(Error::Refused("the log belongs to someone else")),
         };
         ensure(!self.logs.contains_key(&log.log), "the log ID is already used")?;
+        if let LogOwner::Account(a) = log.owner {
+            self.speaks_for.entry(log.sign_pk).or_default().insert(a);
+        }
         self.logs.insert(log.log, LogInfo { owner: log.owner, sign_pk: log.sign_pk, rights, closed: None });
         Ok(())
     }
@@ -513,18 +542,13 @@ impl Vault {
         Ok(())
     }
 
-    fn rotate(
-        &mut self,
-        p: &Value,
-        me: Option<Hash>,
-        owner: bool,
-        key: SignPk,
-        accounts: &dyn AccountSource,
-    ) -> Result<()> {
+    fn rotate(&mut self, p: &Value, me: Option<Hash>, owner: bool, accounts: &dyn AccountSource) -> Result<()> {
         let me = me.ok_or(Error::Refused("an app cannot change the vault key"))?;
         let new_epoch = epoch(p.need("epoch")?)?;
         ensure(self.epoch.checked_add(1) == Some(new_epoch), "the epoch does not follow the last one")?;
         let chain = sized(p.need("chain")?, CHAIN)?;
+        let commit = commit(p)?;
+        ensure(commit.is_some() || self.commits.iter().all(Option::is_none), "does not say which key it is")?;
         let remove: BTreeSet<Hash> =
             p.need("remove")?.as_list()?.iter().map(Read::as_fixed).collect::<Result<_, _>>()?;
         ensure(remove.is_empty() || owner, "only an owner can remove a member")?;
@@ -547,7 +571,7 @@ impl Vault {
             must.extend(removed);
         }
 
-        let apps = p.need("apps")?.as_list()?.iter().map(|a| App::from_value(a, key)).collect::<Result<Vec<_>>>()?;
+        let apps = p.need("apps")?.as_list()?.iter().map(|a| App::from_value(a, None)).collect::<Result<Vec<_>>>()?;
         let stale = self.stale_apps(&members, accounts)?;
         ensure(apps.iter().all(|a| !stale.contains(&a.app_id)), "an app of someone who left gets no new keys")?;
         ensure(apps.len() + stale.len() == self.apps.len(), "every connected app needs its new keys")?;
@@ -576,9 +600,14 @@ impl Vault {
         self.members = members;
         self.epoch = new_epoch;
         self.chains.push(chain);
+        self.commits.push(commit);
         self.needs_rotation = !may_revoke && !stale.is_empty();
         Ok(())
     }
+}
+
+fn commit(p: &Value) -> Result<Option<Hash>> {
+    Ok(p.get("commit").map(Read::as_fixed).transpose()?)
 }
 
 fn closed(p: &Value) -> Result<Closed> {

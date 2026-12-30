@@ -70,6 +70,7 @@ class AppModel(val phone: Phone, val settings: AppSettings, private val outside:
     private val opening = Mutex()
     private val refreshing = Mutex()
     private val syncing = Mutex()
+    private val updatingCard = Mutex()
     private var again = false
 
     fun name(key: String) = names[key] ?: "Account ${key.take(8)}"
@@ -204,30 +205,36 @@ class AppModel(val phone: Phone, val settings: AppSettings, private val outside:
         updateCard()
     }
     /** Texts change with the record. A line that is gone from it leaves the card too. */
-    private suspend fun updateCard() {
+    private suspend fun updateCard() = updatingCard.withLock {
+        // One after the other: an older answer must never bring back a line that was removed.
         val choice = card
-        if (choice == null || choice.lines.isEmpty()) return outside.show(null, false)
-        if (health == null) return
+        if (choice == null || choice.lines.isEmpty()) return@withLock outside.show(null, false)
+        if (health == null) return@withLock
         if (person(choice.person) == null) {
             // A record that cannot be opened for a while is not one that is gone.
-            return if (broken.any { choice.person.startsWith(it.id) }) Unit else chooseCard(null)
+            if (broken.any { choice.person.startsWith(it.id) }) return@withLock
+            outside.cards.choice = null
+            card = null
+            return@withLock outside.show(null, false)
         }
         quietly {
             val now = get<CardLines> { it.card(choice.person) }
+            if (health == null || card != choice) return@quietly
             val lines = now.lines.filter { it.id in choice.lines }.map { EmergencyCard.Line(it.section, it.text) }
             outside.show(EmergencyCard(now.name.takeIf { choice.showsName }, lines), choice.onLockScreen)
         }
     }
 
     /** First on the server. If that fails, everything stays here too. */
-    suspend fun deleteAccount() { load { it.deleteAccount() }; erase() }
+    suspend fun deleteAccount() = finish { load { it.deleteAccount() }; erase() }
 
     /** Takes everything off this phone. */
     suspend fun erase() = finish { opening.withLock { refreshing.withLock {
         // First what everybody can see. If the rest fails, the page says so and can try again.
         health = null
-        outside.forget()
         card = null
+        told = false
+        outside.forget()
         people = emptyList(); broken = emptyList(); account = ""; names = emptyMap(); status = null; syncProblem = null
         phase = try {
             withContext(worker) { phone.erase() }

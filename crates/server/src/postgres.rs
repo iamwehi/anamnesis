@@ -120,6 +120,17 @@ impl Tx for PostgresTx {
         }
         list.iter().map(admin).collect::<Result<_>>().map(Some)
     }
+    async fn account_page(&mut self, id: &Hash, from: u64, bytes: u64) -> Result<Option<Vec<SignedAdmin>>> {
+        let sql = "select entry, signer, signature from
+                       (select *, sum(length(entry)) over (order by seq) - length(entry) as before
+                        from account_log where account = $1 and seq >= $2) as log
+                   where before < $3::bigint order by seq";
+        let list = self.rows(sql, &[&&id[..], &big(from)?, &big(bytes)?]).await?;
+        if list.is_empty() && self.row("select 1 from accounts where id = $1", &[&&id[..]]).await?.is_none() {
+            return Ok(None);
+        }
+        list.iter().map(admin).collect::<Result<_>>().map(Some)
+    }
     async fn is_deleted(&mut self, id: &Hash) -> Result<bool> {
         Ok(self.row("select 1 from accounts where id = $1 and deleted", &[&&id[..]]).await?.is_some())
     }
@@ -197,6 +208,13 @@ impl Tx for PostgresTx {
     async fn vault_log(&mut self, id: &Id, from: u64) -> Result<Vec<SignedAdmin>> {
         let sql = "select entry, signer, signature from vault_log where vault = $1 and seq >= $2 order by seq";
         self.rows(sql, &[&&id[..], &big(from)?]).await?.iter().map(admin).collect()
+    }
+    async fn vault_page(&mut self, id: &Id, from: u64, bytes: u64) -> Result<Vec<SignedAdmin>> {
+        let sql = "select entry, signer, signature from
+                       (select *, sum(length(entry)) over (order by seq) - length(entry) as before
+                        from vault_log where vault = $1 and seq >= $2) as log
+                   where before < $3::bigint order by seq";
+        self.rows(sql, &[&&id[..], &big(from)?, &big(bytes)?]).await?.iter().map(admin).collect()
     }
     async fn append_vault(&mut self, id: &Id, seq: u64, e: &SignedAdmin) -> Result<()> {
         let sql = "insert into vault_log (vault, seq, entry, signer, signature) values ($1, $2, $3, $4, $5)";

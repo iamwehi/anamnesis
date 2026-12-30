@@ -576,13 +576,20 @@ impl Health {
             add("allergies", "allergies", headline.into());
         }
         for r in state.regimens().into_iter().filter(|r| r.is_current(today)) {
-            let name = r.medicine_name.as_deref().unwrap_or("unknown medicine");
+            let name = text::clean(r.medicine_name.as_deref().unwrap_or("unknown medicine"));
             let text = match (&r.conflict, r.on(today)) {
                 (Some(_), _) => format!("{name}: contradicting plans"),
                 (None, Some(v)) => {
                     format!("{name}: {}, {}", text::dose(&v.dose), text::schedule(&v.schedule, core.zone()))
                 }
-                (None, None) => format!("{name}: from {}", r.start),
+                (None, None) => {
+                    let day = |v: &hl_core::DoseVersion| hl_core::time::date(&v.from);
+                    let next = r.versions.iter().find(|v| !v.stopped && day(v).is_some_and(|d| d > today));
+                    let next = next.map_or(r.start.as_str(), |v| &v.from);
+                    // It was taken before and is not taken now. The card must not read as if it were.
+                    let paused = r.versions.iter().any(|v| day(v).is_some_and(|d| d <= today));
+                    format!("{name}: {}from {next}", if paused { "paused, again " } else { "" })
+                }
             };
             add("medicines", &r.id, text);
         }
@@ -636,8 +643,7 @@ impl Health {
         if now.data != seen || now.retracted {
             return Err(Error::Refused("somebody just changed this entry; nothing was saved, look again").into());
         }
-        let kind = now.kind;
-        core.complete_form(&kind, &mut data)?;
+        core.complete_correction(&now.kind, &mut data, &seen)?;
         let saved = core.correct(&p, &record, &data, reason.as_deref(), "ui")?;
         Ok(shown(&core, &p, &saved)?.to_string())
     }

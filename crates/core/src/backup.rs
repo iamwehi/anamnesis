@@ -57,6 +57,23 @@ pub struct Restored {
     pub damaged: bool,
 }
 
+/// Stands beside the database while it is made, and names the key that was made for it.
+const FIRST_START: &str = "first-start";
+fn first_start(secret: &DeviceSecret) -> String {
+    hex::encode(hl_crypto::h("hl/first-start", secret.database.expose()))
+}
+/// If a first start was interrupted after the key was saved, that key never opened anything. Only then it is deleted: any
+/// other key without a database may be the only way to one that somebody moved.
+fn forget_first_start(directory: &Path, secrets: &dyn SecretStore) -> Result<()> {
+    let mark = directory.join(FIRST_START);
+    let Ok(named) = std::fs::read_to_string(&mark) else { return Ok(()) };
+    if secrets.load().is_ok_and(|s| first_start(&s) == named) {
+        secrets.delete()?;
+        let _ = std::fs::remove_file(directory.join("keyring-item"));
+    }
+    std::fs::remove_file(mark).map_err(|e| hl_store::Error::from(e).into())
+}
+
 /// Where a new record goes.
 pub(crate) enum Place<'a> {
     Disk(&'a Path, &'a dyn SecretStore),
@@ -78,6 +95,9 @@ impl Core {
         {
             return Err(Error::Refused("a health record already exists here"));
         }
+        if let Place::Disk(directory, secrets) = &place {
+            forget_first_start(directory, *secrets)?;
+        }
         let secret = DeviceSecret {
             database: Secret::random(env.random.as_mut())?,
             unlocker: unlocker.map_or_else(|| Secret::random(env.random.as_mut()), Ok)?,
@@ -96,7 +116,10 @@ impl Core {
                 }
                 // The key is safe before the database appears, so a crash cannot leave one without the other.
                 match place {
-                    Place::Disk(_, secrets) => Ok(secrets.save(&secret)?),
+                    Place::Disk(directory, secrets) => {
+                        hl_store::write_new(&directory.join(FIRST_START), first_start(&secret).as_bytes())?;
+                        Ok(secrets.save(&secret)?)
+                    }
                     Place::Memory => Ok(()),
                 }
             })();
@@ -109,6 +132,10 @@ impl Core {
             Place::Disk(directory, _) => Database::create(directory, &secret.database, fill),
             Place::Memory => Database::in_memory(fill),
         };
+        if let Place::Disk(directory, _) = place {
+            // Also after a failure that was reported: then the key was not saved, or it belongs to something else.
+            let _ = std::fs::remove_file(directory.join(FIRST_START));
+        }
         let mut db = match (made, failed) {
             (Ok(db), _) => db,
             (Err(_), Some(e)) => return Err(e),
@@ -196,7 +223,14 @@ pub fn erase(directory: &Path, secrets: &dyn SecretStore) -> Result<()> {
     }
     let db = database_path(directory);
     let beside = |end: &str| std::path::PathBuf::from(format!("{}{end}", db.display()));
-    for file in [db.clone(), beside("-wal"), beside("-shm"), beside("-journal"), directory.join("keyring-item")] {
+    for file in [
+        db.clone(),
+        beside("-wal"),
+        beside("-shm"),
+        beside("-journal"),
+        directory.join("keyring-item"),
+        directory.join(FIRST_START),
+    ] {
         match std::fs::remove_file(file) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(hl_store::Error::from(e).into()),
             _ => {}
@@ -235,14 +269,30 @@ fn fill_from_backup(
 
     let me = account.id;
     let mut accounts = BTreeMap::from([(me, account)]);
+    let mut damaged = false;
+    // One that is broken must not take the others with it.
     for log in &backup.other_account_logs {
-        let other = Account::replay(log)?;
+        let other = match Account::replay(log) {
+            Ok(other) => other,
+            Err(e) if matches!(Error::from(e.clone()), Error::NewerVersion) => return Err(e.into()),
+            Err(_) => {
+                damaged = true;
+                continue;
+            }
+        };
         store_log(other.id, log)?;
         accounts.insert(other.id, other);
     }
     let mut vault_of_log = BTreeMap::new();
     for log in &backup.vault_logs {
-        let mut vault = Vault::replay(log, &accounts)?;
+        let mut vault = match Vault::replay(log, &accounts) {
+            Ok(vault) => vault,
+            Err(e) if matches!(Error::from(e.clone()), Error::NewerVersion) => return Err(e.into()),
+            Err(_) => {
+                damaged = true;
+                continue;
+            }
+        };
         for (i, e) in log.iter().enumerate() {
             tx.add_vault_entry(&vault.id, i as u64, e)?;
         }
@@ -258,7 +308,6 @@ fn fill_from_backup(
     if vault_of_log.is_empty() && !backup.entries.is_empty() {
         return Err(Error::Damaged("the backup names no person, so its entries cannot be opened".into()));
     }
-    let mut damaged = false;
     for entry in &backup.entries {
         let Ok(header) = Header::decode(&entry.header) else {
             damaged = true;

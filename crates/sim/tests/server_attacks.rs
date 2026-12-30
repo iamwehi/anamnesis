@@ -265,7 +265,7 @@ fn viewer_floods_vault_log() {
     let mut answers = vec![];
     for _ in 0..11 {
         let (mut batch, seq) = (vec![], vault.head().seq + 1);
-        for _ in 0..100 {
+        for _ in 0..4 {
             let id = b.id();
             batch.push(add_log(&vault, id, b.owner(), &k.sign));
             vault = vault.extend(&batch[batch.len() - 1..], &accounts).unwrap();

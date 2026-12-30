@@ -55,7 +55,10 @@ inline fun <reified T> read(text: String): T = answers.decodeFromString(text)
 @Serializable data class DayPlan(val date: String, val people: List<PersonDay>)
 @Serializable data class SlotNow(val slot: Slot? = null, val dose: String = "", val authors: List<String> = emptyList(), val amounts: List<String> = emptyList())
 
-@Serializable data class Moment(val instant: String, val local: String, val zone: String)
+@Serializable data class Moment(val instant: String, val local: String, val zone: String) {
+    /** With the zone only if it is another one than here. */
+    val here get() = Clock.moment(local) + if (zone == ZoneId.systemDefault().id) "" else " ($zone)"
+}
 @Serializable data class ShownField(val name: String, val value: String)
 /** An entry in words. */
 @Serializable data class Shown(

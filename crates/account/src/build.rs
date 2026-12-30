@@ -70,34 +70,63 @@ impl Epochs {
     /// yet, it must at least open its own chain.
     ///
     /// An owner who repairs a record after a useless rotation can only chain the last key that opened, so the chain
-    /// may hold the key of an earlier epoch. It is carried down to where it fits. In between it stands for keys that
-    /// nobody has; that does no harm, because every key is found by its hash.
-    fn of_vault(chains: &[Vec<u8>], vault: &Id, direct: impl Fn(u32) -> Option<Secret>) -> Self {
-        let mut known: Vec<Option<Secret>> = vec![None; chains.len() + 1];
+    /// may hold the key of an earlier epoch. What each key must be stands in the log, so its epoch is found there. That
+    /// also means that one sealed chain cannot give two members two different keys, which the cipher does not prevent.
+    ///
+    /// In the epochs of an old record that do not say what their key is, it is carried down to where it fits. In between
+    /// it stands for keys that nobody has; that does no harm, because every key is found by its hash.
+    fn of_vault(vault: &Vault, direct: impl Fn(u32) -> Option<Secret>) -> Self {
+        let commit = |key: &Secret| keys::vault_key_commit(key, &vault.id);
+        let epochs: BTreeMap<Hash, usize> =
+            vault.commits.iter().enumerate().filter_map(|(i, c)| Some(((*c)?, i + 1))).collect();
+        let without = |e: usize| vault.commits.get(e - 1).is_none_or(Option::is_none);
+        let mut known: Vec<Option<Secret>> = vec![None; vault.chains.len() + 1];
+        let mut hashes: BTreeSet<Hash> = BTreeSet::new();
+        // Where a walk led nowhere, the next one need not go again.
+        let mut nowhere: BTreeSet<(usize, Hash)> = BTreeSet::new();
         for epoch in 1..=known.len() {
             let Some(key) = direct(epoch as u32) else { continue };
-            let mut walked = vec![(epoch, key)];
-            let mut fits = !known.iter().any(Option::is_some);
-            for e in (2..=epoch).rev() {
-                let newer = &walked[walked.len() - 1].1;
-                let chain_key = keys::vault_chain_key(newer, vault);
-                let older = match keys::open_chain(&chain_key, vault, e as u32, &chains[e - 2]) {
+            let hash = commit(&key);
+            if !without(epoch) && epochs.get(&hash) != Some(&epoch) {
+                continue;
+            }
+            let mut fits = hashes.is_empty();
+            let mut walked = vec![(epoch, hash, key)];
+            loop {
+                let (at, _, newer) = &walked[walked.len() - 1];
+                if *at < 2 {
+                    break;
+                }
+                let chain_key = keys::vault_chain_key(newer, &vault.id);
+                let older = match keys::open_chain(&chain_key, &vault.id, *at as u32, &vault.chains[at - 2]) {
                     Ok(older) => older,
                     // Not even its own chain: this is not the key of the epoch.
-                    Err(_) if e == epoch => {
+                    Err(_) if *at == epoch => {
                         fits = false;
                         break;
                     }
-                    Err(_) => newer.clone(),
+                    Err(_) if without(*at) => newer.clone(),
+                    Err(_) => break,
                 };
-                if known.iter().flatten().any(|k| k.expose() == older.expose()) {
+                let hash = commit(&older);
+                if hashes.contains(&hash) {
                     fits = true;
                     break;
                 }
-                walked.push((e - 1, older));
+                let named = epochs.get(&hash).copied().filter(|e| e < at);
+                let Some(below) = named.or_else(|| (1..*at).rev().find(|e| without(*e))) else { break };
+                if !fits && nowhere.contains(&(below, hash)) {
+                    break;
+                }
+                walked.push((below, hash, older));
             }
-            for (e, key) in walked.into_iter().filter(|_| fits) {
-                known[e - 1].get_or_insert(key);
+            for (e, hash, key) in walked {
+                if fits {
+                    known[e - 1].get_or_insert(key);
+                    hashes.insert(hash);
+                } else {
+                    nowhere.insert((e, hash));
+                }
             }
         }
         Self(known)
@@ -265,6 +294,7 @@ pub fn create_vault(
         ("epoch", cbor::uint(1)),
         ("members", cbor::array([member(&vault, 1, (owner, owner.epoch), Role::Owner, &key, random)?.to_value()])),
         ("logs", cbor::array([new_log.to_value()])),
+        ("commit", cbor::bytes(keys::vault_key_commit(&key, &vault))),
     ]);
     Ok((SignedAdmin::sign(0, [0; 32], "genesis", &payload, signer), key))
 }
@@ -279,7 +309,7 @@ pub fn open_vault(vault: &Vault, account: &Hash, account_keys: &Epochs) -> Resul
         let kem = keys::account_kem(account_keys.get(s.account_epoch)?);
         seal::open(&kem, &Purpose::VaultKey { vault: &vault.id, epoch }, &s.key).ok()
     };
-    Ok(Epochs::of_vault(&vault.chains, &vault.id, direct))
+    Ok(Epochs::of_vault(vault, direct))
 }
 
 /// The collection keys an app was given: epoch, collection, key. One that does not open is a gap, as with members.
@@ -384,6 +414,7 @@ pub fn rotate_vault(
         ("apps", Value::Array(apps)),
         ("remove", cbor::array(how.remove.iter().map(cbor::bytes))),
         ("closed", closed_value(logs, how.last)),
+        ("commit", cbor::bytes(keys::vault_key_commit(&new, &vault.id))),
     ]);
     Ok((sign(vault, "rotate", payload, signer), new))
 }
@@ -421,7 +452,7 @@ pub fn grant_app(
         kem_pk: grant.kem_pk,
         write: grant.write,
         keys,
-        granted_by: signer.public(),
+        granted_by: None,
     };
     Ok(sign(vault, "grant_app", cbor::map([("app", app.to_value())]), signer))
 }

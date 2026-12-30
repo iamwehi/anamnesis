@@ -53,7 +53,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install 1.100 --profile minimal && rustup default 1.100
-      - uses: leostera/cargo-gc@main
+      - uses: leostera/cargo-gc@d7a3f3ee0a58355f3446161ddebbf3750f772c83
       - run: apps/ios/scripts/build-core.sh --macos --debug
       - run: apps/ios/scripts/test.sh
   android:
@@ -63,7 +63,7 @@ jobs:
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: 21 }
       - run: rustup toolchain install 1.100 --profile minimal -t x86_64-linux-android && rustup default 1.100
-      - uses: leostera/cargo-gc@main
+      - uses: leostera/cargo-gc@d7a3f3ee0a58355f3446161ddebbf3750f772c83
       - run: cargo install --locked cargo-ndk
       - run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.2" "ndk;30.0.16248370" > /dev/null
       # The last one looks into the finished apps: no passkey for tests may be in the release.
@@ -77,7 +77,7 @@ jobs:
       - uses: actions/setup-go@v5
         with: { go-version-file: tools/gocheck/go.mod, cache-dependency-path: tools/gocheck/go.sum }
       - run: rustup toolchain install 1.100 --profile minimal && rustup default 1.100
-      - uses: leostera/cargo-gc@main
+      - uses: leostera/cargo-gc@d7a3f3ee0a58355f3446161ddebbf3750f772c83
       - run: tools/gocheck/run.sh
   # Each example connects to a record on a real server, writes, and reads.
   sdk:
@@ -95,7 +95,7 @@ jobs:
         uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: 21 }
       - run: rustup toolchain install 1.100 --profile minimal && rustup default 1.100
-      - uses: leostera/cargo-gc@main
+      - uses: leostera/cargo-gc@d7a3f3ee0a58355f3446161ddebbf3750f772c83
       - run: examples/run.sh ${{ matrix.language }}
   fuzz:
     runs-on: ubuntu-latest

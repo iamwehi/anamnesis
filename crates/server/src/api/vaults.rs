@@ -1,5 +1,8 @@
 use super::*;
-use crate::{MAX_INVITATIONS, MAX_LOGS, MAX_MEMBERS, MAX_VAULTS, cache, storage::MemberRow};
+use crate::{
+    LOG_PAGE, MAX_ALL_LOGS, MAX_INVITATIONS, MAX_LOGS, MAX_MEMBERS, MAX_VAULT_ENTRY, MAX_VAULTS, MAX_WRITTEN,
+    MAX_WRITTEN_BY_OWNER, cache, storage::MemberRow,
+};
 use hl_account::LogOwner;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -27,6 +30,14 @@ impl Named {
         }
         self.0.into_values().collect()
     }
+}
+fn check_size(entries: &[SignedAdmin]) -> Result<()> {
+    for e in entries.iter().filter(|e| e.entry.len() > MAX_VAULT_ENTRY) {
+        if e.open()?.operation != "grant_app" {
+            return Err(Failure::new(413, "too_large"));
+        }
+    }
+    Ok(())
 }
 fn has_log(vault: &Vault, account: &Hash) -> bool {
     vault.logs.values().any(|l| l.owner == LogOwner::Account(*account))
@@ -57,6 +68,7 @@ impl<S: Storage> Server<S> {
         let (seq, entries) = admin_entries(&r.body)?;
         let (0, Some(first)) = (seq, entries.first()) else { return Err(Failure::bad("not_a_first_entry")) };
         let id: Id = first.open()?.payload.need("vault")?.as_fixed()?;
+        check_size(&entries)?;
         if tx.vault_cursor(&id, true).await?.is_some() {
             // Sent again, perhaps with more entries. Someone else's vault looks like any taken ID.
             let stored = tx.vault_log(&id, 0).await?;
@@ -121,6 +133,7 @@ impl<S: Storage> Server<S> {
         entries: Vec<SignedAdmin>,
     ) -> Result<Response> {
         let cursor = tx.vault_cursor(&id, true).await?.ok_or(Failure::not_found())?;
+        check_size(&entries)?;
         let (old, _) = self.vault_for(tx, who, &id).await?;
         let stored = tx.vault_log(&id, seq).await?;
         let new = new_entries(seq, entries, &stored, old.head().seq + 1)?;
@@ -167,7 +180,7 @@ impl<S: Storage> Server<S> {
     /// The vault log. Someone who was removed still gets it up to that entry: it proves that we hide nothing.
     pub(super) async fn vault_log(&self, tx: &mut S::Tx, who: &Who, id: Id, from: u64) -> Result<Response> {
         let vault = self.vault(tx, &id).await?;
-        let mut log = tx.vault_log(&id, from).await?;
+        let mut log = tx.vault_page(&id, from, LOG_PAGE).await?;
         if let Err(e) = self.vault_for(tx, who, &id).await {
             let last = *vault.former.get(&who.id()).ok_or(e)?;
             log.truncate((last + 1).saturating_sub(from) as usize);
@@ -185,8 +198,23 @@ impl<S: Storage> Server<S> {
             *logs.entry(l.owner).or_default() += 1;
         }
         let before = |o: &LogOwner| old.map_or(0, |v| v.logs.values().filter(|l| l.owner == *o).count());
-        if logs.iter().any(|(owner, n)| *n > MAX_LOGS && *n > before(owner)) {
+        let is_owner = |id: &Hash| new.member(id).is_some_and(|m| m.role == Role::Owner);
+        let full = new.logs.len() > MAX_ALL_LOGS;
+        let over = |owner: &LogOwner, n: usize| {
+            let by_owner = matches!(owner, LogOwner::Account(a) if is_owner(a));
+            let limit = if by_owner { MAX_ALL_LOGS } else { MAX_LOGS };
+            n > before(owner) && (n > limit || full && !by_owner)
+        };
+        if logs.iter().any(|(owner, n)| over(owner, *n)) {
             return Err(Failure::new(403, "too_many_logs"));
+        }
+        for (id, bytes) in &new.written {
+            let more = *bytes > old.and_then(|v| v.written.get(id)).copied().unwrap_or(0);
+            // Leaving is always possible.
+            let limit = if is_owner(id) { MAX_WRITTEN_BY_OWNER } else { MAX_WRITTEN };
+            if more && *bytes > limit && !new.former.contains_key(id) {
+                return Err(Failure::new(403, "log_full"));
+            }
         }
         let is_member = |a: &Hash| old.is_some_and(|o| o.member(a).is_some());
         let accepted = |v: &Vault, a: &Hash| v.member(a).is_some() && has_log(v, a);

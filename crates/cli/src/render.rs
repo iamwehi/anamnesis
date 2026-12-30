@@ -19,7 +19,7 @@ pub fn slot_entry(core: &Core, e: &SlotEntry) -> String {
         (None, false) => "skipped".into(),
     };
     let what = match &e.other_medicine {
-        Some(m) => format!("{what} of ANOTHER MEDICINE, {m}"),
+        Some(m) => format!("{what} of ANOTHER MEDICINE, {}", text::clean(m)),
         None => what,
     };
     format!("{what}, at {} by {}", e.local.replace('T', " ").get(..16).unwrap_or(&e.local), core.author_name(&e.author))
@@ -33,9 +33,10 @@ pub fn slot(core: &Core, person: &Id, s: &Slot) -> String {
         let zone = parse_id(&s.regimen)
             .and_then(|r| core.state(person).ok()?.regimen(&r))
             .and_then(|r| Some(r.versions.last()?.schedule.0["zone"].as_str()?.to_owned()));
-        time += &format!(" ({} {})", s.planned.replace('T', " "), zone.as_deref().unwrap_or("in the plan"));
+        time +=
+            &format!(" ({} {})", s.planned.replace('T', " "), text::clean(zone.as_deref().unwrap_or("in the plan")));
     }
-    let name = s.medicine_name.as_deref().unwrap_or("unknown medicine");
+    let name = text::clean(s.medicine_name.as_deref().unwrap_or("unknown medicine"));
     let mut out = format!("{time}  {name}, {dose}: {}", s.state.text());
     if s.regimen_conflict {
         out += " [the plan has contradicting versions, see `hl conflicts`]";

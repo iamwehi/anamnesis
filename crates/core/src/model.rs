@@ -124,7 +124,7 @@ impl Person {
     }
     pub fn name(&self) -> String {
         // Two vaults without a name must still look different.
-        let name = self.state.name().map(|n| n.replace(char::is_control, " "));
+        let name = self.state.name().map(|n| crate::text::clean(&n)).filter(|n| !n.trim().is_empty());
         name.unwrap_or_else(|| format!("Unnamed {}", &id_hex(&self.vault.id)[..6]))
     }
     /// After this device wrote an entry. Everything in it was checked while writing.

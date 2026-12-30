@@ -45,6 +45,10 @@ pub fn key_id(collection_key: &Secret) -> Hash {
 pub fn vault_chain_key(vault_key: &Secret, vault: &Id) -> Secret {
     kdf(vault_key.expose(), vault, b"hl/v1/vault/chain")
 }
+/// Published with every new vault key, so that a member cannot give two keys to two people.
+pub fn vault_key_commit(vault_key: &Secret, vault: &Id) -> Hash {
+    sha256(&label("hl/v1/vault/commit", &[vault, vault_key.expose()]))
+}
 pub fn account_chain_key(account_key: &Secret) -> Secret {
     kdf(account_key.expose(), b"", b"hl/v1/account/chain")
 }

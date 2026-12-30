@@ -27,8 +27,22 @@ pub const MAX_DEVICES: usize = 20;
 pub const MAX_MEMBERS: usize = 10;
 /// Invitations that wait. They cost the invited nothing, but someone could send any number.
 pub const MAX_INVITATIONS: usize = 100;
-/// Of one member in one vault, also closed ones. Every member checks the whole vault log.
-pub const MAX_LOGS: usize = 1000;
+/// Of one member in one vault, also closed ones. Every entry names all logs with something in them and must fit into 8
+/// KiB, so nobody may use up the room of the others. For an owner only the limit of all together counts.
+pub const MAX_LOGS: usize = 40;
+/// Of all together. An owner can still add one, to remove whoever made the others.
+pub const MAX_ALL_LOGS: usize = 200;
+/// One entry of an account log, and all of them.
+pub const MAX_ACCOUNT_ENTRY: usize = 64 << 10;
+pub const MAX_ACCOUNT_BYTES: u64 = 8 << 20;
+/// One entry of a vault log. Only a new app may need more: it gets the keys of every epoch.
+pub const MAX_VAULT_ENTRY: usize = 256 << 10;
+/// Of a vault log, by one member. Everyone else has to load and check all of it. An owner can write more, because they
+/// have to change the key when someone leaves.
+pub const MAX_WRITTEN: u64 = 4 << 20;
+pub const MAX_WRITTEN_BY_OWNER: u64 = 64 << 20;
+/// Entries of an account or vault log in one answer end with the one that reaches this size. Then the client asks again.
+pub const LOG_PAGE: u64 = 4 << 20;
 pub const MAX_ACCOUNT_LOG: u64 = 10_000;
 pub const MAX_BLOB_BYTES: u64 = 5_000_000_000;
 pub const PAGE: u64 = 500;
@@ -178,6 +192,10 @@ pub struct Server<S> {
 }
 
 impl<S: Storage> Server<S> {
+    /// For tests.
+    pub fn storage(&self) -> &S {
+        &self.storage
+    }
     pub fn new(storage: S, blobs: Arc<dyn ObjectStore>, push: Arc<dyn push::Sink>, config: Config) -> Self {
         let guard = auth::Guard::new((config.clock)());
         let hints = broadcast::channel(1024).0;
@@ -203,12 +221,13 @@ impl<S: Storage> Server<S> {
 
     pub async fn handle(&self, request: Request) -> Response {
         let result = self.route(&request).await;
+        self.after(&request, result).await.unwrap_or_else(Failure::response)
+    }
+    /// What every request leaves behind, whatever became of it.
+    pub(crate) async fn after<T>(&self, request: &Request, result: storage::Result<T>) -> storage::Result<T> {
         if result.as_ref().is_err_and(|f| f.status == 401 && f.code != "clock") {
-            self.note_refused(&request);
+            self.note_refused(request);
         }
-        match self.store_nonces().await.and(result) {
-            Ok(response) => response,
-            Err(failure) => failure.response(),
-        }
+        self.store_nonces().await.and(result)
     }
 }

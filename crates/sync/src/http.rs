@@ -43,7 +43,6 @@ impl Http {
             .tls_backend_preconfigured(tls()?)
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(10))
-            .timeout(Duration::from_secs(120))
             .build()
             .map_err(|_| Error::Address("the HTTP client could not be set up"))?;
         Ok(Self { client, base: check_url(url)? })
@@ -73,10 +72,20 @@ pub fn signature_headers(s: &crate::Signature) -> Vec<(&'static str, String)> {
     ]
 }
 
+/// A file may take long on a slow connection. Everything else is short.
+fn time_limit(r: &Request) -> Duration {
+    match r.method {
+        "PUT" if r.path.contains("/blobs/") => Duration::from_secs(60 + r.body.len() as u64 / (32 << 10)),
+        "GET" if r.path.contains("/blobs/") => Duration::from_secs(600),
+        _ => Duration::from_secs(120),
+    }
+}
+
 impl Transport for Http {
     fn send(&self, r: &Request) -> Result<Response> {
         let method = reqwest::Method::from_bytes(r.method.as_bytes()).map_err(|_| Error::Malformed)?;
         let mut call = self.client.request(method, format!("{}{}", self.base, r.path)).body(r.body.clone());
+        call = call.timeout(time_limit(r));
         for (name, value) in headers(r) {
             call = call.header(name, value);
         }

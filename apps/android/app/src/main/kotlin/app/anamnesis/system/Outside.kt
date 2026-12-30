@@ -72,7 +72,7 @@ class Outside(private val context: Context, val cards: CardStore, private val se
     }
     /** A reminder that came too late or never is shown now. One whose dose was logged goes away, or it could lead to a second dose. */
     private fun catchUp(plan: ReminderPlan, naming: Boolean, now: Long) {
-        val open = plan.due.map { it.id }.toSet()
+        val open = (plan.due + plan.reminders).map { it.id }.toSet()
         val shown = context.getSystemService<NotificationManager>()!!.activeNotifications
         for (one in shown) if (one.notification.channelId == DOSES && one.tag != END && one.tag !in open) notes.cancel(one.tag, one.id)
         for (one in plan.due) {

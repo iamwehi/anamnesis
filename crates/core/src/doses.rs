@@ -1,7 +1,7 @@
 use crate::{Core, Draft, Error, Record, Result, model::Person, text::unit_code};
 use hl_log::{Dose, Slot};
 use hl_schema::{Id, Map, Moment, cbor, decimal, id_hex, parse_id, time};
-use jiff::{Timestamp, civil::Date};
+use jiff::{Timestamp, ToSpan, civil::Date};
 
 /// What to log for a medicine.
 pub struct Take {
@@ -30,8 +30,8 @@ pub fn parse_dose(text: &str) -> Result<Dose> {
     if is_unclear(amount) {
         return Err(Error::usage(format!("{amount} can mean two numbers; write a thousand without a sign in between")));
     }
-    // "400 mg or 600 mg" is not a dose.
-    let one = !unit.split_whitespace().skip(1).any(|w| w == "or" || w.starts_with(|c: char| c.is_ascii_digit()));
+    // "400 mg or 600 mg" is not a dose. "1 000 mg" and "1 1/2 tablets" are, but not one of 1.
+    let one = !unit.split_whitespace().any(|w| w == "or" || w.starts_with(|c: char| c.is_numeric()));
     if decimal(amount).is_none_or(|a| a.is_sign_negative()) || unit.is_empty() || !one {
         return Err(Error::usage("write a dose as a number and a unit, such as \"50 mg\""));
     }
@@ -218,7 +218,9 @@ impl Core {
     /// What is already logged for a slot, to show before anything is added to it.
     pub fn slot(&self, person: &Id, slot: &str) -> Result<Option<Slot>> {
         let (_, planned) = time::slot(slot).ok_or_else(|| Error::usage("this is not a slot"))?;
-        for day in [planned.date().yesterday(), Ok(planned.date()), planned.date().tomorrow()].into_iter().flatten() {
+        // Zones are up to 26 hours apart. The nearest days first.
+        for n in [0i64, -1, 1, -2, 2] {
+            let Ok(day) = planned.date().checked_add(n.days()) else { continue };
             if let Some(s) = self.slots(person, day)?.into_iter().find(|s| s.id == slot) {
                 return Ok(Some(s));
             }

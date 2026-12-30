@@ -84,6 +84,8 @@ pub trait Tx: Send + 'static {
     methods! {
         /// Entries from `from` on. `None` if there is no such account; a deleted one is `Some` only for `account_log`.
         fn account_log(id: &Hash, from: u64) -> Option<Vec<SignedAdmin>>;
+        /// The same, up to the entry that reaches this many bytes.
+        fn account_page(id: &Hash, from: u64, bytes: u64) -> Option<Vec<SignedAdmin>>;
         fn is_deleted(id: &Hash) -> bool;
         /// Serializes everything that changes this account until the end of the transaction.
         fn lock_account(id: &Hash) -> ();
@@ -110,6 +112,7 @@ pub trait Tx: Send + 'static {
         fn vault_cursor(id: &Id, lock: bool) -> Option<u64>;
         fn set_vault_cursor(id: &Id, cursor: u64) -> ();
         fn vault_log(id: &Id, from: u64) -> Vec<SignedAdmin>;
+        fn vault_page(id: &Id, from: u64, bytes: u64) -> Vec<SignedAdmin>;
         fn append_vault(id: &Id, seq: u64, entry: &SignedAdmin) -> ();
         fn set_members(vault: &Id, rows: &[MemberRow]) -> ();
         /// Removes the vault with everything in it.

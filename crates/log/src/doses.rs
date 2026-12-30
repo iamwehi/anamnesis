@@ -207,6 +207,10 @@ pub struct AsNeeded {
     pub max_per_day: Option<String>,
 }
 
+/// Of the mixes of contradicting changes, and of the doses of a slot. The plan is in conflict long before that many, and
+/// nobody may make the others compute them all.
+const MOST: usize = 64;
+
 /// One consistent history of a regimen: the conflicting changes are in different timelines.
 type Timeline = Vec<DoseVersion>;
 
@@ -226,7 +230,7 @@ impl State {
 
     /// The changes that count, and those among them that contradict each other.
     fn settled_changes(&self, regimen: usize) -> (Vec<usize>, BTreeSet<usize>) {
-        let settled = self.graph.settle(&self.changes_of(regimen));
+        let settled = self.graph.settle(&self.changes_of(regimen), &self.topic(regimen));
         let mut split: BTreeSet<usize> = settled.reopened.clone();
         let effective = |i: usize| self.date(self.data(i), "effective");
         for (n, a) in settled.counts.iter().enumerate() {
@@ -267,12 +271,23 @@ impl State {
             // One alternative per author: their last change with all those they knew of. Never a mix nobody wrote.
             let mut alternatives: Vec<Vec<(usize, &Map)>> = Vec::new();
             for last in self.graph.latest(&split) {
-                let branch = split.iter().copied().filter(|s| *s == last || self.graph.before(*s, last));
+                let branch: Vec<usize> =
+                    split.iter().copied().filter(|s| *s == last || self.graph.before(*s, last)).collect();
+                let mixes = branch.iter().fold(1usize, |n, c| n.saturating_mul(self.versions(*c).len()));
+                if mixes > MOST {
+                    // Too many to show every mix. Still every version of every change is in one of them.
+                    let most = branch.iter().map(|c| self.versions(*c).len()).max().unwrap_or(1);
+                    alternatives.extend((0..most).map(|n| {
+                        let one = |c: &usize| (*c, &self.versions(*c)[n % self.versions(*c).len()]);
+                        plain.iter().copied().chain(branch.iter().map(one)).collect()
+                    }));
+                    continue;
+                }
                 let mut lists = vec![plain.clone()];
                 for change in branch {
                     let longer = |l: &Vec<(usize, &'a Map)>, v: &'a Map| [&l[..], &[(change, v)]].concat();
-                    lists =
-                        self.versions(change).iter().flat_map(|v| lists.iter().map(move |l| longer(l, v))).collect();
+                    let versions = self.versions(change).iter();
+                    lists = versions.flat_map(|v| lists.iter().map(move |l| longer(l, v))).collect();
                 }
                 alternatives.extend(lists);
             }
@@ -301,18 +316,19 @@ impl State {
             reason: base.get("reason").and_then(Value::as_text).map(Into::into),
         };
         let mut out = vec![now.clone()];
-        let mut stopped_by = None;
+        let mut stops: Vec<usize> = Vec::new();
         for (i, data) in self.in_order(changes) {
             let stop = self.node(i).event.kind == "RegimenStopped";
             if stop {
                 now.stopped = true;
-                stopped_by = Some(i);
+                stops.push(i);
             } else {
-                // A change planned before the stop ends with it. Only one written afterwards starts the medicine again.
-                if stopped_by.is_some_and(|s| !self.graph.before(s, i)) {
+                // A change planned before the stop ends with it. Only one written after every stop starts the medicine
+                // again: a planned pause does not undo a stop that somebody wrote later.
+                if stops.iter().any(|s| !self.graph.before(*s, i)) {
                     continue;
                 }
-                stopped_by = None;
+                stops.clear();
                 now.stopped = false;
                 if let Some(d) = Dose::read(data.get("dose")) {
                     now.dose = d;
@@ -407,22 +423,38 @@ impl State {
                     entries: vec![],
                     regimen_conflict: conflict,
                 });
-                if !slot.doses.iter().any(|d| d.same(&dose)) {
+                if slot.doses.len() < MOST && !slot.doses.iter().any(|d| d.same(&dose)) {
                     slot.doses.push(dose);
                 }
             }
         }
         // What was logged stays visible even if the plan was changed later.
         let logged = self.logged_slots();
+        let mut timelines: BTreeMap<usize, Vec<Timeline>> = BTreeMap::new();
         for id in logged.keys() {
-            if out.keys().any(|(known, _)| known == id) {
+            let Some((regimen, planned)) = time::slot(id) else { continue };
+            // Zones are up to 26 hours apart.
+            let near = day.until(planned.date()).is_ok_and(|s| s.get_days().abs() <= 2);
+            if !near || out.keys().any(|(known, _)| known == id) {
                 continue;
             }
-            let Some((regimen, planned)) = time::slot(id) else { continue };
-            let plan = self.index(&regimen).map(|i| self.data(i));
-            let zone_of_plan = plan
-                .and_then(|m| m.get("schedule"))
-                .map_or_else(|| zone.clone(), |s| Schedule(json::to_json(s)).zone(zone));
+            let index = self.index(&regimen);
+            let plan = index.map(|i| self.data(i));
+            // In the zone that the plan had on that day, so that no other day shows it, too.
+            let zone_of_plan = index.filter(|i| self.node(*i).event.kind == "RegimenStarted").and_then(|i| {
+                let all = timelines.entry(i).or_insert_with(|| self.timelines(i));
+                let on = |t: &Timeline| {
+                    let v = t.iter().rfind(|v| time::date(&v.from).is_some_and(|f| f <= planned.date()));
+                    v.or(t.first()).cloned()
+                };
+                let has = |v: &DoseVersion| {
+                    let (d, at) = (planned.date(), planned.time());
+                    v.is_active(d) && v.schedule.is_on(d) && v.schedule.times().any(|(t, _)| t == at)
+                };
+                let versions: Vec<DoseVersion> = all.iter().filter_map(on).collect();
+                versions.iter().find(|v| has(v)).or(versions.first()).map(|v| v.schedule.zone(zone))
+            });
+            let zone_of_plan = zone_of_plan.unwrap_or_else(|| zone.clone());
             let Ok(at) = zone_of_plan.to_timestamp(planned) else { continue };
             if zone.to_datetime(at).date() != day {
                 continue;
@@ -447,7 +479,7 @@ impl State {
         for slot in &mut out {
             let group = logged.get(&slot.id).map_or(&[][..], Vec::as_slice);
             let in_future = time::utc(&slot.instant).is_some_and(|t| t > now);
-            (slot.state, slot.entries) = self.state_of_group(group, in_future);
+            (slot.state, slot.entries) = self.state_of_group(&slot.id, group, in_future);
         }
         // Not in the plan any more, and nothing that was logged for it counts.
         out.retain(|s| !s.doses.is_empty() || !s.entries.is_empty());
@@ -492,11 +524,11 @@ impl State {
     /// What was logged for a slot and counts.
     pub fn slot_entries(&self, slot: &str) -> Vec<SlotEntry> {
         let group = self.logged_slots().remove(slot).unwrap_or_default();
-        self.state_of_group(&group, false).1
+        self.state_of_group(slot, &group, false).1
     }
 
-    fn state_of_group(&self, group: &[usize], in_future: bool) -> (SlotState, Vec<SlotEntry>) {
-        let settled = self.graph.settle(group);
+    fn state_of_group(&self, slot: &str, group: &[usize], in_future: bool) -> (SlotState, Vec<SlotEntry>) {
+        let settled = self.graph.settle(group, slot);
         let mut entries: Vec<usize> = settled.counts.clone();
         entries.sort_by_key(|i| self.node(*i).display_key());
         let taken = entries.iter().filter(|i| self.is_taken(**i)).count();
@@ -544,7 +576,7 @@ impl State {
     pub(crate) fn find_slot_conflicts(&mut self) {
         let mut found = Vec::new();
         for (slot, group) in self.logged_slots() {
-            let (state, entries) = self.state_of_group(&group, false);
+            let (state, entries) = self.state_of_group(&slot, &group, false);
             if state == SlotState::Conflict {
                 let ids: Vec<usize> =
                     entries.iter().filter_map(|e| parse_id(&e.id)).filter_map(|id| self.index(&id)).collect();

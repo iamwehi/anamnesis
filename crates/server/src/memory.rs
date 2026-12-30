@@ -79,6 +79,9 @@ impl Tx for MemoryTx {
     async fn account_log(&mut self, id: &Hash, from: u64) -> Result<Option<Vec<SignedAdmin>>> {
         Ok(self.data.accounts.get(id).map(|a| a.log.iter().skip(from as usize).cloned().collect()))
     }
+    async fn account_page(&mut self, id: &Hash, from: u64, bytes: u64) -> Result<Option<Vec<SignedAdmin>>> {
+        Ok(self.data.accounts.get(id).map(|a| page(&a.log, from, bytes)))
+    }
     async fn is_deleted(&mut self, id: &Hash) -> Result<bool> {
         Ok(self.data.accounts.get(id).is_some_and(|a| a.deleted))
     }
@@ -154,6 +157,9 @@ impl Tx for MemoryTx {
     }
     async fn vault_log(&mut self, id: &Id, from: u64) -> Result<Vec<SignedAdmin>> {
         Ok(self.data.vaults.get(id).map(|v| v.log.iter().skip(from as usize).cloned().collect()).unwrap_or_default())
+    }
+    async fn vault_page(&mut self, id: &Id, from: u64, bytes: u64) -> Result<Vec<SignedAdmin>> {
+        Ok(self.data.vaults.get(id).map(|v| page(&v.log, from, bytes)).unwrap_or_default())
     }
     async fn append_vault(&mut self, id: &Id, _: u64, entry: &SignedAdmin) -> Result<()> {
         if let Some(v) = self.vault(id) {
@@ -334,4 +340,14 @@ impl Tx for MemoryTx {
         *sum += amount;
         Ok(*sum)
     }
+}
+
+fn page(log: &[SignedAdmin], from: u64, bytes: u64) -> Vec<SignedAdmin> {
+    let mut before = 0;
+    let fits = |e: &&SignedAdmin| {
+        let fits = before < bytes;
+        before += e.entry.len() as u64;
+        fits
+    };
+    log.iter().skip(from as usize).take_while(fits).cloned().collect()
 }

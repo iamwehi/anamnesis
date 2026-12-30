@@ -3,7 +3,11 @@ mod kit;
 use hl_account::{build::*, *};
 use hl_crypto::{Secret, keys, sha256};
 use hl_schema::{Id, cbor};
-use hl_server::{memory::Memory, push::Push, storage::Storage};
+use hl_server::{
+    memory::Memory,
+    push::Push,
+    storage::{Storage, Tx},
+};
 use hl_sync::{Transport, pairing};
 use kit::*;
 use object_store::ObjectStoreExt;
@@ -42,6 +46,34 @@ fn all<S: Storage>(new: impl Fn() -> Local<S>) {
     pairings(l);
     timers(l);
     deleting(l);
+    long_logs(l);
+}
+
+/// A log comes in parts, and every part starts with what was asked for.
+fn long_logs<S: Storage>(l: &Local<S>) {
+    let mut a = Raw::joined(l, &l.clock);
+    let (v, _) = a.vault();
+    for n in 1..4u64 {
+        let vault = a.see(&v);
+        let log = a.id();
+        let e = add_log(&vault, log, a.owner(), &a.keys().sign);
+        a.api().append_vault(&v, n, 0, &[e]).unwrap();
+    }
+    let whole = a.api().vault_log(&v, 0).unwrap();
+    assert_eq!(whole.len(), 4);
+    let first = whole[1].entry.len() as u64;
+    let id = a.account.id;
+    l.runtime.block_on(async {
+        let mut tx = l.server.storage().begin_read().await.unwrap();
+        for (bytes, n) in [(1, 1), (first, 1), (first + 1, 2), (1 << 20, 3)] {
+            assert!(tx.vault_page(&v, 1, bytes).await.unwrap() == whole[1..=n], "{bytes}");
+        }
+        assert!(tx.vault_page(&v, 4, 1).await.unwrap().is_empty());
+        assert_eq!(tx.account_page(&id, 0, 1).await.unwrap().map(|p| p.len()), Some(1));
+        assert_eq!(tx.account_page(&id, 9, 1).await.unwrap().map(|p| p.len()), Some(0));
+        assert!(tx.account_page(&[0; 32], 0, 1).await.unwrap().is_none());
+        tx.rollback().await;
+    });
 }
 
 fn requests<S: Storage>(l: &Local<S>) {

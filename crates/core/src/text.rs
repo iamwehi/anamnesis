@@ -19,7 +19,7 @@ pub fn type_title(kind: &str) -> String {
 }
 
 pub fn dose(d: &Dose) -> String {
-    format!("{} {}", d.amount, unit(&d.unit))
+    clean(&format!("{} {}", d.amount, unit(&d.unit)))
 }
 
 /// Codes of UCUM that people write in another way. They mean exactly the same.
@@ -68,7 +68,7 @@ pub fn schedule(s: &Schedule, device_zone: &str) -> String {
         .collect();
     let follow = match s.0["zone"].as_str() {
         _ if s.0["follow"] == "traveller" => ", local time while travelling".into(),
-        Some(z) if z != device_zone => format!(" in {z}"),
+        Some(z) if z != device_zone => format!(" in {}", clean(z)),
         _ => String::new(),
     };
     format!("{when} at {}{follow}", times.join(", "))
@@ -76,7 +76,9 @@ pub fn schedule(s: &Schedule, device_zone: &str) -> String {
 
 /// Characters that nobody sees and that turn the text after them around. Letters of right-to-left languages need none.
 pub fn is_trick(c: char) -> bool {
-    matches!(c, '\u{200b}' | '\u{202a}'..='\u{202e}' | '\u{2060}' | '\u{2066}'..='\u{2069}' | '\u{feff}')
+    matches!(c,
+        '\u{61c}' | '\u{180e}' | '\u{200b}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}'
+        | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{2069}' | '\u{feff}' | '\u{e0000}'..='\u{e007f}')
 }
 /// A text without line breaks and control characters, so that a stored text cannot look like something else.
 pub fn clean(s: &str) -> String {
@@ -86,6 +88,25 @@ pub fn clean(s: &str) -> String {
         .collect::<Vec<_>>()
         .join(" ")
 }
+
+/// A text for a card that asks for a yes: what is saved, with nothing hidden in it. Its lines stay, but none of them can
+/// look like another field.
+pub fn in_full(s: &str) -> String {
+    let mut out = String::new();
+    for c in s.chars() {
+        match c {
+            '\r' => {}
+            '\n' | '\u{85}' | '\u{2028}' | '\u{2029}' => out.push_str("\n↵ "),
+            c if is_trick(c) || c.is_control() && c != '\t' => out += &format!("[U+{:04X}]", c as u32),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// How far a label follows links, such as from a moved appointment to the appointment. No honest entry needs more, and
+/// one of a changed client can point to itself.
+const LINKS: usize = 4;
 
 /// Turns entries into words.
 #[derive(Clone, Copy)]
@@ -119,27 +140,30 @@ const NAMES: [&str; 13] = [
 impl Words<'_> {
     /// The one thing that names an entry, such as the medicine or the substance. All versions during a conflict.
     pub fn label(&self, r: &Record) -> String {
+        self.label_within(r, LINKS)
+    }
+    fn label_within(&self, r: &Record, links: usize) -> String {
         let mut out: Vec<String> = Vec::new();
         for d in versions(r) {
-            let label = self.label_of(d);
+            let label = self.label_of(d, links);
             if !out.contains(&label) {
                 out.push(label);
             }
         }
         out.join(" / ")
     }
-    fn label_of(&self, d: &Json) -> String {
-        let unknown = || "unknown medicine".to_owned();
+    fn label_of(&self, d: &Json, links: usize) -> String {
+        let named = |name: Option<String>| name.map_or_else(|| "unknown medicine".to_owned(), |n| clean(&n));
         if let Some(m) = d["medicine"].as_str() {
-            return parse_id(m).and_then(|id| self.state.medicine_name(&id)).unwrap_or_else(unknown);
+            return named(parse_id(m).and_then(|id| self.state.medicine_name(&id)));
         }
         if let Some((id, _)) = d["slot"].as_str().and_then(hl_schema::time::slot) {
-            return self.state.regimen(&id).and_then(|r| r.medicine_name).unwrap_or_else(unknown);
+            return named(self.state.regimen(&id).and_then(|r| r.medicine_name));
         }
-        const LINKS: [&str; 8] =
+        const FIELDS: [&str; 8] =
             ["regimen", "symptom", "appointment", "diagnosis", "allergy", "implant", "recommendation", "target"];
-        if let Some(id) = LINKS.iter().find_map(|f| parse_id(d[*f].as_str()?)) {
-            return self.reference(&id);
+        if let Some(id) = FIELDS.iter().find_map(|f| parse_id(d[*f].as_str()?)) {
+            return self.reference_within(&id, links.saturating_sub(1));
         }
         clean(NAMES.iter().find_map(|n| d[*n].as_str()).unwrap_or_default())
     }
@@ -169,9 +193,13 @@ impl Words<'_> {
 
     /// Another entry in words; "unknown" if it is missing.
     pub fn reference(&self, id: &Id) -> String {
+        self.reference_within(id, LINKS)
+    }
+    fn reference_within(&self, id: &Id, links: usize) -> String {
         match self.state.record(id) {
             Some(r) if hl_schema::is_private(&r.collection) && !self.private => "private entry".into(),
-            Some(r) => self.label(&r),
+            Some(_) if links == 0 => format!("entry {}", &id_hex(id)[..8]),
+            Some(r) => self.label_within(&r, links),
             None => format!("unknown entry {}", &id_hex(id)[..8]),
         }
     }
@@ -184,7 +212,13 @@ impl Words<'_> {
         let mut names: Vec<&str> = known.iter().map(|f| f.name).filter(|n| data.contains_key(*n)).collect();
         names.extend(data.keys().map(String::as_str).filter(|k| !known.iter().any(|f| f.name == *k)));
         let shown = names.into_iter().filter(|n| !matches!(*n, "key" | "sha256" | "blob" | "places"));
-        shown.map(|n| (clean(n).replace('_', " "), self.value(&data[n]))).collect()
+        let value = |v: &Json| match v {
+            Json::String(_) | Json::Array(_) => self.value(v),
+            // Texts inside a group.
+            _ if self.exact.is_some() => in_full(&self.value(v)),
+            _ => self.value(v),
+        };
+        shown.map(|n| (clean(n).replace('_', " "), value(&data[n]))).collect()
     }
 
     fn value(&self, v: &Json) -> String {
@@ -196,6 +230,7 @@ impl Words<'_> {
                     let name = self.exact.and_then(|_| self.state.regimen(&plan)?.medicine_name);
                     name.map_or_else(|| planned.to_string(), |n| format!("{}, planned for {planned}", clean(&n)))
                 }
+                _ if self.exact.is_some() => in_full(s),
                 _ => s.clone(),
             },
             Json::Array(a) => a.iter().map(|v| self.value(v)).collect::<Vec<_>>().join("; "),
@@ -233,11 +268,17 @@ impl Words<'_> {
         let mut variants: Vec<String> = Vec::new();
         for data in versions(r) {
             let mut rest = Vec::new();
+            // The unit stands behind its number.
+            let counted = |name: &str| matches!(name, "amount" | "left");
+            let has_number = ["amount", "left"].iter().any(|n| data[*n].is_string());
             for (name, v) in self.details(&r.kind, data) {
                 let v = clean(&v);
-                if v != label && !matches!(name.as_str(), "medicine" | "target" | "unit") {
+                if v != label && !matches!(name.as_str(), "medicine" | "target") && (name != "unit" || !has_number) {
                     rest.push(match name.as_str() {
-                        "amount" => clean(&format!("{v} {}", unit(data["unit"].as_str().unwrap_or_default()))),
+                        n if counted(n) => {
+                            let v = clean(&format!("{v} {}", unit(data["unit"].as_str().unwrap_or_default())));
+                            if n == "left" { format!("left: {}", v.trim()) } else { v }
+                        }
                         "slot" => format!("planned for {v}"),
                         _ => format!("{name}: {v}"),
                     });

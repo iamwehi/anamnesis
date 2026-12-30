@@ -87,6 +87,8 @@ pub struct Account {
     pub chains: Vec<Vec<u8>>,
     pub keys: BTreeMap<SignPk, KeyLife>,
     pub head: Head,
+    /// Length of all entries.
+    pub bytes: u64,
 }
 
 impl Account {
@@ -116,6 +118,7 @@ impl Account {
             chains: vec![],
             keys,
             head: Head { seq: 0, hash: signed.hash() },
+            bytes: signed.entry.len() as u64,
         })
     }
 
@@ -139,6 +142,7 @@ impl Account {
             _ => return Err(Error::NewerVersion),
         }
         self.head = Head { seq: entry.seq, hash: signed.hash() };
+        self.bytes += signed.entry.len() as u64;
         Ok(())
     }
 

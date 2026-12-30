@@ -114,7 +114,9 @@ fun FieldEditor(field: Field, person: Person, value: JsonElement?, change: (Json
         // A stored moment has more than the local time. It stays whole unless it is changed here.
         "moment" -> {
             if (field.required) LaunchedEffect(Unit) { if (value == null) set(Clock.local(LocalDateTime.now())) }
-            MomentItems(title, Clock.local(now.ifEmpty { value["local"].string.orEmpty() }), { set(null) }.takeIf { !field.required }) { set(Clock.local(it)) }
+            // It is the time on the clock where it was entered, and stays so.
+            val zone = remember { value["zone"].string }.takeIf { it != ZoneId.systemDefault().id }
+            MomentItems(if (zone == null) title else "$title, $zone", Clock.local(now.ifEmpty { value["local"].string.orEmpty() }), { set(null) }.takeIf { !field.required }) { set(Clock.local(it)) }
         }
         "partial_date" -> TextLine(title, now, "A year, a month or a day: 2019, 2019-04 or 2019-04-27") { set(it) }
         "record" -> RecordChoice(title, field, person, now) { set(it) }

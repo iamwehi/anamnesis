@@ -153,10 +153,18 @@ pub fn forms() -> Json {
 impl Core {
     /// Forms give a moment as the local time on this device, such as `2027-02-01T14:30`. This makes it complete.
     pub fn complete_form(&self, name: &str, data: &mut Json) -> Result<()> {
+        self.complete_correction(name, data, &Json::Null)
+    }
+    /// The same for a correction of `old`. A moment stays in the zone in which it was entered: the form shows its local
+    /// time there, and the device may be somewhere else by now.
+    pub fn complete_correction(&self, name: &str, data: &mut Json, old: &Json) -> Result<()> {
         let def = type_def(name).ok_or_else(|| Error::usage(format!("there is no type {name}")))?;
         for f in def.fields.iter().filter(|f| matches!(f.kind, Kind::Moment)) {
             let Some(local) = data.get(f.name).and_then(Json::as_str) else { continue };
-            let moment = self.moment_of(local)?;
+            let moment = match old[f.name]["zone"].as_str() {
+                Some(zone) => Moment::from_local(local_time(local)?, zone)?,
+                None => self.moment_of(local)?,
+            };
             data[f.name] = json!({"instant": moment.instant, "zone": moment.zone, "local": moment.local});
         }
         unit_codes(data);
@@ -164,9 +172,12 @@ impl Core {
     }
     /// A local time on this device.
     pub fn moment_of(&self, local: &str) -> Result<Moment> {
-        let at = hl_schema::time::local(local).ok_or_else(|| Error::usage("this is not a time"))?;
-        Ok(Moment::from_local(at, self.zone())?)
+        Ok(Moment::from_local(local_time(local)?, self.zone())?)
     }
+}
+
+fn local_time(text: &str) -> Result<jiff::civil::DateTime> {
+    hl_schema::time::local(text).ok_or_else(|| Error::usage("this is not a time"))
 }
 
 fn unit_codes(data: &mut Json) {

@@ -186,19 +186,19 @@ impl Core {
 
     /// Every event of a person, with all fields, for the readable export.
     pub fn export_events(&self, person: &Id) -> Result<Vec<Json>> {
+        self.exported(person, true)
+    }
+    pub(crate) fn exported(&self, person: &Id, private: bool) -> Result<Vec<Json>> {
         let mut items: Vec<_> = self.m.person(person)?.read.items.iter().collect();
+        // By where it is stored and by what it is. Its ID says nothing: another entry can have it, too.
+        let hidden = |i: &hl_log::Item| {
+            hl_schema::is_private(&i.collection) || i.event.collection().is_some_and(hl_schema::is_private)
+        };
+        items.retain(|i| private || !hidden(i));
         items.sort_by_key(|i| (i.event.clock, i.event.id, i.log, i.seq));
         // Two copies of one device can send the same entry at the same moment. Then it is stored in two places, and
-        // whoever counts doses in the export must not count it twice. A retraction names other places in each copy.
-        items.dedup_by(|b, a| {
-            let (a, b) = (&a.event, &b.event);
-            let data = |e: &hl_schema::Event| {
-                let mut data = e.data.clone();
-                data.retain(|name, _| e.kind != "EventRetracted" || name != "places");
-                data
-            };
-            (a.id, &a.kind, a.author, &a.at) == (b.id, &b.kind, b.author, &b.at) && data(a) == data(b)
-        });
+        // whoever counts doses in the export must not count it twice.
+        items.dedup_by(|b, a| crate::write::is_same(&a.event, &b.event));
         Ok(items.into_iter().map(|i| json::event_to_json(&i.event)).collect())
     }
 }

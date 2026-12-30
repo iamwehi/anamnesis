@@ -83,7 +83,7 @@ pub struct Detail {
 
 impl State {
     pub fn new(items: &[Item]) -> Self {
-        let graph = Graph::new(items);
+        let mut graph = Graph::new(items);
         let n = graph.nodes.len();
         let mut about: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
         let mut retracted = BTreeSet::new();
@@ -114,7 +114,7 @@ impl State {
         let mut conflicts = Vec::new();
         let mut versions: Vec<Vec<Map>> = graph.nodes.iter().map(|n| vec![n.event.data.clone()]).collect();
         for (target, list) in corrections {
-            let chosen = graph.standing(&list);
+            let chosen = graph.standing(&list, "");
             if chosen.len() > 1 && !retracted.contains(&target) {
                 conflicts.push(conflict(&graph, "correction", id_hex(&graph.nodes[target].event.id), &chosen));
             }
@@ -123,6 +123,9 @@ impl State {
                 versions[target] =
                     chosen.iter().filter_map(|c| corrected_data(&graph.nodes[*c].event, original)).collect();
             }
+        }
+        for i in &retracted {
+            graph.topics.insert(*i, topics(&graph.nodes[*i].event.kind, &versions[*i]));
         }
         let mut state = Self { graph, versions, retracted, aside: BTreeSet::new(), about, conflicts };
         state.aside = state.find_aside();
@@ -134,13 +137,13 @@ impl State {
     }
 
     fn find_aside(&self) -> BTreeSet<usize> {
-        let mut groups: Vec<Vec<usize>> = self.logged_slots().into_values().collect();
-        groups.extend(self.all("RegimenStarted").into_iter().map(|r| self.changes_of(r)));
+        let mut groups: Vec<(String, Vec<usize>)> = self.logged_slots().into_iter().collect();
+        groups.extend(self.all("RegimenStarted").into_iter().map(|r| (self.topic(r), self.changes_of(r))));
         let appointments = self.all("AppointmentPlanned").into_iter();
-        groups.extend(appointments.map(|a| self.pointing("AppointmentMoved", "appointment", a)));
+        groups.extend(appointments.map(|a| (self.topic(a), self.pointing("AppointmentMoved", "appointment", a))));
         let mut out = BTreeSet::new();
-        for g in groups {
-            let counts = self.graph.settle(&g).counts;
+        for (topic, g) in groups {
+            let counts = self.graph.settle(&g, &topic).counts;
             out.extend(g.into_iter().filter(|e| !counts.contains(e)));
         }
         out
@@ -177,6 +180,16 @@ impl State {
         let id = self.node(target).event.id;
         let names = |m: &Map| m.get(field).and_then(|v| v.as_fixed::<16>().ok()) == Some(id);
         self.all(kind).into_iter().filter(|i| self.versions(*i).iter().any(names)).collect()
+    }
+    /// Whether some entry ended another one. While corrections contradict each other about which one it is, none ended.
+    fn is_ended(&self, target: usize, closed_by: &str, field: &str) -> bool {
+        let id = self.node(target).event.id;
+        let names = |m: &Map| m.get(field).and_then(|v| v.as_fixed::<16>().ok()) == Some(id);
+        self.all(closed_by).into_iter().any(|i| self.versions(i).iter().all(names))
+    }
+    /// What the changes of a plan or appointment are about.
+    pub(crate) fn topic(&self, of: usize) -> String {
+        id_hex(&self.node(of).event.id)
     }
     pub(crate) fn index(&self, id: &Id) -> Option<usize> {
         self.graph.by_id.get(id).or_else(|| self.graph.by_id.get(self.graph.names.get(id)?)).copied()
@@ -277,11 +290,11 @@ impl State {
     pub fn conflict_about(&self, subject: &str) -> Option<&Conflict> {
         self.conflicts.iter().find(|c| c.subject == subject)
     }
-    /// Entries that carry the ID of another event.
     /// Whether the author of one event had seen the other.
     pub fn knew(&self, later: &Id, earlier: &Id) -> bool {
         self.index(later).zip(self.index(earlier)).is_some_and(|(l, e)| self.graph.knows(l, e))
     }
+    /// Entries that carry the ID of another event.
     pub fn reused_ids(&self) -> &[(Id, u64)] {
         &self.graph.reused
     }
@@ -289,7 +302,7 @@ impl State {
     pub fn allergies(&self) -> Allergies {
         let recorded = self.all("AllergyRecorded");
         let active: Vec<usize> =
-            recorded.iter().copied().filter(|a| self.pointing("AllergyEnded", "allergy", *a).is_empty()).collect();
+            recorded.iter().copied().filter(|a| !self.is_ended(*a, "AllergyEnded", "allergy")).collect();
         if !active.is_empty() {
             return Allergies::Active { allergies: self.records(active) };
         }
@@ -302,7 +315,7 @@ impl State {
     }
 
     fn still_open(&self, kind: &str, closed_by: &str, field: &str) -> Vec<Record> {
-        self.records(self.all(kind).into_iter().filter(|i| self.pointing(closed_by, field, *i).is_empty()))
+        self.records(self.all(kind).into_iter().filter(|i| !self.is_ended(*i, closed_by, field)))
     }
     pub fn active_diagnoses(&self) -> Vec<Record> {
         self.still_open("DiagnosisRecorded", "DiagnosisClosed", "diagnosis")
@@ -322,7 +335,7 @@ impl State {
         let mut out = Vec::new();
         for i in self.all("AppointmentPlanned") {
             let moves = self.pointing("AppointmentMoved", "appointment", i);
-            let last = self.graph.standing(&moves);
+            let last = self.graph.standing(&moves, &self.topic(i));
             let sources = if last.is_empty() { vec![i] } else { last };
             let mut starts: Vec<Json> = Vec::new();
             for v in sources.iter().flat_map(|s| self.versions(*s)).filter_map(|m| m.get("starts")) {
@@ -332,8 +345,8 @@ impl State {
                 }
             }
             starts.sort_by_key(|s| s["instant"].as_str().map(str::to_owned));
-            let done = !self.pointing("AppointmentCompleted", "appointment", i).is_empty();
-            let cancelled = !self.pointing("AppointmentCancelled", "appointment", i).is_empty();
+            let done = self.is_ended(i, "AppointmentCompleted", "appointment");
+            let cancelled = self.is_ended(i, "AppointmentCancelled", "appointment");
             let status = match (done, cancelled) {
                 (true, true) => "completed_and_cancelled",
                 (true, false) => "completed",
@@ -368,7 +381,7 @@ impl State {
     fn details_with(&self, field: &str) -> Vec<usize> {
         let list: Vec<usize> =
             self.all("PersonDetailsUpdated").into_iter().filter(|i| self.data(*i).contains_key(field)).collect();
-        self.graph.standing(&list)
+        self.graph.standing(&list, field)
     }
     /// All names while two were given at the same time, so that nobody writes to the wrong person.
     pub fn name(&self) -> Option<String> {
@@ -380,7 +393,7 @@ impl State {
     fn find_other_conflicts(&mut self) {
         let mut found = Vec::new();
         for i in self.all("AppointmentPlanned") {
-            let last = self.graph.standing(&self.pointing("AppointmentMoved", "appointment", i));
+            let last = self.graph.standing(&self.pointing("AppointmentMoved", "appointment", i), &self.topic(i));
             if last.len() > 1 {
                 found.push(self.conflict("appointment", id_hex(&self.node(i).event.id), &last));
             }
@@ -394,6 +407,22 @@ impl State {
         }
         self.conflicts.extend(found);
     }
+}
+
+/// What an entry can contradict others about: a slot, a plan, an appointment or a personal detail.
+fn topics(kind: &str, versions: &[Map]) -> BTreeSet<String> {
+    let id = |field: &str, m: &Map| Some(id_hex(&m.get(field)?.as_fixed().ok()?));
+    let one = |m: &Map| -> Vec<String> {
+        let topic = match kind {
+            "DoseTaken" | "DoseSkipped" => m.get("slot").and_then(|s| Some(s.as_text()?.to_owned())),
+            "RegimenChanged" | "RegimenStopped" => id("regimen", m),
+            "AppointmentMoved" => id("appointment", m),
+            "PersonDetailsUpdated" => return m.keys().cloned().collect(),
+            _ => None,
+        };
+        topic.into_iter().collect()
+    };
+    versions.iter().flat_map(one).collect()
 }
 
 fn conflict(graph: &Graph, about: &'static str, subject: String, events: &[usize]) -> Conflict {

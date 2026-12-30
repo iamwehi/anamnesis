@@ -5,7 +5,7 @@
 use crate::{
     Core, Error, Result,
     model::{Model, Person, log_meta},
-    write::{places_of, retracted_places, targets},
+    write::{is_same, places_of, retracted_places, targets},
 };
 use hl_account::{Account, AccountSource, LogInfo, LogOwner, Rights, Role, Vault, build};
 use hl_crypto::{
@@ -45,6 +45,9 @@ pub enum Problem {
     /// They stay on this device.
     #[error("Some entries made here cannot be sent, because your role in this record changed")]
     NotAllowed,
+    /// It stays on this device.
+    #[error("An entry made here is too long to be sent now; write it again in two parts")]
+    TooLong,
     #[error("This record changes too often right now; sync again")]
     Busy,
     /// A member sealed something useless. New entries wait, because the older keys may be known to people who left.
@@ -274,12 +277,16 @@ pub fn sync(core: &Mutex<Core>, transport: &dyn Transport) -> Result<SyncReport>
     let heads: BTreeMap<Id, VaultHead> = s.api.vaults()?.into_iter().map(|h| (h.vault, h)).collect();
     let mut all: BTreeSet<Id> = heads.keys().copied().collect();
     all.extend(lock(core).db.read(|tx| tx.vaults())?);
+    let mut synced = Vec::new();
     for id in all {
         let mut run = Run::new(id);
         let had_access = lock(core).m.vaults.get(&id).is_some_and(Person::has_access);
         let result = s.vault(&mut run, heads.get(&id));
         report.sent += run.sent;
         report.received += run.received;
+        if result.is_ok() {
+            synced.push(id);
+        }
         match result {
             Ok(()) if is_app => {}
             Ok(()) => match s.update_timers(&id) {
@@ -297,6 +304,7 @@ pub fn sync(core: &Mutex<Core>, transport: &dyn Transport) -> Result<SyncReport>
         report.claims.extend(run.claims.iter().map(|a| (id_hex(&id), hex::encode(a))));
         s.settle(&mut report, id, &run.problems | &run.warnings)?;
     }
+    s.send_files(&mut report, synced)?;
     Ok(report)
 }
 
@@ -504,7 +512,7 @@ impl<'a> Session<'a> {
         for _ in 0..8 {
             // Our own entries first, so that a new role or key does not find them waiting.
             self.vault(&mut run, None)?;
-            if let Some(p) = run.problems.iter().find(|p| **p != Problem::NotAllowed) {
+            if let Some(p) = run.problems.iter().find(|p| !matches!(p, Problem::NotAllowed | Problem::TooLong)) {
                 return Err(Error::Server(p.to_string()));
             }
             let cursor = {
@@ -598,8 +606,7 @@ impl<'a> Session<'a> {
                 && crate::apps::ended(m, p).is_none()
                 && tx.meta(&retire_meta(id))?.is_none()
                 && tx.metas(&refused_meta(id))?.is_empty()
-                && tx.unsent(id)?.is_empty()
-                && tx.unsent_blobs(id)?.is_empty())
+                && tx.unsent(id)?.is_empty())
         })
     }
 
@@ -1078,22 +1085,75 @@ impl<'a> Session<'a> {
                 Ok(())
             })?;
         }
-        if !self.lock().db.read(|tx| tx.metas(&refused_meta(&id)))?.is_empty() {
-            run.problems.insert(Problem::NotAllowed);
-        }
-        // Files come last: a slow connection or a full storage must not hold back what is short and matters most.
-        let blobs = {
-            let core = &mut *self.lock();
-            let may = crate::attachments::may_send(core.m.person(&id)?, &core.m.device);
-            if may { core.db.read(|tx| tx.unsent_blobs(&id))? } else { vec![] }
-        };
-        for blob in blobs {
-            let Some(data) = self.lock().db.read(|tx| tx.blob(&id, &blob))? else { continue };
-            self.api.put_blob(&id, &blob, &data)?;
-            self.lock().change(|_, tx| Ok(tx.mark_blob_sent(&id, &blob)?))?;
+        {
+            let Core { db, m } = &mut *self.lock();
+            let p = m.person(&id)?;
+            for entry in db.read(|tx| held_back(tx, &id))? {
+                let may = p.my_log(&m.device).is_some_and(|(_, rights)| {
+                    open_entry(p, &entry).is_some_and(|(collection, event)| allowed(m, p, rights, &collection, &event))
+                });
+                run.problems.insert(if may { Problem::TooLong } else { Problem::NotAllowed });
+            }
         }
         self.erase(&id)?;
         Ok(Next::Done)
+    }
+
+    /// Files come last, after everything of all records: a slow connection, a full storage or somebody who is in the way
+    /// must not hold back what is short and matters most, and never a new key.
+    fn send_files(&self, report: &mut SyncReport, synced: Vec<Id>) -> Result<()> {
+        for id in synced {
+            let blobs = {
+                let core = &mut *self.lock();
+                let Ok(p) = core.m.person(&id) else { continue };
+                let may = crate::attachments::may_send(p, &core.m.device);
+                if may { core.db.read(|tx| tx.unsent_blobs(&id))? } else { vec![] }
+            };
+            let mut moved = false;
+            for blob in blobs {
+                match self.send_file(&id, &blob) {
+                    Ok(new_place) => moved |= new_place,
+                    Err(e) => {
+                        report.failed.push((id_hex(&id), format!("a file was not sent: {e}")));
+                        match e {
+                            // The others would fail in the same way, and each of them would take its time.
+                            Error::Offline => return Ok(()),
+                            Error::Server(e) if e == crate::error::STORAGE_FULL => break,
+                            _ => {}
+                        }
+                    }
+                }
+            }
+            if moved {
+                // The entry that says where the file is now.
+                let mut run = Run::new(id);
+                let done = self.vault(&mut run, None);
+                report.sent += run.sent;
+                report.received += run.received;
+                if let Err(e) = done {
+                    report.failed.push((id_hex(&id), e.to_string()));
+                }
+            }
+        }
+        Ok(())
+    }
+    /// Returns whether the file had to take another place than its entry says.
+    fn send_file(&self, id: &Id, blob: &Id) -> Result<bool> {
+        let Some(data) = self.lock().db.read(|tx| tx.blob(id, blob))? else { return Ok(false) };
+        match self.api.put_blob(id, blob, &data) {
+            Ok(()) => {
+                self.lock().change(|_, tx| Ok(tx.mark_blob_sent(id, blob)?))?;
+                return Ok(false);
+            }
+            // Something else is there: a member read the ID in the entry and was faster.
+            Err(e) if e.code() == "exists" => {}
+            Err(e) => return Err(e.into()),
+        }
+        let new: Id = self.lock().m.env.bytes()?;
+        // First the file. Once the entry names the new place, it is taken.
+        self.api.put_blob(id, &new, &data)?;
+        self.lock().change(|m, tx| m.move_file(tx, id, blob, &new, data))?;
+        Ok(true)
     }
 
     /// Everything was sent, also the retractions, without which nobody would believe that content is missing.
@@ -1398,7 +1458,7 @@ fn cut_off(m: &Model, tx: &Tx, id: &Id) -> Result<Vec<(Id, u64)>> {
         let list = tx.entries(id)?.into_iter().filter(|e| e.log == *log && e.sent && !l.accepts(e.seq));
         // Unless it was written again already.
         let lost = |e: &StoredEntry| {
-            open_entry(p, &e.entry).is_some_and(|(_, event)| !p.read.items.iter().any(|i| i.event.id == event.id))
+            open_entry(p, &e.entry).is_some_and(|(_, event)| !p.read.items.iter().any(|i| is_same(&i.event, &event)))
         };
         out.extend(list.filter(lost).map(|e| (*log, e.seq)).min());
     }
@@ -1563,21 +1623,22 @@ fn rewrite(m: &mut Model, tx: &Tx, id: &Id, fork: &[(Id, Entry)]) -> Result<bool
     m.vaults.insert(*id, person);
 
     let mut done = !fork.is_empty();
-    for Moving { opened, entry, mut places, moved } in events {
+    for Moving { opened, entry, places, moved } in events {
         let p = m.person(id)?;
-        let writable = opened.filter(|(collection, event)| {
-            let own = targets(event).iter().all(|t| p.state.event(t).is_some_and(|e| e.author == m.me));
-            may_write(&rights, &event.kind, collection, own)
-        });
-        let Some((collection, mut event)) = writable else {
+        let last = p.have(&log).checked_sub(1);
+        let keep = |mut places: Places| {
             let name = format!("{}{}", refused_meta(id), hex::encode(&header_hash(&entry.header)[..16]));
-            if moved && let Some(last) = p.have(&log).checked_sub(1) {
+            if let Some(last) = last.filter(|_| moved) {
                 places.also.insert(log, last);
             }
-            tx.set_meta(&name, &encode_kept(&entry, &places))?;
+            tx.set_meta(&name, &encode_kept(&entry, &places))
+        };
+        let writable = opened.filter(|(collection, event)| allowed(m, p, &rights, collection, event));
+        let Some((collection, mut event)) = writable else {
+            keep(places)?;
             continue;
         };
-        if p.read.items.iter().any(|i| i.event.id == event.id) {
+        if p.read.items.iter().any(|i| is_same(&i.event, &event)) {
             // The copy of this device sent it already.
             continue;
         }
@@ -1592,10 +1653,19 @@ fn rewrite(m: &mut Model, tx: &Tx, id: &Id, fork: &[(Id, Entry)]) -> Result<bool
         }
         let head = p.vault.head();
         event.vault_head = Some((head.seq, head.hash));
-        m.append_event(tx, id, (log, rights.clone()), collection, event)?;
-        done = true;
+        match m.append_event(tx, id, (log, rights.clone()), collection, event) {
+            Ok(()) => done = true,
+            // It saw more places than before. The others must not wait for it.
+            Err(Error::Crypto(hl_crypto::Error::TooLarge)) => keep(places)?,
+            Err(e) => return Err(e),
+        }
     }
     Ok(done)
+}
+/// Whether this account may write the event now.
+fn allowed(m: &Model, p: &Person, rights: &Rights, collection: &str, event: &Event) -> bool {
+    let own = targets(event).iter().all(|t| p.state.event(t).is_some_and(|e| e.author == m.me));
+    may_write(rights, &event.kind, collection, own)
 }
 
 impl AccountSource for Model {

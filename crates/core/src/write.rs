@@ -12,6 +12,9 @@ use hl_schema::{
 use hl_store::{StoredEntry, Tx};
 use serde_json::Value as Json;
 
+/// An entry may have to be written again, under a new key and with more places that were seen. Then it must still fit.
+const LONGEST: usize = 8191 - 512;
+
 /// An entry somebody wants to add.
 #[derive(Clone)]
 pub struct Draft {
@@ -223,6 +226,12 @@ impl Model {
             check_correction(p, &event.data)?;
         }
         let collection = collection_for(p, &event)?;
+        let bytes = zeroize::Zeroizing::new(event.encode());
+        if bytes.len() > LONGEST {
+            return Err(Error::usage("this is too long for one entry; write it in two parts"));
+        }
+        // Nobody could read the log past an entry that does not open, not even this device.
+        Event::decode(&bytes)?;
         Ok((event, collection))
     }
 
@@ -298,6 +307,17 @@ impl Model {
         tx.set_meta(&log_meta(person), &log)?;
         self.apply_vault_entry(tx, person, &entry)
     }
+}
+
+/// Whether they are the same entry at two places. The ID alone says nothing: anybody can copy it. A retraction names
+/// other places in each copy.
+pub(crate) fn is_same(a: &Event, b: &Event) -> bool {
+    let data = |e: &Event| {
+        let mut data = e.data.clone();
+        data.retain(|name, _| e.kind != "EventRetracted" || name != "places");
+        data
+    };
+    (a.id, &a.kind, a.author, &a.at) == (b.id, &b.kind, b.author, &b.at) && data(a) == data(b)
 }
 
 /// Events that a correction, retraction or resolution points to.

@@ -3,7 +3,7 @@ use crate::{
     Failure, Request, Server, Signature,
     storage::{Result, Storage, Tx},
 };
-use hl_account::{Account, LogOwner};
+use hl_account::{Account, LogOwner, UnlockerKind};
 use hl_crypto::{Hash, request, sign::SignPk};
 use hl_schema::cbor;
 use std::{
@@ -182,7 +182,8 @@ impl<S: Storage> Server<S> {
         let account = self.account(&mut tx, &s.account).await;
         tx.rollback().await;
         match account? {
-            Some(a) if a.unlocker(&s.key).is_some() => Ok(s.account),
+            // A passkey sends no files.
+            Some(a) if a.unlocker(&s.key).is_some_and(|u| u.kind == UnlockerKind::Device) => Ok(s.account),
             _ => Err(Failure::new(401, "not_a_device")),
         }
     }
@@ -224,6 +225,10 @@ impl<S: Storage> Server<S> {
             None if tx.app_key(&s.account).await? == Some(s.key) => Who::App(s.account),
             None => return Err(Failure::new(401, "not_a_device")),
         };
+        // Here, so that no route can forget it.
+        if let Who::Account(account) = &who {
+            self.check_ticket(account, r)?;
+        }
         self.check_nonce(tx, &s).await?;
         let limit = self.config.requests_per_minute;
         self.guard.with(self.now(), |seen| count(&mut seen.accounts, s.account, limit))?;

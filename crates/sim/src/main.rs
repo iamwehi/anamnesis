@@ -19,8 +19,12 @@ fn main() -> std::process::ExitCode {
     std::thread::scope(|s| {
         for _ in 0..threads {
             s.spawn(|| {
-                let world = noise.then(hl_sim::Noise::default);
-                loop {
+                let mut world = noise.then(hl_sim::Noise::default);
+                for n in 1u64.. {
+                    // Every device may add a log, and a record holds 200.
+                    if noise && n % 100 == 0 {
+                        world = Some(hl_sim::Noise::default());
+                    }
                     let seed = next.fetch_add(1, Relaxed);
                     if seed >= first + count {
                         break;

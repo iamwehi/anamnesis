@@ -1,6 +1,14 @@
 use super::*;
-use crate::{MAX_ACCOUNT_LOG, MAX_DEVICES, storage::PushRow};
+use crate::{LOG_PAGE, MAX_ACCOUNT_BYTES, MAX_ACCOUNT_ENTRY, MAX_ACCOUNT_LOG, MAX_DEVICES, storage::PushRow};
 use hl_account::UnlockerKind;
+
+/// Any account can read the log of any other one, and the server keeps it in memory.
+fn check_size(account: &Account, new: &[SignedAdmin]) -> Result<()> {
+    if new.iter().any(|e| e.entry.len() > MAX_ACCOUNT_ENTRY) {
+        return Err(Failure::new(413, "too_large"));
+    }
+    if account.bytes > MAX_ACCOUNT_BYTES { Err(Failure::new(403, "log_full")) } else { Ok(()) }
+}
 
 impl<S: Storage> Server<S> {
     /// The first entry, or the whole log if there is more. It must include the device that asks: every device was
@@ -29,6 +37,7 @@ impl<S: Storage> Server<S> {
         if devices(&account) > MAX_DEVICES {
             return Err(Failure::new(403, "too_many_devices"));
         }
+        check_size(&account, &entries)?;
         tx.create_account(&account.id).await?;
         for (seq, entry) in entries.iter().enumerate() {
             tx.append_account(&account.id, seq as u64, entry).await?;
@@ -45,7 +54,7 @@ impl<S: Storage> Server<S> {
     /// For any signed-in account: an invite begins by reading the log of someone who shares no vault yet.
     /// The ID is a hash of 32 bytes that only its owner gives away, and the log holds public keys and ciphertext.
     pub(super) async fn account_log(&self, tx: &mut S::Tx, id: AccountId, from: u64) -> Result<Response> {
-        let log = tx.account_log(&id, from).await?.ok_or(Failure::not_found())?;
+        let log = tx.account_page(&id, from, LOG_PAGE).await?.ok_or(Failure::not_found())?;
         Ok(Response::cbor(&log_value(&log)))
     }
 
@@ -74,6 +83,7 @@ impl<S: Storage> Server<S> {
             if devices(&account) > MAX_DEVICES {
                 return Err(Failure::new(403, "too_many_devices"));
             }
+            check_size(&account, std::slice::from_ref(&entry))?;
             tx.append_account(&id, account.head.seq, &entry).await?;
             for gone in before.unlockers.iter().filter(|u| account.unlocker(&u.sign_pk).is_none()) {
                 tx.delete_push(&id, &gone.sign_pk).await?;

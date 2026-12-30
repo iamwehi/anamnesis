@@ -66,6 +66,8 @@ impl From<hl_store::Error> for Error {
         }
     }
 }
+pub(crate) const STORAGE_FULL: &str = "the storage for attachments is full";
+
 impl From<hl_sync::Error> for Error {
     fn from(e: hl_sync::Error) -> Self {
         let hl_sync::Error::Refused { code, .. } = &e else {
@@ -81,7 +83,9 @@ impl From<hl_sync::Error> for Error {
             "too_many_devices" => "an account can have 20 devices",
             "too_many_invitations" => "too many invitations wait for this account",
             "too_many_members" => "a record can have 10 members",
-            "storage_full" => "the storage for attachments is full",
+            "storage_full" => STORAGE_FULL,
+            "log_full" => "this record or account holds too many changes of keys and members on the server",
+            "too_many_logs" => "this record was opened on too many devices",
             "ai_not_configured" => "this server has no AI",
             "ai_used_up" => "the AI of this account is used up for this month",
             "ai_unreachable" => "the AI service cannot be reached; try again later",

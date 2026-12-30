@@ -729,7 +729,7 @@ impl Session {
         for a in &as_needed {
             let doses: Vec<_> = a.doses.iter().map(text::dose).collect();
             let max = a.max_per_day.as_ref().map(|m| format!(", entered maximum {m}")).unwrap_or_default();
-            let name = a.medicine_name.as_deref().unwrap_or("unknown medicine");
+            let name = text::clean(a.medicine_name.as_deref().unwrap_or("unknown medicine"));
             out +=
                 &format!("  as needed  {name}, {}: {} logged on this day{max}\n", doses.join(" or "), a.logged_today);
         }
@@ -849,15 +849,14 @@ impl Session {
         let mut out = format!("{}\n", self.core.person_info(p)?.name);
         let details: Vec<_> = state.details().into_iter().filter(|d| d.field != "display_name").collect();
         for d in &details {
-            let values: Vec<_> =
-                d.values.iter().map(|v| v.as_str().map_or_else(|| v.to_string(), Into::into)).collect();
+            let values: Vec<_> = d.values.iter().map(|v| text::clean(v.as_str().unwrap_or(&v.to_string()))).collect();
             out += &format!("  {}: {}\n", d.field.replace('_', " "), values.join(" / "));
         }
         out += &format!("\n{}", render::allergies(&self.core, p)?);
         let regimens: Vec<_> = state.regimens().into_iter().filter(|r| r.is_current(today)).collect();
         out += "\nCurrent medicines\n";
         for r in &regimens {
-            out += &format!("  {}\n", r.medicine_name.as_deref().unwrap_or("unknown medicine"));
+            out += &format!("  {}\n", text::clean(r.medicine_name.as_deref().unwrap_or("unknown medicine")));
             out += &render::regimen(&self.core, p, r, false).lines().map(|l| format!("  {l}\n")).collect::<String>();
         }
         let none = |empty: bool| if empty { "  none recorded\n" } else { "" };

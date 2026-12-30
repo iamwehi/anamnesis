@@ -166,6 +166,23 @@ impl<'a> Api<'a> {
         Ok(cbor::decode(&self.raw(method, path, body)?.body)?)
     }
 
+    /// An answer that is so large may not be all of it.
+    fn log(&self, path: &str, from: u64) -> Result<Vec<SignedAdmin>> {
+        let mut out: Vec<SignedAdmin> = Vec::new();
+        loop {
+            let next = from.saturating_add(out.len() as u64);
+            let page = admin_list(&self.call("GET", &format!("{path}?from={next}"), &[])?)?;
+            let full = page.iter().map(|e| e.entry.len()).sum::<usize>() >= LOG_PAGE;
+            out.extend(page);
+            if !full {
+                return Ok(out);
+            }
+            if out.iter().map(|e| e.entry.len()).sum::<usize>() > MAX_LOG {
+                return Err(Error::Malformed);
+            }
+        }
+    }
+
     // ---- Account
 
     pub fn create_account(&self, log: &[SignedAdmin]) -> Result<()> {
@@ -175,7 +192,7 @@ impl<'a> Api<'a> {
         self.call("DELETE", "/v1/account", &[]).map(drop)
     }
     pub fn account_log(&self, id: &Hash, from: u64) -> Result<Vec<SignedAdmin>> {
-        admin_list(&self.call("GET", &format!("/v1/accounts/{}/log?from={from}", hex::encode(id)), &[])?)
+        self.log(&format!("/v1/accounts/{}/log", hex::encode(id)), from)
     }
     pub fn append_account(&self, seq: u64, entries: &[SignedAdmin]) -> Result<()> {
         self.call("POST", "/v1/account/log", &admin_body(seq, None, entries)).map(drop)
@@ -222,7 +239,7 @@ impl<'a> Api<'a> {
         self.call("DELETE", &format!("/v1/vaults/{}", hex::encode(id)), &[]).map(drop)
     }
     pub fn vault_log(&self, id: &Id, from: u64) -> Result<Vec<SignedAdmin>> {
-        admin_list(&self.call("GET", &format!("/v1/vaults/{}/log?from={from}", hex::encode(id)), &[])?)
+        self.log(&format!("/v1/vaults/{}/log", hex::encode(id)), from)
     }
     /// `cursor` is the newest one we know. The server refuses if there is more, because the entries may close logs.
     pub fn append_vault(&self, id: &Id, seq: u64, cursor: u64, entries: &[SignedAdmin]) -> Result<()> {
@@ -301,6 +318,11 @@ impl<'a> Api<'a> {
         self.raw("DELETE", &blob_path(vault, id), &[]).map(drop)
     }
 }
+
+/// The server ends an answer with the entry that reaches this size.
+const LOG_PAGE: usize = 4 << 20;
+/// More than an honest server lets everyone write together. It must come to an end.
+const MAX_LOG: usize = 512 << 20;
 
 fn blob_path(vault: &Id, id: &Id) -> String {
     format!("/v1/vaults/{}/blobs/{}", hex::encode(vault), hex::encode(id))

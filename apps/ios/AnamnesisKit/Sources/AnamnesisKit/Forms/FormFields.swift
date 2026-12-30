@@ -24,9 +24,7 @@ struct FieldEditor: View {
         case "date": DateField(title: title, isRequired: field.required == true, parts: .date, text: text, write: Clock.date, read: { Clock.parse($0 + "T12:00") })
         case "time": DateField(title: title, isRequired: field.required == true, parts: .hourAndMinute, text: text, write: Clock.hour, read: { Clock.parse("2000-01-01T" + $0) })
         case "moment":
-            // A stored moment has more than the local time. It stays whole unless it is changed here.
-            let local = Binding(get: { value?.string ?? value?["local"]?.string ?? "" }, set: { value = $0.isEmpty ? nil : .text($0) })
-            DateField(title: title, isRequired: field.required == true, parts: [.date, .hourAndMinute], text: local, write: Clock.local, read: Clock.parse)
+            MomentField(title: title, isRequired: field.required == true, value: $value)
         case "partial_date": PartialDateField(title: title, text: text)
         case "record": RecordPicker(title: title, types: field.types ?? [], isRequired: field.required == true, person: person, text: text)
         case "group": GroupEditor(field: field, person: person, value: $value)
@@ -132,6 +130,26 @@ private struct DateField: View {
             Button { text = write(.now) } label: { LabeledContent(title) { Text("Choose") } }.foregroundStyle(.primary)
                 .onAppear { if isRequired { text = write(.now) } }
         }
+    }
+}
+
+/// The time on the clock where it was entered, and it stays so.
+private struct MomentField: View {
+    let title: String
+    let isRequired: Bool
+    @Binding var value: Json?
+    @State private var zone: String?
+    init(title: String, isRequired: Bool, value: Binding<Json?>) {
+        self.title = title
+        self.isRequired = isRequired
+        _value = value
+        _zone = State(initialValue: value.wrappedValue?["zone"]?.string)
+    }
+    var body: some View {
+        // A stored moment has more than the local time. It stays whole unless it is changed here.
+        let local = Binding(get: { value?.string ?? value?["local"]?.string ?? "" }, set: { value = $0.isEmpty ? nil : .text($0) })
+        let name = zone.flatMap { $0 == TimeZone.current.identifier ? nil : "\(title), \($0)" } ?? title
+        DateField(title: name, isRequired: isRequired, parts: [.date, .hourAndMinute], text: local, write: Clock.local, read: Clock.parse)
     }
 }
 

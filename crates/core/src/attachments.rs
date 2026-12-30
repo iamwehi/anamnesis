@@ -77,6 +77,35 @@ impl Core {
     }
 }
 
+impl crate::model::Model {
+    /// The file `old` is on the server under the ID `new` now. Its entry says so from here on.
+    pub(crate) fn move_file(
+        &mut self,
+        tx: &hl_store::Tx,
+        person: &Id,
+        old: &Id,
+        new: &Id,
+        data: Vec<u8>,
+    ) -> Result<()> {
+        let state = &self.person(person)?.state;
+        let named = |id: &&Id| {
+            let blob = state.current_data(id).and_then(|d| d.get("blob")?.as_fixed::<16>().ok());
+            state.event(id).is_some_and(|e| e.kind == "AttachmentAdded" && e.author == self.me) && blob == Some(*old)
+        };
+        let entry = state.ids().find(named).filter(|id| !state.is_retracted(id));
+        let correction = entry.and_then(|id| {
+            let mut data = state.current_data(id)?.clone();
+            data.insert("blob".into(), cbor::bytes(new));
+            Some(Map::from([("target".into(), cbor::bytes(state.name_of(id))), ("data".into(), cbor::map(data))]))
+        });
+        if let Some(fields) = correction {
+            self.append(tx, person, Draft::new("EventCorrected", fields, "ui"))?;
+        }
+        tx.add_blob(person, &Blob { id: *new, data, sent: true })?;
+        Ok(tx.delete_blob(person, old)?)
+    }
+}
+
 /// The content, from this device or from the server, which cannot read or change it unnoticed.
 pub fn attachment(core: &Mutex<Core>, transport: &dyn Transport, person: &Id, id: &Id) -> Result<Vec<u8>> {
     let a = {

@@ -85,7 +85,12 @@ One line for each place where `ARCHITECTURE.md` left a choice. The option that i
 - IDs of deleted accounts and vaults are kept as SHA-256 in a table `deleted`, so an old copy of a device cannot bring them back.
 - A table `nonces` keeps the nonces of requests from clocks that are ahead. Without it such a request could be repeated after a restart.
 - Two more tables than section 8.4 lists: `deleted` and `nonces`.
-- One member can have 1,000 logs in a vault, 1,000 timers and 40 open streams. An account log ends at 10,000 entries. Otherwise one member could make the vault unusable for the others.
+- One member can have 40 logs in a vault, and all together 200, because every entry names them all and must fit into 8 KiB. For an owner only the 200 count. One member can have 1,000 timers and 40 open streams. An account log ends at 10,000 entries or 8 MiB. Otherwise one member could make the vault unusable for the others.
+- One entry of an account log has at most 64 KiB, and one of a vault log 256 KiB, except `grant_app`, which holds the keys of every epoch. One member can write 4 MiB into a vault log and an owner 64 MiB, because everybody has to read all of it. Leaving is always possible.
+- Account and vault logs are sent in parts of about 4 MiB, and the client asks for the rest.
+- An answer that nobody takes is given up after 20 seconds, or below 1 KiB a second. Files are passed on as they are read and are never held in memory as a whole.
+- A request signed with the key of a passkey needs a ticket on every route, and reaches nothing but adding a device.
+- There is no limit yet for all entries of one record together. It needs a decision about how much a free record may hold.
 - Signed requests that are refused are counted by address. Devices that are known are not held up by a neighbour.
 - Every upload of a blob gets its own name in the object store, so two uploads at once cannot replace each other.
 - Requests that stand in each other's way in the database are answered with 409 `busy`; the client looks again.
@@ -107,11 +112,18 @@ One line for each place where `ARCHITECTURE.md` left a choice. The option that i
 - What one member claims to have seen, and nobody else has, is reported with the name of the member, but the sync goes on. Otherwise a member could stop the others by lying.
 - If a member changes the vault key to something that does not open, the others send nothing until an owner syncs. The owner's device then changes the key again. An older key is never used for new entries.
 - A body that the server says was deleted, although nobody retracted the entry, is reported as held back.
-- A device that finds that entries it had sent were cut off writes them again in a new log.
+- A device that finds that entries it had sent were cut off writes them again in a new log. Another entry with the same ID does not count as the same one: anybody can copy an ID.
+- A device key speaks only for the account that it named when it added a log. Otherwise a member could list the public key of an owner as their own device and act, or be judged, as that owner.
+- `genesis` and `rotate` of a vault name a hash of the new vault key (`commit`). Otherwise a member could seal different keys to different people and split the record in two without anybody seeing it. Records from before have none until their next change of the key.
+- An entry must leave 512 bytes free when it is written, because it may have to be written again and then names more places. If it does not fit all the same, it stays on the device and is reported, and the others go out.
 
 ## Conflicts, found by the simulator
 
 - A resolution may list corrections: two corrections that contradict each other are a conflict, and there is no other way to end it. Corrections, retractions and resolutions still cannot be corrected or retracted.
+- A resolution still holds after one of its entries was retracted, so what it put aside does not come back.
+- A planned pause does not undo a stop that somebody wrote later: a change starts a medicine again only if it was written after every stop before it.
+- If corrections contradict each other about which allergy, diagnosis or appointment ended, none has ended.
+- Of a plan with very many contradicting corrections, at most 64 combinations are worked out. Every version is still in one of them.
 - A resolution that no longer holds brings back only entries that no later resolution decided. Otherwise some conflicts could never be ended.
 
 ## Devices and sharing on the command line
@@ -139,13 +151,17 @@ One line for each place where `ARCHITECTURE.md` left a choice. The option that i
 
 - Notifications are planned 30 days ahead. "Open the app to keep reminders on" comes at the first slot that has no notification, however far away, not only when fewer than 24 hours are covered. So a plan never goes quiet without a word.
 - Which caregivers an alert goes to, and after how long, is kept on the device that sets the timers. It is not part of the record.
+- A correction of a time stays in the zone in which the time was entered, and the form names that zone if the phone is in another one.
 - If two caregivers want an alert for the same slot, it is one timer for both. The first one decides the time.
 - A timer that is due is not cancelled by a sync that only finds the slot in the past. Only logging or skipping the dose cancels it.
 - For a plan that follows the traveller, an alert uses the zone of the device that sets it, because it does not know where the patient is.
 
 ## Files and readable copies
 
-- Files are sent after all entries. A slow connection or a full storage then never holds back a dose or a note. Until the file has arrived, others see the entry and are told that the file was not sent yet.
+- Files are sent after the entries and keys of all records, and one that fails is only reported. A slow connection or a full storage then never holds back a dose, a note or a new key. Until the file has arrived, others see the entry and are told that the file was not sent yet.
+- If something else is stored under the ID of a file, the device sends the file under a new ID and corrects the entry. A member could read the ID in the entry and be faster.
+- A file may take a minute and one second for every 32 KiB. Every other request ends after two minutes.
+- One broken record or account in a backup does not stop the others. The restore says that part of it is damaged.
 - A backup file has no place for attached files (section 9.4 fixes its format). `hl backup` warns if a file is only on this computer.
 - `hl save ID PATH` is an addition: without it an attached file could not be opened again.
 - `hl export` asks first, never replaces a file, and leaves out private entries unless `--include-private` is given.

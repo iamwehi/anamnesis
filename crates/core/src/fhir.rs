@@ -143,7 +143,16 @@ impl Export<'_> {
                     .to_owned()
             });
             let end = if conflict { None } else { last_day(&r) };
-            let dosage: Vec<Json> = r.versions.iter().filter(|v| !v.stopped).map(dosage).collect();
+            // Each one with its time. Otherwise all of them would count at once.
+            let ends = |i: usize| {
+                let v = &r.versions[i];
+                let next = r.versions.get(i + 1).filter(|_| !conflict).and_then(|n| time::date(&n.from));
+                let before = next.and_then(|d| d.yesterday().ok()).map(|d| d.to_string());
+                [v.until.clone(), before].into_iter().flatten().min()
+            };
+            let list = r.versions.iter().enumerate().filter(|(_, v)| !v.stopped);
+            let list = list.filter(|(i, v)| ends(*i).is_none_or(|e| e >= v.from));
+            let dosage: Vec<Json> = list.map(|(i, v)| dosage(v, ends(i), (!conflict).then_some(i + 1))).collect();
             let strength = note("Strength: ", &data["strength"]);
             self.add(
                 &r.id,
@@ -158,7 +167,8 @@ impl Export<'_> {
                 ]),
             );
         }
-        for d in self.state.list("DoseTaken") {
+        // One that somebody put aside was not taken: whoever adds up the doses must not find it.
+        for d in self.state.list("DoseTaken").into_iter().filter(|d| !d.set_aside) {
             let medicine = d.data["medicine"].as_str().and_then(hl_schema::parse_id);
             let medicine = medicine.and_then(|m| self.state.record(&m)).map(|m| m.data).unwrap_or_default();
             let name = if medicine["name"].is_string() { medicine["name"].clone() } else { "unknown medicine".into() };
@@ -247,8 +257,26 @@ impl Export<'_> {
         let active: Vec<String> = self.state.active_diagnoses().into_iter().map(|d| d.id).collect();
         for r in self.state.list("DiagnosisRecorded") {
             let d = &r.data;
-            let clinical = if active.contains(&r.id) { "active" } else { "inactive" };
-            let verification = if d["status"] == "confirmed" { "confirmed" } else { "provisional" };
+            let closed: Vec<Json> =
+                self.state.list("DiagnosisClosed").iter().flat_map(crate::text::versions).cloned().collect();
+            let closed: Vec<Json> = closed.into_iter().filter(|c| c["diagnosis"] == r.id.as_str()).collect();
+            let is_active = active.contains(&r.id);
+            let all =
+                |outcome: &str| !is_active && !closed.is_empty() && closed.iter().all(|c| c["outcome"] == outcome);
+            let clinical = match () {
+                () if is_active => "active",
+                () if all("resolved") => "resolved",
+                () => "inactive",
+            };
+            let verification = match () {
+                () if all("ruled_out") => "refuted",
+                () if d["status"] == "confirmed" => "confirmed",
+                () => "provisional",
+            };
+            let ended = closed.iter().map(|c| {
+                let outcome = c["outcome"].as_str().unwrap_or("other").replace('_', " ");
+                Some(format!("Closed: {outcome}{}", note(", ", &c["note"]).unwrap_or_default()))
+            });
             let by = note("Diagnosed by: ", &d["clinician"]["name"]);
             self.add(
                 &r.id,
@@ -260,7 +288,7 @@ impl Export<'_> {
                     ("subject", self.patient.clone()),
                     ("onsetDateTime", d["since"].clone()),
                     ("recordedDate", json!(r.recorded)),
-                    ("note", notes([by, undecided(&r)])),
+                    ("note", notes([by, undecided(&r)].into_iter().chain(ended))),
                 ]),
             );
         }
@@ -399,13 +427,13 @@ fn last_day(r: &Regimen) -> Option<String> {
     }
     last.until.clone()
 }
-fn dosage(v: &DoseVersion) -> Json {
+fn dosage(v: &DoseVersion, until: Option<String>, sequence: Option<usize>) -> Json {
     let s = &v.schedule.0;
     let times: Vec<String> =
         s["times"].as_array().into_iter().flatten().filter_map(|t| Some(format!("{}:00", t["at"].as_str()?))).collect();
     const DAYS: [&str; 7] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
     let rule = &s["rule"];
-    let repeat = match rule["kind"].as_str() {
+    let mut repeat = match rule["kind"].as_str() {
         Some("daily") => json!({"frequency": times.len().max(1), "period": 1, "periodUnit": "d", "timeOfDay": times}),
         Some("weekdays") => {
             let days = rule["days"].as_array().into_iter().flatten().filter_map(Json::as_u64);
@@ -416,8 +444,9 @@ fn dosage(v: &DoseVersion) -> Json {
         Some("every_n_days") => {
             json!({"frequency": times.len().max(1), "period": rule["n"], "periodUnit": "d", "timeOfDay": times})
         }
-        _ => Json::Null,
+        _ => json!({}),
     };
+    repeat["boundsPeriod"] = object([("start", json!(v.from)), ("end", json!(until))]);
     let max = rule["max_per_day"].as_str().map(|m| format!("; at most {m} a day, as entered")).unwrap_or_default();
     let words = format!(
         "{} {}, {}{max}, from {}",
@@ -431,8 +460,9 @@ fn dosage(v: &DoseVersion) -> Json {
     let dose =
         if same { json!([{ "doseQuantity": quantity(&v.dose.amount, &json!(v.dose.unit)) }]) } else { Json::Null };
     object([
+        ("sequence", json!(sequence)),
         ("text", text(&json!(words))),
-        ("timing", if repeat.is_null() { Json::Null } else { json!({ "repeat": repeat }) }),
+        ("timing", json!({ "repeat": repeat })),
         ("asNeededBoolean", if v.schedule.is_as_needed() { true.into() } else { Json::Null }),
         ("doseAndRate", dose),
     ])
@@ -478,12 +508,7 @@ impl Core {
 
     /// Every event with all its fields, as it was written.
     pub fn export_json(&self, person: &Id, private: bool) -> Result<Json> {
-        let state = &self.m.person(person)?.state;
-        let visible = |e: &Json| {
-            let id = e["id"].as_str().and_then(hl_schema::parse_id);
-            private || !id.and_then(|i| state.collection(&i)).is_some_and(hl_schema::is_private)
-        };
-        let events: Vec<Json> = self.export_events(person)?.into_iter().filter(visible).collect();
+        let events = self.exported(person, private)?;
         Ok(json!({"format": "hl-export-v1", "person": {"id": id_hex(person), "name": self.m.person(person)?.name()},
             "exported": time::utc_text(self.now()), "events": events}))
     }

@@ -60,6 +60,13 @@ impl World {
             self.now as u64 * 1000,
             (self.count << 8 | d as u64).to_be_bytes().repeat(2)[..10].try_into().unwrap(),
         );
+        let mut typed = data_from_json(def, &data, None).unwrap_or_else(|e| panic!("{kind}: {e}"));
+        // The new data of a correction has the types of its target, with IDs as bytes.
+        let target = data["target"].as_str().filter(|_| kind == "EventCorrected").and_then(hl_schema::parse_id);
+        if let Some(t) = target.and_then(|t| self.items.iter().find(|i| i.event.id == t)) {
+            let new = data_from_json(type_def(&t.event.kind).unwrap(), &data["data"], None);
+            typed.insert("data".into(), hl_schema::cbor::map(new.unwrap_or_else(|e| panic!("{kind}: {e}"))));
+        }
         let event = Event {
             id,
             schema: 1,
@@ -73,7 +80,7 @@ impl World {
             refs: None,
             vault_head: None,
             kind: kind.into(),
-            data: data_from_json(def, &data, None).unwrap_or_else(|e| panic!("{kind}: {e}")),
+            data: typed,
             extra: Default::default(),
         };
         event.validate_for_writing().unwrap_or_else(|e| panic!("{kind}: {e}"));

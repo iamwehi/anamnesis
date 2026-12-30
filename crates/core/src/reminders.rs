@@ -165,6 +165,7 @@ impl Core {
                 let name = p.name();
                 let state = match slot.state {
                     SlotState::Upcoming | SlotState::NotLogged => "dose not logged",
+                    SlotState::Skipped => "dose was skipped",
                     _ => "dose was logged",
                 };
                 let text = format!("{name}: {} {state}", slot.local.get(11..16).unwrap_or_default());

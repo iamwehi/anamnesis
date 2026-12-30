@@ -40,7 +40,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install 1.100 --profile minimal && rustup default 1.100
-      - run: cargo test --locked --workspace
+      # The tests download PostgreSQL. Without the token, GitHub soon refuses the shared addresses of its runners.
+      - run: cargo test --locked --workspace --no-fail-fast
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
   simulator:
     runs-on: ubuntu-latest
     steps:

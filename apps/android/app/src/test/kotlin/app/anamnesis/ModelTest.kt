@@ -51,6 +51,8 @@ class ModelTest {
         WorkManagerTestInitHelper.initializeTestWorkManager(app)
         shadowOf(app).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
         test = TestApp(app).start()
+        // In the hour after a dose of the sample, its late reminder is there already. It comes only once.
+        app.getSystemService<NotificationManager>()!!.cancelAll()
     }
 
     @Test fun `every page can read what it shows`() = runBlocking {

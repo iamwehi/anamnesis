@@ -267,7 +267,8 @@ struct ScheduleEditor: View {
     private func setRule(_ name: String, _ new: Json?) { change { var rule = $0["rule"] ?? .object([:]); rule[name] = new; $0["rule"] = rule } }
 
     var body: some View {
-        Picker("How often", selection: Binding(get: { kind }, set: setKind)) {
+        // Not `set: setKind`: with that, the compiler of Swift 6.3 crashes.
+        Picker("How often", selection: Binding(get: { kind }, set: { setKind($0) })) {
             if kind.isEmpty { Text("Choose").tag("") }
             Text("Every day").tag("daily")
             Text("On some weekdays").tag("weekdays")

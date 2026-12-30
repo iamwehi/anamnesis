@@ -5,7 +5,7 @@ use std::path::PathBuf;
 ///
 /// It records and shows what you enter. It gives no medical advice.
 #[derive(Parser)]
-#[command(name = "hl", version, max_term_width = 100)]
+#[command(name = "hl", bin_name = "hl", version, max_term_width = 100)]
 pub struct Cli {
     /// Whose record. Needed as soon as there is more than one person.
     #[arg(long, global = true, value_name = "NAME")]

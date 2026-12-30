@@ -108,6 +108,13 @@ impl Database {
         }
     }
 
+    /// Lets go of the files. Whoever still has this database finds nothing in it and can write nothing. Windows deletes
+    /// no file that is open.
+    pub fn close(&mut self) -> Result<()> {
+        let old = std::mem::replace(&mut self.connection, Connection::open_in_memory()?);
+        Ok(old.close().map_err(|(_, e)| e)?)
+    }
+
     /// For simulations: the same database without a file.
     pub fn in_memory(fill: impl FnOnce(&Tx) -> Result<()>) -> Result<Self> {
         let mut connection = Connection::open_in_memory()?;

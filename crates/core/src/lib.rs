@@ -84,6 +84,11 @@ impl Core {
         Ok(Self { db, m })
     }
 
+    /// Before `erase`: nothing can be read from the disk or written any more.
+    pub fn close(&mut self) -> Result<()> {
+        Ok(self.db.close()?)
+    }
+
     /// Reads what another process or a sync wrote since the last call.
     pub fn refresh(&mut self) -> Result<()> {
         let m = &mut self.m;

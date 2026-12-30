@@ -329,6 +329,10 @@ impl Health {
     pub fn with<T>(&self, work: impl FnOnce(&mut Core) -> hl_core::Result<T>) -> Result<T> {
         Ok(work(&mut *self.fresh()?)?)
     }
+    /// For the desktop app, before `Place::erase`. A sync that still runs has this record too, and fails from now on.
+    pub fn close(&self) -> hl_core::Result<()> {
+        self.lock().close()
+    }
     fn lock(&self) -> MutexGuard<'_, Core> {
         self.core.lock().unwrap_or_else(PoisonError::into_inner)
     }

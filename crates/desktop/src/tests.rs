@@ -834,6 +834,9 @@ fn files_backup_and_clearing() {
     run.sees("Restore from a backup");
     run.snap("welcome");
     assert!(!at(&run, "data/health.db").exists() && other.exists());
+    // A job that began before has the record still.
+    let late = h.add(ann.clone(), "NoteAdded".into(), json!({"text": "late"}).to_string(), None, vec![]);
+    assert!(late.is_err(), "saved, and lost");
     assert!(run.app.setup.keeper.load().unwrap().is_none());
 
     run.click("Restore from a backup");
@@ -1004,11 +1007,16 @@ fn a_record_and_the_account_are_deleted() {
     h.sync().unwrap();
     assert!(!h.people().unwrap().contains(&ann));
 
+    // This one stays open when the computer is cleared.
+    let copy = h.with(|core| core.duplicate(hl_core::Env::system(Some("Europe/Berlin".into()))?)).unwrap();
+    let (copy, http) = (Mutex::new(copy), hl_core::Http::new(&run.app.setup.server).unwrap());
+    hl_core::sync(&copy, &http).unwrap();
     run.click("Settings");
     run.click("Account and server");
     run.click("Delete my account");
     run.click("Delete everything");
     assert!(matches!(run.app.phase, Phase::Welcome));
     assert!(!run.home.path().join("data/health.db").exists());
-    assert!(h.sync().is_err(), "the server still knows the account");
+    let gone = hl_core::sync(&copy, &http);
+    assert!(matches!(gone, Err(hl_core::Error::UnknownDevice)), "the server still knows the account: {gone:?}");
 }

@@ -475,7 +475,7 @@ impl App {
     pub fn erase(&mut self) {
         self.stop_talk();
         self.idle();
-        self.health = None;
+        let health = self.health.take();
         self.people = Json::Null;
         self.status = Json::Null;
         self.asks = json!([]);
@@ -487,7 +487,8 @@ impl App {
             *desk.lock().unwrap_or_else(PoisonError::into_inner) = None;
             let directory = setup.directory.to_string_lossy().into_owned();
             // The time zone does not matter here, and may be the reason why nothing opens.
-            Place::new(directory, setup.server.clone(), "UTC".into(), setup.keeper.clone())?.erase().map_err(|_| {
+            let place = Place::new(directory, setup.server.clone(), "UTC".into(), setup.keeper.clone())?;
+            health.map_or(Ok(()), |h| h.close()).and_then(|()| place.erase()).map_err(|_| {
                 let text = "Close other programs that use them, check that the keyring of this computer is unlocked, and try again.";
                 Problem::new("The records could not be cleared", text)
             })?;

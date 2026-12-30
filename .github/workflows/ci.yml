@@ -7,7 +7,35 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
 jobs:
+  # Every other job runs only if a file changed that it depends on. The rules are in the script.
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      lint: ${{ steps.changes.outputs.lint }}
+      audit: ${{ steps.changes.outputs.audit }}
+      test: ${{ steps.changes.outputs.test }}
+      simulator: ${{ steps.changes.outputs.simulator }}
+      ios: ${{ steps.changes.outputs.ios }}
+      android: ${{ steps.changes.outputs.android }}
+      formats: ${{ steps.changes.outputs.formats }}
+      sdk: ${{ steps.changes.outputs.sdk }}
+      fuzz: ${{ steps.changes.outputs.fuzz }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      # A pull request is compared as a whole, a push with what was there before it.
+      - id: changes
+        run: |
+          set -euo pipefail
+          if [[ -n "$PR_BASE" ]]; then BASE="$(git merge-base "$PR_BASE" "$HEAD")"; fi
+          .github/scripts/changes.sh "$BASE" "$HEAD" | tee -a "$GITHUB_OUTPUT"
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          BASE: ${{ github.event.before }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
   lint:
+    needs: changes
+    if: needs.changes.outputs.lint == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -21,6 +49,8 @@ jobs:
           grep -q hl-account <<< "$tree"
           if grep -E 'hpke|x-wing|chacha20poly1305' <<< "$tree"; then exit 1; fi
   audit:
+    needs: changes
+    if: needs.changes.outputs.audit == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -32,6 +62,8 @@ jobs:
           grep -q hl-chat <<< "$tree"
           if grep -E '^(rsa v0\.9\.|crypto-bigint v0\.5\.)' <<< "$tree"; then exit 1; fi
   test:
+    needs: changes
+    if: needs.changes.outputs.test == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -45,6 +77,8 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
   simulator:
+    needs: changes
+    if: needs.changes.outputs.simulator == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -52,6 +86,8 @@ jobs:
       - run: cargo run --locked --release -p hl-sim -- 10000
       - run: cargo run --locked --release -p hl-sim -- noise 20000
   ios:
+    needs: changes
+    if: needs.changes.outputs.ios == 'true'
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -60,6 +96,8 @@ jobs:
       - run: apps/ios/scripts/build-core.sh --macos --debug
       - run: apps/ios/scripts/test.sh
   android:
+    needs: changes
+    if: needs.changes.outputs.android == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -74,6 +112,8 @@ jobs:
         working-directory: apps/android
   # A program in another language, written from FORMAT.md, opens what the core sealed, and the reverse.
   formats:
+    needs: changes
+    if: needs.changes.outputs.formats == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -84,6 +124,8 @@ jobs:
       - run: tools/gocheck/run.sh
   # Each example connects to a record on a real server, writes, and reads.
   sdk:
+    needs: changes
+    if: needs.changes.outputs.sdk == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -101,6 +143,8 @@ jobs:
       - uses: leostera/cargo-gc@d7a3f3ee0a58355f3446161ddebbf3750f772c83
       - run: examples/run.sh ${{ matrix.language }}
   fuzz:
+    needs: changes
+    if: needs.changes.outputs.fuzz == 'true'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false

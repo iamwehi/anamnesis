@@ -51,7 +51,9 @@ impl Desk {
     /// `None` if the app runs already.
     pub fn open(directory: &Path) -> Result<Option<Self>> {
         let path = directory.join(LOCK);
-        let lock = File::options().create(true).append(true).open(path).map_err(hl_core::StoreError::from)?;
+        // Windows locks no file that was opened only to append.
+        let lock =
+            File::options().create(true).read(true).append(true).open(path).map_err(hl_core::StoreError::from)?;
         // `is_running` holds it for a moment, too.
         for _ in 0..20 {
             match lock.try_lock() {

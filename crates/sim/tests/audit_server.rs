@@ -145,9 +145,18 @@ fn one_member_cannot_fill_the_log_of_a_vault() {
 }
 
 fn rss_mb() -> u64 {
-    let o =
-        std::process::Command::new("ps").args(["-o", "rss=", "-p", &std::process::id().to_string()]).output().unwrap();
-    String::from_utf8(o.stdout).unwrap().trim().parse::<u64>().unwrap() / 1024
+    let id = std::process::id().to_string();
+    let run = |program: &str, args: &[&str]| {
+        String::from_utf8_lossy(&std::process::Command::new(program).args(args).output().unwrap().stdout).into_owned()
+    };
+    let kib: String = if cfg!(windows) {
+        // "name.exe","123","Console","1","12,345 K"
+        let line = run("tasklist", &["/fi", &format!("PID eq {id}"), "/fo", "csv", "/nh"]);
+        line.rsplit("\",\"").next().unwrap().chars().filter(char::is_ascii_digit).collect()
+    } else {
+        run("ps", &["-o", "rss=", "-p", &id]).trim().into()
+    };
+    kib.parse::<u64>().unwrap() / 1024
 }
 /// Clients that ask for a large blob and do not read the answer.
 #[test]

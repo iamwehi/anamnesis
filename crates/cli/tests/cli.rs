@@ -83,7 +83,7 @@ impl Hl {
     }
     /// Compares with the stored file. Set HL_UPDATE=1 to write it anew, then read the difference.
     fn snapshot(&self, name: &str) {
-        let mut text = self.transcript.replace(&self.dir.path().display().to_string(), "DIR");
+        let mut text = self.transcript.replace(&self.dir.path().display().to_string(), "DIR").replace("DIR\\", "DIR/");
         text = mask(&text);
         // The colour comes from the random ID of the person.
         for line in text.clone().lines().filter(|l| l.trim_start().starts_with("\"color\": ")) {

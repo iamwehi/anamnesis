@@ -9,7 +9,7 @@ use hl_server::{
     push::LocalSink,
     storage::{PasskeyRow, PushRow, Storage, Tx},
 };
-use hl_sync::{Request, Transport, pairing};
+use hl_sync::{Transport, pairing};
 use kit::*;
 use serde_json::json;
 use std::{
@@ -237,18 +237,21 @@ fn fake_signature_gets_27mb() {
         Config::default(),
     );
     let li = rt.block_on(tokio::net::TcpListener::bind("127.0.0.1:0")).unwrap();
-    let url = format!("http://{}", li.local_addr().unwrap());
+    let address = li.local_addr().unwrap();
     rt.spawn(hl_server::http::serve(hl_server::http::Http::new(Arc::new(server), 0), li, std::future::pending()));
-    let t = hl_sync::Http::new(&url).unwrap();
-    let s = hl_sync::Signature { account: [0; 32], key: [0; 32], time: 0, nonce: [0; 16], signature: [0; 64] };
-    let r = Request {
-        method: "PUT",
-        path: format!("/v1/vaults/{0}/blobs/{0}", "0".repeat(32)),
-        signature: Some(s),
-        body: vec![0; 26 << 20],
-    };
-    let st = t.send(&r).unwrap().status;
-    assert_eq!(st, 401, "before the body was read");
+    // Announces a file and never sends it. A client that does send it may see the connection close before the answer.
+    let mut stream = std::net::TcpStream::connect(address).unwrap();
+    stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    let (id, key, long) = ("0".repeat(32), "0".repeat(64), "0".repeat(128));
+    let head = format!(
+        "PUT /v1/vaults/{id}/blobs/{id} HTTP/1.1\r\nhost: {address}\r\ncontent-length: {}\r\nhl-account: {key}\r\n\
+         hl-key: {key}\r\nhl-time: 0\r\nhl-nonce: {id}\r\nhl-signature: {long}\r\nhl-body: {key}\r\n\r\n",
+        26 << 20
+    );
+    std::io::Write::write_all(&mut stream, head.as_bytes()).unwrap();
+    let mut answer = [0; 12];
+    std::io::Read::read_exact(&mut stream, &mut answer).unwrap();
+    assert_eq!(&answer, b"HTTP/1.1 401", "before the body was read");
 }
 
 #[test]

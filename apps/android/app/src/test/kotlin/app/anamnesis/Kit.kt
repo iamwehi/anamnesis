@@ -29,7 +29,7 @@ class TestKeeper : SecretKeeper {
 class TestApp(
     val app: Application = ApplicationProvider.getApplicationContext(),
     work: CoroutineDispatcher = Dispatchers.Unconfined,
-    chat: (Health, String) -> Conversation = ::writtenChat,
+    chat: (Health, String, Boolean) -> Conversation = ::writtenChat,
 ) {
     val settings = AppSettings(app)
     val cards = CardStore(Files.createTempDirectory("card").toFile())

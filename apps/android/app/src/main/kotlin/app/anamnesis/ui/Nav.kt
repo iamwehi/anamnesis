@@ -12,10 +12,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.PersonOff
 import app.anamnesis.data.Person
 import app.anamnesis.system.Outside
+import app.anamnesis.system.TextReader
 import kotlinx.serialization.Serializable
 
 /** Reminders and the emergency card, for what they may do. */
 val LocalOutside = staticCompositionLocalOf<Outside> { error("no reminders") }
+/** How the text of a scan is read. The tests have another one. */
+val LocalTextReader = staticCompositionLocalOf<TextReader?> { null }
 val LocalNav = staticCompositionLocalOf<Nav> { error("no navigation") }
 
 /** Every place in the app. Android keeps these outside the app, so they hold only random IDs and types, never health data. */
@@ -36,8 +39,8 @@ sealed interface Route {
     @Serializable data class Plan(val person: String, val plan: String) : Route
     @Serializable data class Allergies(val person: String) : Route
     @Serializable data class Appointments(val person: String) : Route
-    /** Leaving it ends the chat. */
-    @Serializable data class Chat(val person: String) : Route
+    /** Leaving it ends the chat. With the entry of a [document], it begins with the text of that. */
+    @Serializable data class Chat(val person: String, val document: String? = null) : Route
     @Serializable data class OldChats(val person: String) : Route
     @Serializable data class Conflicts(val person: String) : Route
     @Serializable data class Sharing(val person: String) : Route

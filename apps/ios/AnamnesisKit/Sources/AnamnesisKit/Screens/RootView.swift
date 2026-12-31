@@ -68,7 +68,8 @@ struct MainTabs: View {
 
 enum Route: Hashable {
     case person(String), record(person: String, record: String), timeline(String), medicines(String), plan(person: String, plan: String)
-    case chat(String), oldChats(String)
+    /// With the entry of a document, the chat begins with its text.
+    case chat(String, document: String? = nil), oldChats(String)
     case allergies(String), appointments(String), conflicts(String), sharing(String), export(String), search(person: String, types: [String], title: String)
     case account, devices, backup, reminders, card, lock, about
 }
@@ -85,7 +86,7 @@ extension View {
             case .plan(let id, let plan): WithPerson(id: id) { PlanScreen(person: $0, plan: plan) }
             case .allergies(let id): WithPerson(id: id) { AllergiesScreen(person: $0) }
             case .appointments(let id): WithPerson(id: id) { AppointmentsScreen(person: $0) }
-            case .chat(let id): WithPerson(id: id) { ChatScreen(person: $0) }
+            case .chat(let id, let document): WithPerson(id: id) { ChatScreen(person: $0, document: document) }
             case .oldChats(let id): WithPerson(id: id) { OldChatsScreen(person: $0) }
             case .conflicts(let id): WithPerson(id: id) { ConflictsScreen(person: $0) }
             case .sharing(let id): WithPerson(id: id) { SharingScreen(person: $0) }

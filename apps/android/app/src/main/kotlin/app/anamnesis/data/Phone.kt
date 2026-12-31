@@ -108,9 +108,9 @@ object KeystoreKey : WrappingKey {
 }
 
 /** Where the record of this phone is. [folder] is never part of a system backup. */
-class Phone(private val folder: File, private val keeper: SecretKeeper, val server: String, private val chat: (Health, String) -> Conversation = { health, person -> health.openChat(person) }) {
-    /** Only the demo and the tests have another one, whose answers are written down. */
-    fun openChat(health: Health, person: String) = chat(health, person)
+class Phone(private val folder: File, private val keeper: SecretKeeper, val server: String, private val chat: (Health, String, Boolean) -> Conversation = { health, person, _ -> health.openChat(person) }) {
+    /** Only the demo and the tests have another one, whose answers are written down. They depend on whether it begins with a [document]. */
+    fun openChat(health: Health, person: String, document: Boolean = false) = chat(health, person, document)
 
     /** Blocks, like every call into the core. */
     fun place(): Place {

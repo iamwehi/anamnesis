@@ -247,7 +247,14 @@ struct RecordScreen: View {
                         LabeledContent("Written by", value: shown.author)
                         if shown.isPrivate { Label("Private", systemImage: "lock") }
                     }
-                    if shown.record.type == "AttachmentAdded" { Section { AsyncButton("Open the file") { try await open(shown) } } }
+                    if shown.record.type == "AttachmentAdded" {
+                        Section {
+                            AsyncButton("Open the file") { try await open(shown) }
+                            if person.canWrite, !shown.record.retracted {
+                                NavigationLink(value: Route.chat(person.id, document: record)) { Label("Suggest entries from it", systemImage: "text.viewfinder") }.accessibilityIdentifier("read-document")
+                            }
+                        } footer: { if person.canWrite, !shown.record.retracted { Text("Its text is read on this phone. You see it before anything is sent to the chat.") } }
+                    }
                     if !shown.record.retracted { actions(shown, content.raw) }
                     if content.history.history.count > 1 { Section("History") { ForEach(content.history.history) { ShownRow(shown: $0) } } }
                 }

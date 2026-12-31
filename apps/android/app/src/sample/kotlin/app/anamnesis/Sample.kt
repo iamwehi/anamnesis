@@ -8,9 +8,16 @@ import uniffi.hl_mobile.Conversation
 import uniffi.hl_mobile.Health
 
 /** A chat whose answers are written down here. Nothing leaves the phone. */
-fun writtenChat(health: Health, person: String): Conversation {
+fun writtenChat(health: Health, person: String, document: Boolean = false): Conversation {
     fun quoted(text: String) = Json.encodeToString(text)
     fun says(text: String) = """{"choices":[{"finish_reason":"stop","message":{"content":${quoted(text)}}}]}"""
+    if (document) {
+        val test = quoted("""{"person":"$person","type":"TestResultRecorded","data":{"name":"Example test","taken":"2026-11-03","results":[{"name":"Potassium","value":"4.4","unit":"mmol/L","reference":"3.5 - 5.1"}]}}""")
+        return health.rehearseChat(person, listOf(
+            """{"choices":[{"finish_reason":"tool_calls","message":{"content":null,"tool_calls":[{"id":"1","function":{"name":"log_record","arguments":$test}}]}}]}""",
+            says("This is an example with a written answer, not one from your document. In the real app, the entries come from its text."),
+        ))
+    }
     val entry = quoted("""{"person":"$person","name":"Headache","severity":"6","scale_max":"10","note":"Since this morning"}""")
     return health.rehearseChat(person, listOf(
         """{"choices":[{"finish_reason":"tool_calls","message":{"content":null,"tool_calls":[{"id":"1","function":{"name":"log_symptom","arguments":$entry}}]}}]}""",

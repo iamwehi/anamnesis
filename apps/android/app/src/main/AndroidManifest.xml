@@ -41,6 +41,11 @@
             </intent-filter>
         </activity>
 
+        <!-- The text recognition of ML Kit works on the phone, but wants to report its use to Google. Without this entry it has nowhere to send that. -->
+        <service android:name="com.google.android.datatransport.runtime.backends.TransportBackendDiscovery" tools:node="remove" />
+        <!-- It starts only when a document is read. -->
+        <provider android:name="com.google.mlkit.common.internal.MlKitInitProvider" android:authorities="${applicationId}.mlkitinitprovider" tools:node="remove" />
+
         <receiver android:name=".system.ReminderReceiver" android:exported="false" />
         <receiver android:name=".system.KeepUpReceiver" android:exported="false">
             <intent-filter>

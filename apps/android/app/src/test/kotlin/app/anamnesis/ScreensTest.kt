@@ -1,6 +1,7 @@
 package app.anamnesis
 
 import android.app.Activity
+import android.content.pm.PackageManager
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.semantics.SemanticsActions
@@ -25,11 +26,16 @@ import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.work.testing.WorkManagerTestInitHelper
 import app.anamnesis.data.RecordList
+import app.anamnesis.data.Shown
+import app.anamnesis.data.read
+import app.anamnesis.system.DocumentText
 import app.anamnesis.system.Passkeys
+import app.anamnesis.system.TextReader
 import app.anamnesis.ui.AnamnesisTheme
 import app.anamnesis.ui.LocalModel
 import app.anamnesis.ui.LocalOutside
 import app.anamnesis.ui.LocalPasskeys
+import app.anamnesis.ui.LocalTextReader
 import app.anamnesis.ui.Root
 import com.github.takahirom.roborazzi.captureRoboImage
 import kotlinx.coroutines.runBlocking
@@ -56,7 +62,7 @@ open class ScreensTest {
     private fun show(filled: Boolean = true): TestApp {
         val test = TestApp(ui.activity.application).start(filled)
         ui.setContent {
-            CompositionLocalProvider(LocalModel provides test.model, LocalOutside provides test.outside, LocalPasskeys provides NoPasskeys) { AnamnesisTheme { Root() } }
+            CompositionLocalProvider(LocalModel provides test.model, LocalOutside provides test.outside, LocalPasskeys provides NoPasskeys, LocalTextReader provides TextReader { DocumentText(it.decodeToString(), 2) }) { AnamnesisTheme { Root() } }
         }
         return test
     }
@@ -155,6 +161,31 @@ open class ScreensTest {
         tap("What does she take?"); sees("Everyone who can read this record"); back()
         press("new-chat:Tom Example"); sees("For Tom Example")
         assertEquals(null, test.model.problem)
+    }
+
+    @Test fun `a document gives cards only after its text was seen`() {
+        val test = show()
+        val tom = test.model.people[1].id
+        // The recognition itself needs a phone. Here the file is its own text.
+        fun add(name: String, text: String) = runBlocking { read<Shown>(test.model.write { it.attach(tom, name, "image/jpeg", text.encodeToByteArray(), null) }) }
+        add("empty.jpg", ""); add("lab.jpg", "Potassium   4.4 mmol/L"); ui.waitForIdle()
+        fun results() = runBlocking { test.model.get<RecordList> { it.records(tom, listOf("TestResultRecorded"), false, 9u) } }.records.size
+        tap("People"); tap("Tom Example"); tap("Timeline"); tap("lab.jpg"); snap("document-entry")
+        press("read-document"); sees("a verified enclave run by Tinfoil"); press("chat-on")
+        sees("For Tom Example"); sees("Only the text below is sent"); sees("Potassium   4.4 mmol/L"); sees("last 2 pages were not read"); snap("document-text")
+        press("suggest"); sees("Suggest entries from “lab.jpg”."); sees("Read from “lab.jpg”"); snap("document-card")
+        assertEquals(0, results())
+        press("card-save"); sees("Saved"); assertEquals(1, results())
+        back(); back(); tap("empty.jpg"); press("read-document"); sees("No text was found in “empty.jpg”")
+        assertEquals(null, test.model.problem)
+    }
+
+    /** The recognition of text must not tell anyone that it was used. */
+    @Test fun `nothing reports to Google`() {
+        val info = ui.activity.packageManager.getPackageInfo(ui.activity.packageName, PackageManager.GET_SERVICES or PackageManager.GET_PROVIDERS)
+        val names = info.services.orEmpty().map { it.name } + info.providers.orEmpty().map { it.name }
+        assertTrue(names.any { "mlkit" in it })
+        assertTrue(names.none { "TransportBackendDiscovery" in it || "MlKitInitProvider" in it })
     }
 
     @Test fun `with one person nobody is asked for`() {

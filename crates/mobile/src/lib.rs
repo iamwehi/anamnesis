@@ -3,6 +3,7 @@
 //! Every call blocks, so the apps make them away from the main thread. Answers are JSON with the same shapes as
 //! `hl --json`. No call has a default person: the caller always names one.
 mod chat;
+mod page;
 
 pub use chat::Conversation;
 

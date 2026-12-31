@@ -152,6 +152,23 @@ final class ScreenTour: XCTestCase {
         press("new-chat"); sees("a verified enclave run by Tinfoil")
     }
 
+    @MainActor func testADocumentIsReadAndSeenBeforeItIsSent() {
+        launch()
+        sees("Losartan")
+        tab("People"); tap("Ann Example"); tap("Timeline"); tap("Lab report.pdf"); snap("document-entry")
+        press("read-document"); press("chat-on")
+        sees("Only the text below is sent"); snap("document-text")
+        let text = app.staticTexts["paper"]
+        // The first reading on a phone prepares the recognition, which takes a while. Large text puts it below the screen.
+        for _ in 0..<12 where !text.waitForExistence(timeout: 8) { app.swipeUp(velocity: .slow) }
+        XCTAssertTrue(text.label.split(separator: "\n").contains { $0.contains("Potassium") && $0.contains("4.4") && $0.contains("mmol/L") }, text.label)
+        // Back up, until the title no longer covers the button.
+        let suggest = app.buttons["suggest"], top = app.navigationBars.firstMatch.frame.maxY
+        for _ in 0..<12 where !(suggest.exists && suggest.frame.minY > top) { app.swipeDown(velocity: .slow) }
+        suggest.tap(); sees("Read from “Lab report.pdf”"); snap("document-card")
+        press("card-save"); sees("Saved")
+    }
+
     @MainActor func testVisitWithTests() {
         launch()
         sees("Losartan")

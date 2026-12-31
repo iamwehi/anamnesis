@@ -62,10 +62,15 @@ fun cleanJpeg(data: ByteArray): ByteArray? = try {
 
 /** Pages of a document as pictures. Large ones are made smaller so they fit in memory. */
 suspend fun pages(context: Context, data: ByteArray, mediaType: String): Pages = withContext(Dispatchers.IO) {
-    if (mediaType == "application/pdf") pdfPages(context, data) else Pages(listOfNotNull(photo(data)), 1)
+    if (mediaType == "application/pdf") eachPdfPage(context, data, 1600) { it }.let { (shown, count) -> Pages(shown, count) } else Pages(listOfNotNull(photo(data)), 1)
 }
 /** [count] is how many the document has. It can be more than fit in memory. */
 class Pages(val shown: List<Bitmap>, val count: Int)
+
+/** One page after the other, large enough for small print. Together they would not fit in memory. The number is that of all pages. */
+suspend fun <T> eachPage(context: Context, data: ByteArray, act: suspend (Bitmap) -> T): Pair<List<T>, Int> = withContext(Dispatchers.IO) {
+    if (data.isPdf()) eachPdfPage(context, data, 3400) { page -> act(page).also { page.recycle() } } else listOfNotNull(photo(data)).map { act(it) } to 1
+}
 
 private fun photo(data: ByteArray): Bitmap? {
     val size = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -78,7 +83,7 @@ private fun photo(data: ByteArray): Bitmap? {
     return Bitmap.createBitmap(picture, 0, 0, picture.width, picture.height, Matrix().apply { postRotate(turn.toFloat()) }, true)
 }
 
-private fun pdfPages(context: Context, data: ByteArray): Pages {
+private inline fun <T> eachPdfPage(context: Context, data: ByteArray, side: Int, act: (Bitmap) -> T): Pair<List<T>, Int> {
     // The renderer needs a real file. It is unlinked as soon as it is open, so no readable copy stays behind.
     val file = File.createTempFile("page", null, context.noBackupFilesDir)
     val open = try {
@@ -88,16 +93,16 @@ private fun pdfPages(context: Context, data: ByteArray): Pages {
         file.delete()
     }
     return PdfRenderer(open).use { pdf ->
-        val shown = (0 until minOf(pdf.pageCount, 20)).map { index ->
-            pdf.openPage(index).use { page ->
-                val scale = 1600f / maxOf(page.width, page.height)
+        val all = (0 until minOf(pdf.pageCount, 20)).map { index ->
+            act(pdf.openPage(index).use { page ->
+                val scale = side.toFloat() / maxOf(page.width, page.height)
                 createBitmap((page.width * scale).toInt().coerceAtLeast(1), (page.height * scale).toInt().coerceAtLeast(1)).also {
                     it.eraseColor(Color.WHITE)
                     page.render(it, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
                 }
-            }
+            })
         }
-        Pages(shown, pdf.pageCount)
+        all to pdf.pageCount
     }
 }
 

@@ -12,6 +12,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Emergency
 import androidx.compose.material.icons.rounded.History
@@ -38,6 +39,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -59,11 +61,16 @@ import app.anamnesis.data.pruned
 import app.anamnesis.data.read
 import app.anamnesis.data.get
 import app.anamnesis.data.with
+import app.anamnesis.system.DocumentText
+import app.anamnesis.system.PhoneTextReader
+import app.anamnesis.system.TextReader
 import java.time.LocalDateTime
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import uniffi.hl_mobile.Conversation
 
 /** One chat about one person. It lives as long as its page, and its text is nowhere else unless the history is on. */
@@ -76,14 +83,22 @@ class Talk(private val model: AppModel, val person: String) : ViewModel() {
     var problem by mutableStateOf<Problem?>(null); private set
     var draft by mutableStateOf("")
     var shared by mutableStateOf<List<Shown>>(emptyList()); private set
+    /** A document whose text waits here until the user sends it. */
+    class Paper(val name: String, val content: DocumentText)
+    var paper by mutableStateOf<Paper?>(null); private set
+    var reading by mutableStateOf(false); private set
+    /** The entry of the document that this chat began with. */
+    private var document: String? = null
     private var open: Conversation? = null
     /** The number of the newest message. A stopped one gets no answer, and Rust knows which one is meant. */
     private var turn = 0
     private var gone = false
+    /** Gives back what was not answered, to be sent again. */
+    private var giveBack: () -> Unit = {}
 
     private suspend fun conversation(): Conversation {
         open?.let { return it }
-        val new = model.load { model.phone.openChat(it, person) }
+        val new = model.load { model.phone.openChat(it, person, document != null) }
         // The page was closed while this one was made.
         if (gone) { new.destroy(); throw CancellationException() }
         return open ?: new.also { open = it }
@@ -93,14 +108,40 @@ class Talk(private val model: AppModel, val person: String) : ViewModel() {
     fun say() {
         val text = draft.trim()
         if (text.isEmpty() || sending != null) return
+        draft = ""
+        send(text, { if (draft.isEmpty()) draft = text }) { here, number -> here.say(number, text) }
+    }
+    /** Reads a document of the record on this phone. Its text goes nowhere before [suggest]. */
+    fun read(record: String, reader: TextReader) {
+        if (document != null) return
+        document = record; reading = true
+        model.scope.launch {
+            try {
+                val (name, data) = model.load { health ->
+                    val entry = read<Shown>(health.record(person, record)).record.data as? JsonObject
+                    (entry?.get("name") as? JsonPrimitive)?.content.orEmpty() to health.file(person, record)
+                }
+                val content = reader.read(data)
+                if (!gone) paper = Paper(name, content)
+            } catch (e: Exception) { problem = Problem.of(e) ?: throw e } finally { reading = false }
+        }
+    }
+    /** The user has seen the text and wants entries from it. */
+    fun suggest() {
+        val paper = paper ?: return
+        if (paper.content.text.isEmpty() || sending != null) return
+        this.paper = null
+        send("Suggest entries from “${paper.name}”.", { this.paper = paper }) { here, number -> here.suggest(number, paper.name, paper.content.text) }
+    }
+    private fun send(text: String, giveBack: () -> Unit, call: (Conversation, ULong) -> String) {
         val mine = ++turn
-        sending = text; draft = ""; problem = null
+        sending = text; problem = null; this.giveBack = giveBack
         // Not in the scope of the page: a picture that turns must not lose the answer.
         model.scope.launch {
             try {
                 val here = conversation()
                 if (mine != turn) return@launch
-                val said = model.load { read<Said>(here.say(mine.toULong(), text)) }
+                val said = model.load { read<Said>(call(here, mine.toULong())) }
                 if (mine != turn) return@launch
                 look()
                 lines += Line(true, text)
@@ -111,17 +152,16 @@ class Talk(private val model: AppModel, val person: String) : ViewModel() {
             } catch (e: Exception) {
                 if (mine != turn) return@launch
                 problem = Problem.of(e) ?: throw e
-                // The question comes back, to be sent again.
                 sending = null
-                if (draft.isEmpty()) draft = text
+                giveBack()
             }
         }
     }
     fun stop() {
-        val text = sending ?: return
+        if (sending == null) return
         val stopped = turn++
         sending = null
-        if (draft.isEmpty()) draft = text
+        giveBack()
         val here = open
         model.scope.launch { model.orShow { load { here?.stop(stopped.toULong()) } } }
     }
@@ -151,11 +191,14 @@ class Talk(private val model: AppModel, val person: String) : ViewModel() {
 }
 
 @Composable
-fun ChatPage(person: Person) {
+fun ChatPage(person: Person, document: String? = null) {
     val model = LocalModel.current
     val nav = LocalNav.current
     if (!model.settings.chat) return Consent()
     val talk = viewModel { Talk(model, person.id) }
+    val context = LocalContext.current
+    val reader = LocalTextReader.current ?: remember { PhoneTextReader(context) }
+    LaunchedEffect(document) { if (document != null) talk.read(document, reader) }
     val scroll = rememberScrollState()
     var editing by remember { mutableStateOf<String?>(null) }
     var picks by remember { mutableStateOf(false) }
@@ -171,7 +214,7 @@ fun ChatPage(person: Person) {
     }, bottom = { Writing(talk) }) {
         // Always here, not only when a program thinks that it is needed.
         Group { Item("In an emergency, call your local emergency number. This chat gives no medical advice.", icon = Icons.Rounded.Emergency, serious = true) }
-        if (talk.lines.isEmpty() && talk.sending == null) Note("Ask what is written down for ${person.name}, or say what to log. Everything new is shown to you first, and only you save it.")
+        if (talk.lines.isEmpty() && talk.sending == null && document == null) Note("Ask what is written down for ${person.name}, or say what to log. Everything new is shown to you first, and only you save it.")
         for (entry in talk.shared) Note("This chat may read the private entry “${entry.line}”.")
         for (line in talk.lines) {
             Bubble(line.fromUser, line.text, if (line === talk.lines.last()) Modifier.onPlaced { answerTop = it.positionInParent().y.toInt() } else Modifier)
@@ -181,7 +224,22 @@ fun ChatPage(person: Person) {
             Bubble(true, it)
             LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 4.dp).semantics { liveRegion = LiveRegionMode.Polite })
         }
+        if (talk.reading) { Note("Reading the text on this phone …"); LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 4.dp)) }
+        talk.paper?.let { PaperOf(person, it, talk) }
         talk.problem?.let { Group { Item(it.title, it.text, icon = Icons.Rounded.Warning, serious = true) } }
+    }
+}
+
+/** Everything that would be sent, before it is. */
+@Composable
+private fun PaperOf(person: Person, paper: Talk.Paper, talk: Talk) {
+    if (paper.content.text.isEmpty()) return Group { Item("No text was found in “${paper.name}”. A sharper picture can help.", icon = Icons.Rounded.DocumentScanner) }
+    Group { Item("Only the text below is sent, and only when you tap the button. The file itself is not sent to the chat.") }
+    MainButton("Suggest entries for ${person.name}", "suggest", enabled = talk.sending == null) { talk.suggest() }
+    Note("Is this the right person? You check every suggestion, and only you save it.")
+    if (paper.content.left > 0) Group { Item("The document is long. Its last ${paper.content.left} pages were not read.", icon = Icons.Rounded.Warning) }
+    Group("Text of “${paper.name}”") {
+        SelectionContainer { Text(paper.content.text, Modifier.padding(horizontal = 16.dp, vertical = 12.dp).testTag("paper"), style = MaterialTheme.typography.bodyMedium) }
     }
 }
 

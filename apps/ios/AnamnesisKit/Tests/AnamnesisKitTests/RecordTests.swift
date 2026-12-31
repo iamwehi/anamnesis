@@ -60,6 +60,33 @@ private final class NoPasskeys: PasskeyPerforming {
         #expect(try await model.read { try $0.file(person: ann, record: id) } == Data("%PDF-1".utf8))
     }
 
+    /// With the system's own text recognition. The cells of a table come in any order, and a value must stay in its row.
+    @Test func theTextOfAScanIsReadHere() async throws {
+        let root = URL(filePath: #filePath).appending(path: "../../../../../../").standardizedFileURL
+        let pdf = try Data(contentsOf: root.appending(path: "tests-data/lab-report.pdf"))
+        let model = try await makeModel()
+        let ann = model.people[0].id
+        let saved = try Read.json(try await model.write { try $0.attach(person: ann, name: "lab.pdf", mediaType: "application/pdf", data: pdf, about: nil) }, as: Shown.self)
+        model.openChat = { try Demo.written($0, person: $1, document: $2) }
+        let talk = Talk(model: model, person: ann)
+        await talk.read(saved.id)
+        let text = try #require(talk.paper?.content.text), lines = text.split(separator: "\n").map(String.init)
+        #expect(talk.paper?.name == "lab.pdf" && talk.problem == nil && talk.lines.isEmpty)
+        for row in [["Haemoglobin", "13.9", "g/dL", "12.0 - 16.0"], ["Potassium", "4.4", "mmol/L", "3.5 - 5.1"], ["Kreatinin (Müller)", "0.82", "mg/dL", "0.50 - 0.90"]] {
+            #expect(lines.contains { line in row.allSatisfy(line.contains) }, "\(row) in \(text)")
+        }
+        // Stopped: the text is still there, to be sent again.
+        talk.suggest()
+        #expect(talk.sending != nil && talk.paper == nil)
+        talk.stop()
+        #expect(talk.sending == nil && talk.paper != nil)
+        talk.suggest()
+        for _ in 0..<200 where talk.sending != nil { try await Task.sleep(for: .milliseconds(20)) }
+        let card = try #require(talk.lines.last?.cards.first.flatMap { talk.cards[$0] })
+        #expect(card.personName == "Ann Example" && card.state == "open" && card.notes.contains { $0.contains("lab.pdf") })
+        #expect(throws: (any Error).self) { try DocumentText.read(Data("%PDF-1".utf8)) }
+    }
+
     @Test func nobodyKnowsYetIsNotNone() async throws {
         let model = try await makeModel()
         let tom = model.people[1].id

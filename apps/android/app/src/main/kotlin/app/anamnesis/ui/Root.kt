@@ -116,7 +116,7 @@ private fun Main() {
             page<Route.Plan> { r -> WithPerson(r.person) { PlanPage(it, r.plan) } }
             page<Route.Allergies> { r -> WithPerson(r.person) { AllergiesPage(it) } }
             page<Route.Appointments> { r -> WithPerson(r.person) { AppointmentsPage(it) } }
-            page<Route.Chat> { r -> WithPerson(r.person) { ChatPage(it) } }
+            page<Route.Chat> { r -> WithPerson(r.person) { ChatPage(it, r.document) } }
             page<Route.OldChats> { r -> WithPerson(r.person) { OldChatsPage(it) } }
             page<Route.Conflicts> { r -> WithPerson(r.person) { ConflictsPage(it) } }
             page<Route.Sharing> { r -> WithPerson(r.person) { SharingPage(it) } }

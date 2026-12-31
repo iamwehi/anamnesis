@@ -1,5 +1,7 @@
 use crate::{Refusal, Result, Session, arg, flag, hex_id, is_recordable, may_see, medicine, view::View};
-use hl_core::{Core, Dose, Draft, Error, Id, Moment, Record, Slot, Take, id_hex, parse_dose, parse_id, text, time};
+use hl_core::{
+    Core, Dose, Draft, Error, Id, Kind, Moment, Record, Slot, Take, id_hex, parse_dose, parse_id, text, time,
+};
 use serde_json::{Value as Json, json};
 
 /// One entry that waits for the user. Nothing of it is in the record.
@@ -65,6 +67,21 @@ pub fn call(core: &mut Core, s: &Session, name: &str, args: &Json) -> Result<Vec
             }
             let at = happened(core, args)?;
             Ok(vec![entry(core, s, kind, args["data"].clone(), at, None)?])
+        }
+    }
+}
+
+/// A document is often older than the day it is read on. Without a time, the entry would quietly say "now".
+pub fn note_missing_time(args: &Json, new: &mut [Proposal]) {
+    if args["time"].as_str().is_some_and(|t| !t.trim().is_empty()) {
+        return;
+    }
+    for p in new.iter_mut().filter(|p| p.at.is_some()) {
+        let dated = |f: &hl_core::Field| {
+            matches!(f.kind, Kind::Date | Kind::PartialDate | Kind::Moment) && !p.data[f.name].is_null()
+        };
+        if !hl_core::type_def(&p.kind).is_some_and(|t| t.fields.iter().any(dated)) {
+            p.notes.push("No date was read for this entry, so it would be saved with the time of now.".into());
         }
     }
 }

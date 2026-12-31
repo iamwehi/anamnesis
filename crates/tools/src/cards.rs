@@ -14,6 +14,8 @@ pub struct Card {
     pub outcome: Outcome,
     /// The user changed it before saving.
     pub edited: bool,
+    /// The document whose text it was read from.
+    pub document: Option<String>,
 }
 
 /// Every proposal of one conversation, and what the user did with it. Only this saves, one card for one yes.
@@ -24,8 +26,13 @@ pub struct Cards {
 
 impl Cards {
     pub fn add(&mut self, new: impl IntoIterator<Item = Proposal>) {
-        let new = new.into_iter().map(|proposal| Card { proposal, outcome: Outcome::Open, edited: false });
-        self.list.extend(new);
+        self.add_from(new, None);
+    }
+    /// `document`: its name, if the proposals were read from one. The cards say so for as long as they wait.
+    pub fn add_from(&mut self, new: impl IntoIterator<Item = Proposal>, document: Option<&str>) {
+        let document = document.map(str::to_owned);
+        let card = |proposal| Card { proposal, outcome: Outcome::Open, edited: false, document: document.clone() };
+        self.list.extend(new.into_iter().map(card));
     }
     pub fn all(&self) -> &[Card] {
         &self.list
@@ -105,10 +112,17 @@ impl Card {
             Outcome::Dropped => "dropped",
         };
         let saved = if let Outcome::Saved(id) = self.outcome { Some(hl_core::id_hex(&id)) } else { None };
+        let read = self.document.as_ref().map(|name| {
+            format!(
+                "Read from “{}”. Letters and numbers can be misread: compare them with the document.",
+                text::clean(name)
+            )
+        });
+        let notes: Vec<&String> = read.iter().chain(&p.notes).collect();
         let private = hl_core::type_def(&p.kind).and_then(|t| t.collection).is_some_and(hl_core::is_private);
         Ok(json!({
             "id": p.id, "person": p.person, "person_name": core.person_info(&person)?.name, "type": p.kind,
-            "title": forms::title(&p.kind), "fields": fields, "notes": p.notes, "private": private,
+            "title": forms::title(&p.kind), "fields": fields, "notes": notes, "private": private,
             "when": p.at.as_ref().map(|m| text::moment(&json!({"local": m.local, "zone": m.zone}))),
             "data": p.data, "state": state, "record": saved, "edited": self.edited,
         }))

@@ -19,6 +19,7 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Event
+import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material.icons.rounded.FileOpen
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Medication
@@ -203,7 +204,13 @@ fun EntryPage(person: Person, record: String) {
                     }
                 }
                 Group { Labelled("When", shown.whenHere); Labelled("Written by", shown.author); if (shown.isPrivate) Item("Private") }
-                if (shown.record.type == "AttachmentAdded") Group { Item("Open the file", icon = Icons.Rounded.FileOpen) { nav.to(Route.File(person.id, record)) } }
+                if (shown.record.type == "AttachmentAdded") {
+                    val reads = person.canWrite && !shown.record.retracted
+                    Group(note = if (reads) "Its text is read on this phone. You see it before anything is sent to the chat." else null) {
+                        Item("Open the file", icon = Icons.Rounded.FileOpen) { nav.to(Route.File(person.id, record)) }
+                        if (reads) { Line(); Item("Suggest entries from it", icon = Icons.Rounded.DocumentScanner, tag = "read-document") { nav.to(Route.Chat(person.id, record)) } }
+                    }
+                }
                 // What can follow an entry of this kind: a plan ends, a symptom is over, an appointment moves.
                 if (person.canWrite && !shown.record.retracted) Group {
                     for (form in model.book.actions) {
@@ -241,7 +248,7 @@ fun FilePage(person: Person, record: String) {
         }
     }
 }
-private fun ByteArray.isPdf() = size > 5 && String(this, 0, 5, Charsets.ISO_8859_1) == "%PDF-"
+fun ByteArray.isPdf() = size > 5 && String(this, 0, 5, Charsets.ISO_8859_1) == "%PDF-"
 
 class PickedFile(val name: String, val mediaType: String, val data: ByteArray)
 const val MOST_BYTES = 25_000_000

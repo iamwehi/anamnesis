@@ -448,6 +448,9 @@
     "Invite someone": {
       "extractionState": "manual"
     },
+    "Is this the right person? You check every suggestion, and only you save it.": {
+      "extractionState": "manual"
+    },
     "It calls itself “%@”": {
       "extractionState": "manual"
     },
@@ -475,6 +478,9 @@
     "It no longer counts, but stays in the history.": {
       "extractionState": "manual"
     },
+    "It stays saved. You can still write entries by hand.": {
+      "extractionState": "manual"
+    },
     "It was at another time": {
       "extractionState": "manual"
     },
@@ -485,6 +491,9 @@
       "extractionState": "manual"
     },
     "Its text is deleted from our server and from the devices of everyone who shares this record, as soon as they sync.": {
+      "extractionState": "manual"
+    },
+    "Its text is read on this phone. You see it before anything is sent to the chat.": {
       "extractionState": "manual"
     },
     "Keep new chats": {
@@ -601,6 +610,9 @@
     "No plan is written down.": {
       "extractionState": "manual"
     },
+    "No text was found in “%@”. A sharper picture can help.": {
+      "extractionState": "manual"
+    },
     "Nobody has checked this name. Go on only if you just opened this app yourself.": {
       "extractionState": "manual"
     },
@@ -673,6 +685,9 @@
     "Only on this phone for now": {
       "extractionState": "manual"
     },
+    "Only the text below is sent, and only when you tap the button. The file itself is not sent to the chat.": {
+      "extractionState": "manual"
+    },
     "Only this phone knows this name.": {
       "extractionState": "manual"
     },
@@ -737,6 +752,9 @@
       "extractionState": "manual"
     },
     "Private entries stay out, unless you add one to a chat.": {
+      "extractionState": "manual"
+    },
+    "Reading the text on this phone …": {
       "extractionState": "manual"
     },
     "Reads": {
@@ -895,6 +913,15 @@
     "Such as 25 mg": {
       "extractionState": "manual"
     },
+    "Suggest entries for %@": {
+      "extractionState": "manual"
+    },
+    "Suggest entries from it": {
+      "extractionState": "manual"
+    },
+    "Suggest entries from “%@”.": {
+      "extractionState": "manual"
+    },
     "Suggestions": {
       "extractionState": "manual"
     },
@@ -919,10 +946,16 @@
     "Tell them when a dose is not logged": {
       "extractionState": "manual"
     },
+    "Text of “%@”": {
+      "extractionState": "manual"
+    },
     "The code has expired.": {
       "extractionState": "manual"
     },
     "The code works once, for five minutes. Whoever scans it with their own device gets this phone into their account, so show it to nobody else.": {
+      "extractionState": "manual"
+    },
+    "The document is long. Its last %lld pages were not read.": {
       "extractionState": "manual"
     },
     "The entry itself": {
@@ -1004,6 +1037,9 @@
       "extractionState": "manual"
     },
     "This entry is gone": {
+      "extractionState": "manual"
+    },
+    "This file cannot be read": {
       "extractionState": "manual"
     },
     "This file cannot be shown here": {

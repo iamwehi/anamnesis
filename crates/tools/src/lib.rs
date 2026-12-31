@@ -7,7 +7,7 @@ mod view;
 mod write;
 
 pub use cards::{Card, Cards, Outcome};
-pub use write::Proposal;
+pub use write::{Proposal, note_missing_time};
 
 use hl_core::{Core, Error, Id, Kind, TYPES, id_hex, parse_id};
 use serde_json::{Value as Json, json};

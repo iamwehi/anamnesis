@@ -169,7 +169,7 @@ pub enum Effect {
 #[derive(Clone)]
 pub enum Dialog {
     Ask { title: String, text: String, yes: String, serious: bool, field: Option<String>, act: Answered },
-    Choose { title: String, options: Vec<(String, String)>, act: Answered },
+    Choose { title: String, value: String, options: Vec<(String, String)>, act: Answered },
 }
 
 /// One page, with what the user typed on it and what the core said about it.

@@ -1,6 +1,7 @@
 //! The desktop app for Linux, macOS and Windows.
 #![cfg_attr(windows, windows_subsystem = "windows")]
 mod app;
+mod charts;
 mod forms;
 mod json;
 mod kit;
@@ -53,6 +54,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         },
         view::view,
     )
+    .settings(kit::settings())
     .title("Anamnesis")
     .theme(|app: &App| if app.dark { iced::Theme::Dark } else { iced::Theme::Light })
     .scale_factor(|app: &App| f32::from(app.settings.percent) / 100.0)

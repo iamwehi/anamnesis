@@ -44,7 +44,7 @@ keyring = "4"
 clap = { version = "4", features = ["derive", "env"] }
 qrcode = { version = "0.15", default-features = false }
 uniffi = "0.33"
-iced = { version = "0.14", features = ["advanced", "image", "qr_code", "selector", "tokio"] }
+iced = { version = "0.14", features = ["advanced", "canvas", "image", "qr_code", "selector", "tokio"] }
 iced_test = "0.14"
 hayro = "0.10"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }

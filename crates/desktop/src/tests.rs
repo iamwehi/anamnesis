@@ -2,6 +2,7 @@
 use crate::{
     app::{App, Effect, Message, Phase, Setup},
     json::s,
+    kit::{self, DARK, LIGHT},
     pages::Route,
     talk::Talk,
     view,
@@ -15,7 +16,7 @@ use iced_test::Simulator;
 use serde_json::{Value as Json, json};
 use std::{
     path::PathBuf,
-    sync::{Arc, Mutex},
+    sync::{Arc, LazyLock, Mutex},
 };
 
 #[derive(Default)]
@@ -32,6 +33,15 @@ impl SecretKeeper for Keeper {
         *self.0.lock().unwrap() = None;
         Ok(())
     }
+}
+
+/// The fonts stay loaded, so they are loaded once and not for every look at a page.
+fn settings() -> Settings {
+    static LOADED: LazyLock<()> = LazyLock::new(|| {
+        drop(Simulator::<Message>::with_size(kit::settings(), Size::new(1.0, 1.0), iced::widget::Space::new()));
+    });
+    LazyLock::force(&LOADED);
+    Settings { fonts: vec![], ..kit::settings() }
 }
 
 struct Run {
@@ -110,7 +120,7 @@ impl Run {
     }
     /// So high that everything on a page is in sight.
     fn ui(&self) -> Simulator<'_, Message> {
-        Simulator::with_size(Settings::default(), Size::new(1100.0, 5000.0), view::view(&self.app))
+        Simulator::with_size(settings(), Size::new(1100.0, 5000.0), view::view(&self.app))
     }
     fn act(&mut self, act: impl FnOnce(&mut Simulator<'_, Message>)) {
         let mut ui = self.ui();
@@ -173,14 +183,37 @@ impl Run {
     /// A picture of the page, if somebody wants to look at it: `HL_PICTURES=FOLDER`.
     fn snap(&mut self, name: &str) {
         let Some(folder) = std::env::var_os("HL_PICTURES") else { return };
+        let part = 100.0 / f32::from(self.app.settings.percent);
+        let size = Size::new(1040.0 * part, 780.0 * part);
         for dark in [false, true] {
             self.app.dark = dark;
-            let mut ui = Simulator::with_size(Settings::default(), Size::new(1040.0, 780.0), view::view(&self.app));
+            let mut ui = Simulator::with_size(settings(), size, view::view(&self.app));
             let picture = ui.snapshot(if dark { &Theme::Dark } else { &Theme::Light }).unwrap();
             let look = if dark { "dark" } else { "light" };
             picture.matches_image(PathBuf::from(&folder).join(format!("{name}-{look}.png"))).unwrap();
         }
         self.app.dark = false;
+    }
+}
+
+#[test]
+fn everything_is_easy_to_read() {
+    let light = |c: iced::Color| {
+        let one = |v: f32| if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
+        0.2126 * one(c.r) + 0.7152 * one(c.g) + 0.0722 * one(c.b)
+    };
+    let contrast = |a, b| (light(a).max(light(b)) + 0.05) / (light(a).min(light(b)) + 0.05);
+    for l in [LIGHT, DARK] {
+        for back in [l.back, l.side, l.card] {
+            for words in [l.text, l.soft, l.serious, l.main] {
+                assert!(contrast(words, back) > 4.5, "{words:?} on {back:?}");
+            }
+        }
+        assert!(contrast(l.on_main, l.main) > 4.5);
+        assert!(contrast(l.on_tint, l.tint) > 4.5);
+        for shape in [l.edge, l.lines[0], l.lines[1]] {
+            assert!(contrast(shape, l.card) > 3.0);
+        }
     }
 }
 
@@ -191,7 +224,7 @@ fn a_dose_is_logged_once() {
     run.sees("Losartan");
     run.sees("Not backed up");
     run.snap("today");
-    run.click("00:05  Losartan");
+    run.click("00:05");
     run.sees("For Ann Example");
     run.sees("50 mg");
     run.snap("dose");
@@ -199,7 +232,7 @@ fn a_dose_is_logged_once() {
     run.sees("Today");
     run.sees("Taken");
     // Who opens it again sees the first entry before another one.
-    run.click("00:05  Losartan");
+    run.click("00:05");
     run.sees("Logged already");
     run.sees("Taken: 50 mg");
     run.sees("Log one more dose");
@@ -220,17 +253,17 @@ fn a_dose_is_logged_once() {
 fn another_amount_and_a_reason() {
     let mut run = Run::filled();
     run.click("Today");
-    run.click("23:55  Losartan");
+    run.click("23:55");
     run.click("Another amount than planned");
     run.click("Taken");
     run.sees("Write the amount");
     run.click("OK");
     run.type_in("amount", "25 mg");
     run.click("Taken");
-    run.click("23:55  Losartan");
+    run.click("23:55");
     run.sees("Taken: 25 mg");
-    run.click("‹ Back");
-    run.click("00:05  Losartan");
+    run.click("Back");
+    run.click("00:05");
     run.click("Not taken");
     run.type_in("reason", "Sick");
     run.click("Save as skipped");
@@ -283,6 +316,7 @@ fn a_form_for_every_type_can_be_drawn_and_a_plan_saved() {
     run.type_in("data/dose/amount", "12,5");
     run.type_in("data/dose/unit", "mg");
     run.click("How often");
+    run.snap("choose");
     run.click("On some weekdays");
     run.click("Monday");
     run.click("Friday");
@@ -327,6 +361,79 @@ fn an_entry_is_corrected_and_taken_back() {
 
 /// Everything with Tab, Enter and Escape only.
 #[test]
+fn values_and_doses_are_drawn() {
+    let mut run = Run::filled();
+    let ann = run.id("Ann Example");
+    run.click("People");
+    run.click("Tom Example");
+    run.click("Charts");
+    run.sees("There is nothing to draw yet");
+    run.snap("charts-empty");
+    let h = run.app.health.clone().unwrap();
+    let now = jiff::Timestamp::now();
+    let add = |kind: &str, back: i64, data: Json| {
+        let at = (now - jiff::SignedDuration::from_hours(back * 24)).strftime("%Y-%m-%dT%H:%M:%SZ").to_string();
+        h.add(ann.clone(), kind.into(), data.to_string(), Some(at), vec![]).unwrap();
+    };
+    for (i, (high, low)) in
+        [(134, 86), (131, 84), (137, 88), (128, 83), (126, 79), (129, 82), (124, 80)].iter().enumerate()
+    {
+        let values = json!([{"name": "systolic", "value": high.to_string(), "unit": "mmHg"},
+            {"name": "diastolic", "value": low.to_string(), "unit": "mmHg"}]);
+        add("MeasurementRecorded", 60 - 9 * i as i64, json!({"kind": "blood pressure", "values": values}));
+    }
+    for (back, value) in [(200, "71.5"), (150, "71.0"), (90, "70.2"), (20, "70.6")] {
+        let values = json!([{"name": "weight", "value": value, "unit": "kg"}]);
+        add("MeasurementRecorded", back, json!({"kind": "weight", "values": values}));
+    }
+    for (back, value) in [(12, "6"), (8, "4"), (3, "2")] {
+        add("SymptomObserved", back, json!({"name": "Headache", "severity": value, "scale_max": "10"}));
+    }
+    add(
+        "TestResultRecorded",
+        0,
+        json!({"name": "Blood", "taken": "2026-03", "results": [{"name": "CRP", "value": "4"}]}),
+    );
+    run.app.reset(Route::Today);
+    run.settle();
+    run.click("00:05");
+    run.click("Taken");
+    run.app.reset(Route::Person(ann));
+    run.settle();
+    run.click("Charts");
+    for words in
+        ["Blood pressure", "124 mmHg", "80 mmHg", "70.6 kg", "2 of 10", "Planned doses, last 4 weeks", "Losartan"]
+    {
+        run.sees(words);
+    }
+    run.sees("1 value is not drawn");
+    run.snap("charts");
+    let part = run.app.dark;
+    if let Some(folder) = std::env::var_os("HL_PICTURES") {
+        for dark in [false, true] {
+            run.app.dark = dark;
+            let mut ui = Simulator::with_size(settings(), Size::new(1040.0, 1700.0), view::view(&run.app));
+            ui.point_at(iced::Point::new(620.0, 420.0));
+            let picture = ui.snapshot(if dark { &Theme::Dark } else { &Theme::Light }).unwrap();
+            let name = if dark { "charts-all-dark.png" } else { "charts-all-light.png" };
+            picture.matches_image(PathBuf::from(&folder).join(name)).unwrap();
+        }
+        run.app.dark = part;
+    }
+    // Everything that is drawn can be read, too, and leads to its entry.
+    run.click("Show as numbers");
+    run.sees("systolic 124 mmHg, diastolic 80 mmHg");
+    run.sees("Taken (1): ");
+    run.snap("charts-numbers");
+    run.click("Everything");
+    run.click("Last 30 days");
+    run.sees("70.6 kg");
+    run.sees_no("71.5 kg");
+    run.click("70.6 kg");
+    run.sees("Written by");
+}
+
+#[test]
 fn the_keyboard_is_enough() {
     use keyboard::key::Named::{Enter, Escape, Tab};
     let mut run = Run::filled();
@@ -343,7 +450,8 @@ fn the_keyboard_is_enough() {
         }
         panic!("the keyboard does not reach “{wanted}”:\n{}", run.page());
     };
-    reach(&mut run, "00:05  Losartan");
+    reach(&mut run, "00:05");
+    run.snap("focus");
     run.key(Enter, false);
     run.sees("For Ann Example");
     reach(&mut run, "Not taken");
@@ -410,7 +518,7 @@ impl Run {
     }
     /// What can be seen of these words in a window of this size.
     fn is_in_sight(&self, words: &str, size: Size) -> bool {
-        let mut ui = Simulator::with_size(Settings::default(), size, view::view(&self.app));
+        let mut ui = Simulator::with_size(settings(), size, view::view(&self.app));
         let found = Mutex::new(false);
         let _ = ui.find(|c: Candidate<'_>| -> Option<Target> {
             if let Candidate::Text { content, bounds, visible_bounds: Some(seen), .. } = c
@@ -432,7 +540,7 @@ fn enter_never_presses_another_button() {
     let mut run = Run::filled();
     let ann = run.id("Ann Example");
     run.click("Today");
-    run.click("00:05  Losartan");
+    run.click("00:05");
     for _ in 0..60 {
         run.key(Tab, false);
         let at = run.ui().find(iced::widget::selector::id("focus")).ok().map(|t| t.bounds());
@@ -560,11 +668,13 @@ fn large_text_hides_no_button() {
         for words in ["Log", "Day before", "Day after", "Ask", "Add a document", "People", "Chats", "Settings"] {
             assert!(run.is_in_sight(words, size), "{words} at {percent} %");
         }
+        run.snap(&format!("today-{percent}"));
         run.click("Settings");
         run.click("Account and server");
         run.click("Clear this computer");
+        run.snap(&format!("question-{percent}"));
         // The question itself scrolls, so its buttons can be reached.
-        let mut ui = Simulator::with_size(Settings::default(), size, view::view(&run.app));
+        let mut ui = Simulator::with_size(settings(), size, view::view(&run.app));
         assert!(ui.find(iced::widget::selector::id("front")).is_ok());
         drop(ui);
         run.click("Cancel");
@@ -839,7 +949,7 @@ fn today_leads_to_a_chat_and_a_document() {
     run.sees("For whom?");
     run.click("Tom Example");
     assert!(run.app.page().unwrap().route == Route::Chat(tom.clone()));
-    run.click("‹ Back");
+    run.click("Back");
     assert!(run.app.page().unwrap().route == Route::Today);
 
     run.click("Add a document");
@@ -855,7 +965,7 @@ fn today_leads_to_a_chat_and_a_document() {
     assert!(matches!(&run.app.page().unwrap().route, Route::Entry { person, .. } if *person == tom));
     run.sees("letter.jpg");
     assert_eq!((run.count(&tom, "AttachmentAdded"), run.count(&ann, "AttachmentAdded")), (1, 0));
-    run.click("‹ Back");
+    run.click("Back");
     assert!(run.app.page().unwrap().route == Route::Today);
 }
 
@@ -871,7 +981,7 @@ fn with_one_person_nobody_is_asked_for() {
     run.click("Today");
     run.click("Ask");
     assert!(run.app.page().unwrap().route == Route::Chat(ann.clone()));
-    run.click("‹ Back");
+    run.click("Back");
     run.click("Add a document");
     assert!(run.app.page().unwrap().route == Route::Attach { person: ann, record: None });
     run.sees("For Ann Example");
@@ -892,7 +1002,7 @@ fn chats_have_a_section_of_their_own() {
     run.snap("chats");
     run.click("What does she take?");
     assert!(run.app.page().unwrap().route == Route::OldChats(ann));
-    run.click("‹ Back");
+    run.click("Back");
     // The last one is Tom's.
     run.click("New chat");
     assert!(run.app.page().unwrap().route == Route::Chat(run.id("Tom Example")));
@@ -926,7 +1036,9 @@ fn files_backup_and_clearing() {
     assert!(run.app.page().unwrap().picture.is_some());
 
     run.click("Settings");
+    run.snap("settings");
     run.click("Backup and recovery");
+    run.snap("backup");
     run.click("Save a recovery file");
     let recovery = at(&run, "recovery.json");
     run.files.push(recovery.clone());

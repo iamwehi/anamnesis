@@ -1,9 +1,9 @@
 //! The pages, the same as on the phones. Each has a part that asks the core, away from the window, and one that draws.
 use crate::{
     app::{App, Effect, Page, Problem, Result, Settings, can_add, can_edit, can_write, is_owner, read, run},
-    forms,
+    charts, forms,
     json::{self, capital, day, hour, list, moment, n, s, sentence, strings, yes},
-    kit::{El, Kit},
+    kit::{El, Kit, icon},
     programs::{Call, PROGRAMS, provider},
     talk::{Paper, Talk},
 };
@@ -67,6 +67,7 @@ pub enum Route {
     Allergies(String),
     Appointments(String),
     Timeline(String),
+    Charts(String),
     Entry {
         person: String,
         record: String,
@@ -135,9 +136,8 @@ impl Route {
         use Route::*;
         match self {
             Person(p) | LogKind(p) | LogDose(p) | Medicines(p) | Allergies(p) | Appointments(p) | Timeline(p)
-            | Conflicts(p) | Sharing(p) | Connect(p) | Export(p) | Chat(p) | PickPrivate(p) | OldChats(p) | Card(p) => {
-                Some(p)
-            }
+            | Charts(p) | Conflicts(p) | Sharing(p) | Connect(p) | Export(p) | Chat(p) | PickPrivate(p)
+            | OldChats(p) | Card(p) => Some(p),
             SlotOf { person, .. }
             | Take { person, .. }
             | Form { person, .. }
@@ -183,6 +183,7 @@ pub fn inputs(app: &App, route: &Route) -> Json {
         }
         Route::CardForm { card, .. } => json!({"data": card["data"]}),
         Route::Timeline(_) => json!({"type": "", "private": false, "limit": 100}),
+        Route::Charts(_) => json!({"range": "all", "numbers": false}),
         Route::Sharing(_) => json!({"role": "logger"}),
         Route::Connect(_) => json!({"days": "30"}),
         Route::Export(_) => json!({"format": "json"}),
@@ -331,6 +332,7 @@ pub fn content(h: &Arc<Health>, route: &Route, inputs: &Json) -> Result<Json> {
             let types = Some(s(inputs, "type")).filter(|t| !t.is_empty()).map(str::to_owned).into_iter().collect();
             one(h.records(p.clone(), types, yes(inputs, "private"), n(inputs, "limit") as u32))?
         }
+        Charts(p) => charts::content(h, p)?,
         Conflicts(p) => one(h.conflicts(p.clone()))?,
         Sharing(p) => one(h.apps(p.clone()))?,
         Connect(_) if s(inputs, "link").is_empty() => Json::Null,
@@ -455,6 +457,7 @@ pub fn view<'a>(kit: &Kit<'a>, page: &'a Page) -> Made<'a> {
                 Allergies(_) => allergies(kit, p, c),
                 Appointments(_) => appointments(kit, p, c),
                 Timeline(_) => timeline(kit, p, c),
+                Charts(_) => Made::new("Charts", charts::page(kit, s(p, "id"), c)),
                 Entry { record, .. } => entry(kit, p, record, c),
                 Conflicts(_) => conflicts(kit, p, c),
                 Sharing(_) => sharing(kit, p, c),
@@ -526,12 +529,12 @@ fn today<'a>(kit: &Kit<'a>, c: &Json) -> Made<'a> {
             app.reload();
         }));
     }
-    made.actions.push(kit.small("Day before", step(-1)));
-    made.actions.push(kit.small("Day after", step(1)));
+    made.actions.push(kit.small_with(icon::LEFT, "Day before", step(-1)));
+    made.actions.push(kit.small_to("Day after", icon::RIGHT, step(1)));
     if app.writable().next().is_some() {
-        made.actions.push(kit.small("Log", to(Route::LogPerson)));
+        made.actions.push(kit.first(icon::ADD, "Log", to(Route::LogPerson)));
     }
-    let start = |title: &str, purpose: Purpose| {
+    let start = |icon: char, title: &str, purpose: Purpose| {
         let people = purpose.people(app);
         let route = match people[..] {
             [] => return None,
@@ -539,12 +542,12 @@ fn today<'a>(kit: &Kit<'a>, c: &Json) -> Made<'a> {
             [only] => purpose.route(id(only)),
             _ => Route::PickPerson(purpose),
         };
-        Some(kit.other(title, to(route)))
+        Some(kit.start(icon, title, to(route)))
     };
-    let starts = [start("Ask", Purpose::Chat), start("Add a document", Purpose::Document)];
+    let starts = [start(icon::CHAT, "Ask", Purpose::Chat), start(icon::DOCUMENT, "Add a document", Purpose::Document)];
     let starts: Vec<_> = starts.into_iter().flatten().collect();
     if !starts.is_empty() {
-        made.body.insert(0, row(starts).spacing(10).into());
+        made.body.insert(0, row(starts).spacing(8).into());
     }
     for one in list(c, "people") {
         let p = &one["person"];
@@ -555,12 +558,12 @@ fn today<'a>(kit: &Kit<'a>, c: &Json) -> Made<'a> {
             if yes(slot, "regimen_conflict") {
                 below.push("The plans contradict each other".into());
             }
-            below.push(capital(s(r, "state")));
             below.retain(|t| !t.is_empty());
-            let title = format!("{}  {}", hour(s(slot, "local")), medicine(slot));
+            let (time, state) = (hour(s(slot, "local")), capital(s(r, "state")));
             let route = Route::SlotOf { person: id(p), slot: s(slot, "id").into(), date: date.clone() };
             let open = can_write(p) || !list(slot, "entries").is_empty();
-            rows.push(kit.item(&title, &below.join("\n"), open.then(|| run(to(route)))));
+            let open = open.then(|| run(to(route)));
+            rows.push(kit.dose(&time, medicine(slot), &below.join("\n"), &state, open));
         }
         for r in list(one, "as_needed") {
             let plan = &r["plan"];
@@ -610,10 +613,7 @@ fn notices<'a>(kit: &Kit<'a>) -> Vec<El<'a>> {
         let words = "Everyone in it can see who the others are and who wrote what.";
         all.push(kit.group(
             "",
-            vec![
-                kit.item("Someone wants to share a record with you.", words, None),
-                row![refuse, accept].spacing(8).into(),
-            ],
+            vec![kit.item("Someone wants to share a record with you.", words, None), kit.foot(vec![refuse, accept])],
             "",
         ));
     }
@@ -694,12 +694,13 @@ fn slot_of<'a>(kit: &Kit<'a>, p: &Json, slot_id: &str, c: &Json) -> Made<'a> {
     }
     let (person, slot_id) = (id(p), slot_id.to_owned());
     if yes(kit.app.get_all(), "skips") {
-        body.push(kit.group("", vec![kit.line_of("reason", "Reason (optional)")], ""));
-        body.push(kit.main("Save as skipped", move |app| {
+        body.push(kit.fields("", vec![kit.line_of("reason", "Reason (optional)")], ""));
+        let save = kit.main("Save as skipped", move |app| {
             let (p, slot, reason, known) = (person.clone(), slot_id.clone(), some(app.text("reason")), known.clone());
             app.write(move |h| Ok(h.skip(p, slot, reason, known)?), |app, _| app.back());
-        }));
-        body.push(kit.other("Back", |app| app.set(&vec!["skips".into()], json!(false))));
+        });
+        let back = kit.other("Back", |app| app.set(&vec!["skips".into()], json!(false)));
+        body.push(row![save, back].spacing(4).wrap().into());
         return Made::new("Dose", body);
     }
     let mut rows = vec![kit.switch("differs", "Another amount than planned", "")];
@@ -707,11 +708,11 @@ fn slot_of<'a>(kit: &Kit<'a>, p: &Json, slot_id: &str, c: &Json) -> Made<'a> {
         rows.push(kit.line_of("amount", "Such as 25 mg"));
     }
     rows.extend(kit.other_time("Taken at another time"));
-    body.push(kit.group("", rows, ""));
+    body.push(kit.fields("", rows, ""));
     let medicine = s(slot, "medicine").to_owned();
     // The entries on this page go along. If there are more by now, the core refuses, and the page shows them.
     let title = if known.is_empty() { "Taken" } else { "Log one more dose" };
-    body.push(kit.main(title, move |app| {
+    let taken = kit.main(title, move |app| {
         let differs = yes(app.get_all(), "differs");
         let amount = some(app.text("amount")).filter(|_| differs);
         if differs && amount.is_none() {
@@ -730,8 +731,9 @@ fn slot_of<'a>(kit: &Kit<'a>, p: &Json, slot_id: &str, c: &Json) -> Made<'a> {
             move |h| Ok(h.take(p, m, Some(slot), amount, dose, instant(h, at)?, None, known)?),
             |app, _| app.back(),
         );
-    }));
-    body.push(kit.other("Not taken", |app| app.set(&vec!["skips".into()], json!(true))));
+    });
+    let not = kit.other("Not taken", |app| app.set(&vec!["skips".into()], json!(true)));
+    body.push(row![taken, not].spacing(4).wrap().into());
     Made::new("Dose", body)
 }
 fn some(text: String) -> Option<String> {
@@ -766,7 +768,7 @@ fn take<'a>(kit: &Kit<'a>, p: &Json, medicine_id: &str, c: &Json) -> Made<'a> {
         let (amount, note) = (some(app.text("amount")), some(app.text("note")));
         app.write(move |h| Ok(h.take(p, m, None, amount, dose, instant(h, at)?, note, vec![])?), |app, _| app.finish());
     });
-    Made::new("Dose", vec![kit.group("", rows, ""), save])
+    Made::new("Dose", vec![kit.fields("", rows, ""), save])
 }
 
 // ---- log ----
@@ -815,10 +817,11 @@ fn log_dose<'a>(kit: &Kit<'a>, p: &Json, c: &Json) -> Made<'a> {
         .map(|r| {
             let slot = &r["slot"];
             let route = Route::SlotOf { person: id(p), slot: s(slot, "id").into(), date: s(c, "date").into() };
-            kit.go(&format!("{}  {}", hour(s(slot, "local")), medicine(slot)), s(r, "dose"), move |app| {
+            let open = run(move |app| {
                 app.finish();
                 app.go(route.clone());
-            })
+            });
+            kit.dose(&hour(s(slot, "local")), medicine(slot), s(r, "dose"), "", Some(open))
         })
         .collect();
     if !rows.is_empty() {
@@ -862,13 +865,13 @@ fn form<'a>(
                 in the chat unless you ask for it.";
     let mut body = vec![];
     if !rows.is_empty() || yes(f, "private") {
-        body.push(kit.group("", rows, if yes(f, "private") { note } else { "" }));
+        body.push(kit.fields("", rows, if yes(f, "private") { note } else { "" }));
     }
     let last = match correcting {
         Some(_) => vec![kit.line_of("reason", "Why it changes (optional)")],
         None => kit.other_time("It was at another time"),
     };
-    body.push(kit.group("", last, ""));
+    body.push(kit.fields("", last, ""));
     let (person, kind, refs, correcting) = (id(p), kind.to_owned(), refs.to_vec(), correcting.cloned());
     body.push(kit.main(&format!("Save for {}", s(p, "name")), move |app| {
         let data = json::pruned(app.get("data"));
@@ -938,7 +941,7 @@ fn saved<'a>(kit: &Kit<'a>, p: &Json, refs: &[String], c: &Json) -> Made<'a> {
 // ---- a person ----
 
 fn add_person<'a>(kit: &Kit<'a>) -> El<'a> {
-    let add = kit.go("Add a person", "", |app| {
+    let add = kit.lead(icon::ADD, "Add a person", "", |app| {
         let text = "The name is encrypted like everything else.";
         app.ask("Who is it?", text, "Add", false, Some(("Name", "")), |app, name| {
             app.write(move |h| Ok(h.add_person(name)?), |_, _| {});
@@ -974,14 +977,20 @@ fn person<'a>(kit: &Kit<'a>, p: &Json, c: &Json) -> Made<'a> {
     }
     let next = list(c, "appointments").iter().find(|a| s(a, "status") == "planned");
     let next = next.and_then(|a| list(a, "starts").first()).map(|m| moment(s(m, "local"))).unwrap_or_default();
+    // "None known" and "nobody has said" are sentences of the core. For the rest, how many there are.
+    let allergies = match list(&c["allergies"], "records").len() {
+        count if s(&c["allergies"], "headline") == "Allergies" => format!("{count} written down"),
+        _ => s(&c["allergies"], "headline").to_owned(),
+    };
     body.push(kit.group(
         "",
         vec![
-            kit.go("Allergies", s(&c["allergies"], "headline"), to(Route::Allergies(id(p)))),
-            kit.go("Medicines", "", to(Route::Medicines(id(p)))),
-            kit.go("Appointments", &next, to(Route::Appointments(id(p)))),
-            kit.go("Timeline", "", to(Route::Timeline(id(p)))),
-            kit.go("Chat", "", to(Route::Chat(id(p)))),
+            kit.lead(icon::ALLERGY, "Allergies", &allergies, to(Route::Allergies(id(p)))),
+            kit.lead(icon::MEDICINE, "Medicines", "", to(Route::Medicines(id(p)))),
+            kit.lead(icon::APPOINTMENT, "Appointments", &next, to(Route::Appointments(id(p)))),
+            kit.lead(icon::TIMELINE, "Timeline", "", to(Route::Timeline(id(p)))),
+            kit.lead(icon::CHARTS, "Charts", "", to(Route::Charts(id(p)))),
+            kit.lead(icon::CHAT, "Chat", "", to(Route::Chat(id(p)))),
         ],
         "",
     ));
@@ -1002,15 +1011,15 @@ fn person<'a>(kit: &Kit<'a>, p: &Json, c: &Json) -> Made<'a> {
     body.push(kit.group(
         "",
         vec![
-            kit.go("Emergency card", "", to(Route::Card(id(p)))),
-            kit.go("Sharing", "", to(Route::Sharing(id(p)))),
-            kit.go("Export", "", to(Route::Export(id(p)))),
+            kit.lead(icon::CARD, "Emergency card", "", to(Route::Card(id(p)))),
+            kit.lead(icon::SHARE, "Sharing", "", to(Route::Sharing(id(p)))),
+            kit.lead(icon::EXPORT, "Export", "", to(Route::Export(id(p)))),
         ],
         "",
     ));
     let mut made = Made::new(s(p, "name"), body);
     if can_write(p) {
-        made.actions.push(kit.small("Add", to(Route::LogKind(id(p)))));
+        made.actions.push(kit.first(icon::ADD, "Add", to(Route::LogKind(id(p)))));
     }
     made
 }
@@ -1023,7 +1032,7 @@ fn allergies<'a>(kit: &Kit<'a>, p: &Json, c: &Json) -> Made<'a> {
     let note = "Nobody has written down yet whether there are allergies. That does not mean that there are none.";
     let mut body = vec![kit.group("", rows, if unsaid { note } else { "" })];
     if can_write(p) {
-        let mut rows = vec![kit.go("Add an allergy", "", to(Route::form(s(p, "id"), "AllergyRecorded")))];
+        let mut rows = vec![kit.lead(icon::ADD, "Add an allergy", "", to(Route::form(s(p, "id"), "AllergyRecorded")))];
         if unsaid {
             let (person, name) = (id(p), s(p, "name").to_owned());
             rows.push(kit.go("There are no known allergies", "", move |app| {
@@ -1073,7 +1082,7 @@ fn appointments<'a>(kit: &Kit<'a>, p: &Json, c: &Json) -> Made<'a> {
         body.push(kit.note("Nothing is planned."));
     }
     if can_write(p) {
-        let add = kit.go("Add an appointment", "", to(Route::form(s(p, "id"), "AppointmentPlanned")));
+        let add = kit.lead(icon::ADD, "Add an appointment", "", to(Route::form(s(p, "id"), "AppointmentPlanned")));
         body.push(kit.group("", vec![add], ""));
     }
     Made::new("Appointments", body)
@@ -1083,7 +1092,7 @@ fn timeline<'a>(kit: &Kit<'a>, p: &Json, c: &Json) -> Made<'a> {
     let forms = list(&kit.app.book, "groups").iter().flat_map(|g| list(g, "forms"));
     let mut kinds = vec![("", "Everything"), ("DoseTaken", "Dose"), ("AccessLogged", "What programs read")];
     kinds.extend(forms.map(|f| (s(f, "type"), s(f, "title"))));
-    let mut body = vec![kit.group(
+    let mut body = vec![kit.fields(
         "",
         vec![kit.choice_of("type", "Kind", &kinds), kit.switch("private", "Show private entries", "")],
         "",
@@ -1317,7 +1326,7 @@ fn export<'a>(kit: &Kit<'a>, p: &Json) -> Made<'a> {
         });
     });
     let note = kit.note("The file is not encrypted. Whoever gets it can read it.");
-    Made::new("Export", vec![kit.group("", rows, ""), go, note])
+    Made::new("Export", vec![kit.fields("", rows, ""), go, note])
 }
 
 // ---- medicines and contradictions ----
@@ -1341,9 +1350,9 @@ fn medicines<'a>(kit: &Kit<'a>, p: &Json, c: &Json) -> Made<'a> {
         body.push(kit.group("Without a plan", rest, ""));
     }
     if can_write(p) {
-        let mut rows = vec![kit.go("Add a medicine", "", to(Route::form(s(p, "id"), "MedicineDefined")))];
+        let mut rows = vec![kit.lead(icon::ADD, "Add a medicine", "", to(Route::form(s(p, "id"), "MedicineDefined")))];
         if !list(c, "medicines").is_empty() {
-            rows.push(kit.go("Start a plan", "", to(Route::form(s(p, "id"), "RegimenStarted"))));
+            rows.push(kit.lead(icon::ADD, "Start a plan", "", to(Route::form(s(p, "id"), "RegimenStarted"))));
         }
         body.push(kit.group("", rows, ""));
     }
@@ -1468,11 +1477,11 @@ fn conflicts<'a>(kit: &Kit<'a>, p: &Json, c: &Json) -> Made<'a> {
         for r in list(one, "choices") {
             rows.push(shown(kit, p, r, true));
             if can_edit(p) {
-                rows.push(kit.small("This one is right", resolve(vec![s(&r["record"], "id").into()])));
+                rows.push(kit.foot(vec![kit.small("This one is right", resolve(vec![s(&r["record"], "id").into()]))]));
             }
         }
         if can_edit(p) {
-            rows.push(kit.small("All of them are right", resolve(ids.clone())));
+            rows.push(kit.foot(vec![kit.small("All of them are right", resolve(ids.clone()))]));
         }
         let note = "They were written on different devices at the same time. We do not choose for you.";
         body.push(kit.group("", rows, note));
@@ -1544,7 +1553,7 @@ fn chat<'a>(kit: &Kit<'a>, page: &'a Page, p: &Json) -> Made<'a> {
     if let Some(why) = &talk.problem {
         body.push(kit.group("", vec![kit.alarm(&why.title, &why.text)], ""));
     }
-    let line = kit.line_with(
+    let line = kit.line_alone(
         "message",
         "Message",
         "",
@@ -1552,13 +1561,17 @@ fn chat<'a>(kit: &Kit<'a>, page: &'a Page, p: &Json) -> Made<'a> {
         |t| crate::kit::set_text(&vec!["message".into()], t),
         Some(run(App::say)),
     );
-    let button = if talk.sending.is_some() { kit.serious("Stop", App::stop) } else { kit.small("Send", App::say) };
+    let button = if talk.sending.is_some() { kit.other("Stop", App::stop) } else { kit.main("Send", App::say) };
     let mut made = Made::new("Chat", body);
     made.actions = vec![
         kit.small("Add a private entry", to(Route::PickPrivate(id(p)))),
         kit.small("Kept chats", to(Route::OldChats(id(p)))),
     ];
-    made.bottom = Some(row![container(line).width(iced::Fill), button].align_y(iced::Alignment::End).into());
+    made.bottom = Some(
+        row![container(line).width(iced::Fill).padding(iced::Padding::from([3, 6]).left(3)), button]
+            .align_y(iced::Alignment::End)
+            .into(),
+    );
     made
 }
 /// Everything that would be sent, before it is.
@@ -1610,10 +1623,10 @@ fn bubble<'a>(kit: &Kit<'a>, from_user: bool, text: &str) -> El<'a> {
     let inside =
         container(kit.words(text, 15.0, words)).max_width(560).padding([10, 14]).style(move |_| container::Style {
             background: Some(fill.into()),
-            border: iced::Border { color: look.line, width: 1.0, radius: 16.0.into() },
+            border: iced::Border { color: if from_user { fill } else { look.line }, width: 1.0, radius: 14.0.into() },
             ..container::Style::default()
         });
-    column![kit.note(who), inside].spacing(3).width(iced::Fill).align_x(side).into()
+    column![kit.note(who), container(inside).padding([0, 3])].spacing(5).width(iced::Fill).align_x(side).into()
 }
 
 /// Everything that would be saved, and for whom.
@@ -1627,20 +1640,20 @@ fn card<'a>(kit: &Kit<'a>, c: &Json, place: CardPlace) -> El<'a> {
     if s(c, "state") == "open" {
         rows.extend(strings(c, "notes").iter().map(|t| kit.alarm(t, "")));
         let one = card.clone();
-        rows.push(kit.main(&format!("Save for {name}"), move |app| save_card(app, place, one.clone())));
-        let mut last = row![].spacing(8);
+        let mut last =
+            vec![kit.first(icon::DONE, &format!("Save for {name}"), move |app| save_card(app, place, one.clone()))];
         if kit.app.form(kind).is_some() {
             let route = Route::CardForm { person: s(c, "person").into(), card: c.clone(), place };
-            last = last.push(kit.small("Change", to(route)));
+            last.push(kit.small("Change", to(route)));
         }
-        last = last.push(kit.serious("Do not save", move |app| {
+        last.push(kit.serious("Do not save", move |app| {
             let card = card.clone();
             match place {
                 CardPlace::Talk => app.in_talk(move |t| t.put_away(card), |_| {}),
                 CardPlace::Desk => app.at_desk(move |d, core| d.put_away(core, &card), |_, ()| {}),
             }
         }));
-        rows.push(last.into());
+        rows.push(kit.foot(last));
     } else {
         rows.push(kit.say(if s(c, "state") == "saved" { "Saved" } else { "Not saved" }));
     }
@@ -1697,8 +1710,12 @@ fn card_form<'a>(kit: &Kit<'a>, card: &Json, place: CardPlace, c: &Json) -> Made
             }
         }
     });
-    let body =
-        vec![kit.group("", rows, ""), kit.group("", kit.other_time(time), ""), done, kit.note("Nothing is saved yet.")];
+    let body = vec![
+        kit.fields("", rows, ""),
+        kit.fields("", kit.other_time(time), ""),
+        done,
+        kit.note("Nothing is saved yet."),
+    ];
     Made::new(s(f, "title"), body)
 }
 fn pick_private<'a>(kit: &Kit<'a>, c: &Json) -> Made<'a> {
@@ -1717,14 +1734,14 @@ fn pick_private<'a>(kit: &Kit<'a>, c: &Json) -> Made<'a> {
 fn chats<'a>(kit: &Kit<'a>, c: &Json) -> Made<'a> {
     let mut body = vec![];
     for p in Purpose::Chat.people(kit.app) {
-        let mut rows = vec![kit.person(p, "", None), kit.go("New chat", "", to(Route::Chat(id(p))))];
+        let mut rows = vec![kit.person(p, "", None), kit.lead(icon::ADD, "New chat", "", to(Route::Chat(id(p))))];
         let kept = list(c, s(p, "id"));
         for one in kept.iter().take(3) {
             let first = list(one, "messages").first().map(|m| s(m, "text")).unwrap_or_default();
             rows.push(kit.go(&moment(s(one, "began")), &short(first), to(Route::OldChats(id(p)))));
         }
         let count = if kept.is_empty() { "No chats are kept.".into() } else { kept.len().to_string() };
-        rows.push(kit.go("Kept chats", &count, to(Route::OldChats(id(p)))));
+        rows.push(kit.lead(icon::TIMELINE, "Kept chats", &count, to(Route::OldChats(id(p)))));
         body.push(kit.group("", rows, ""));
     }
     if body.is_empty() {
@@ -1799,13 +1816,13 @@ fn programs<'a>(kit: &Kit<'a>, c: &Json) -> Made<'a> {
             kit.labelled("Record of", name),
             kit.labelled("May", rights),
             kit.labelled("How long", &until),
-            kit.serious("Stop this access", move |app| {
+            kit.foot(vec![kit.serious("Stop this access", move |app| {
                 let (ai, person) = (ai.clone(), person.clone());
                 app.write(
                     move |h| Ok(h.with(|core| core.stop_ai(&ai, &hl_core::parse_id(&person).unwrap_or_default()))?),
                     |_, ()| {},
                 );
-            }),
+            })]),
         ];
         body.push(kit.group(s(a, "ai"), rows, ""));
     }
@@ -1856,7 +1873,7 @@ fn add_program<'a>(kit: &Kit<'a>) -> Made<'a> {
     });
     Made::new(
         "Allow a program",
-        vec![kit.group("", rows, ""), kit.group("", vec![kit.alarm("Who sees it", &warning)], ""), allow],
+        vec![kit.fields("", rows, ""), kit.group("", vec![kit.alarm("Who sees it", &warning)], ""), allow],
     )
 }
 fn allow_program(app: &mut App, ai: String, unknown: bool, person: String, write: bool, days: i64) {
@@ -1953,10 +1970,10 @@ fn sharing<'a>(kit: &Kit<'a>, p: &Json, c: &Json) -> Made<'a> {
             rows.push(kit.item(&name, role_name(&role), None));
         }
         let key = account.clone();
-        let mut last = row![kit.small(&format!("Name {name}"), move |app| ask_name(app, key.clone()))].spacing(8);
+        let mut last = vec![kit.small(&format!("Name {name}"), move |app| ask_name(app, key.clone()))];
         if owner {
             let (person, whose) = (person.clone(), person_name.clone());
-            last = last.push(kit.serious(&format!("Remove {name}"), move |app| {
+            last.push(kit.serious(&format!("Remove {name}"), move |app| {
                 let (person, account) = (person.clone(), account.clone());
                 let title = format!("Remove {name} from the record of {whose}?");
                 let text = "They cannot read anything new. What they have seen already, they may keep.";
@@ -1966,7 +1983,7 @@ fn sharing<'a>(kit: &Kit<'a>, p: &Json, c: &Json) -> Made<'a> {
                 });
             }));
         }
-        rows.push(last.into());
+        rows.push(kit.foot(last));
     }
     let note = "Everyone here can see all the others, their roles and who wrote what.";
     body.push(kit.group("Who can open this record", rows, note));
@@ -1991,10 +2008,10 @@ fn sharing<'a>(kit: &Kit<'a>, p: &Json, c: &Json) -> Made<'a> {
         rows.push(kit.item(s(a, "name"), &below, None));
         if can_edit(p) {
             let person = person.clone();
-            rows.push(kit.serious("Disconnect", move |app| {
+            rows.push(kit.foot(vec![kit.serious("Disconnect", move |app| {
                 let (person, key) = (person.clone(), key.clone());
                 app.write(move |h| Ok(h.revoke_app(person, key)?), |_, ()| {});
-            }));
+            })]));
         }
     }
     if can_edit(p) && !s(&app.status, "server").is_empty() {
@@ -2112,10 +2129,14 @@ fn connect_app<'a>(kit: &Kit<'a>, p: &Json, c: &Json) -> Made<'a> {
 }
 fn connect<'a>(kit: &Kit<'a>) -> Vec<El<'a>> {
     let text = "Connect to the server to use other devices or to share. It gets only encrypted data.";
-    vec![
-        kit.group("", vec![kit.item("This record is only on this computer.", text, None)], ""),
-        kit.main("Connect", App::connect),
-    ]
+    vec![kit.fields(
+        "",
+        vec![
+            kit.item("This record is only on this computer.", text, None),
+            kit.foot(vec![kit.main("Connect", App::connect)]),
+        ],
+        "",
+    )]
 }
 
 // ---- settings ----
@@ -2124,24 +2145,26 @@ fn settings<'a>(kit: &Kit<'a>) -> Made<'a> {
     let app = kit.app;
     let backed = app.status.is_null() || yes(&app.status, "backed_up");
     let first = vec![
-        kit.go("Account and server", "", to(Route::Account)),
-        kit.go("Backup and recovery", if backed { "" } else { "Not backed up" }, to(Route::Backup)),
-        kit.go("Devices", "", to(Route::Devices)),
+        kit.lead(icon::ACCOUNT, "Account and server", "", to(Route::Account)),
+        kit.lead(icon::BACKUP, "Backup and recovery", if backed { "" } else { "Not backed up" }, to(Route::Backup)),
+        kit.lead(icon::DEVICES, "Devices", "", to(Route::Devices)),
     ];
     let second = vec![
-        kit.go("AI programs", "What Claude and others may see", to(Route::Programs)),
-        kit.go("Reminders", "", to(Route::Reminders)),
-        kit.go("About", "", to(Route::About)),
+        kit.lead(icon::PROGRAMS, "AI programs", "What Claude and others may see", to(Route::Programs)),
+        kit.lead(icon::REMINDERS, "Reminders", "", to(Route::Reminders)),
+        kit.lead(icon::ABOUT, "About", "", to(Route::About)),
     ];
     let size = vec![
         kit.labelled("Text size", &format!("{} %", app.settings.percent)),
-        kit.go("Larger", "", |app| app.resize(25)),
-        kit.go("Smaller", "", |app| app.resize(-25)),
+        kit.foot(vec![
+            kit.small_with(icon::SMALLER, "Smaller", |app| app.resize(-25)),
+            kit.small_with(icon::LARGER, "Larger", |app| app.resize(25)),
+        ]),
     ];
     let note = "This app keeps records. It does not give medical advice. It has no advertising and does not track you.";
     Made::new(
         "Settings",
-        vec![kit.group("", first, ""), kit.group("", second, ""), kit.group("", size, ""), kit.note(note)],
+        vec![kit.group("", first, ""), kit.group("", second, ""), kit.fields("", size, ""), kit.note(note)],
     )
 }
 pub fn ask_erase(app: &mut App) {
@@ -2210,9 +2233,9 @@ fn devices<'a>(kit: &Kit<'a>, c: &Json) -> Made<'a> {
         };
         rows.push(kit.item(&name, kind, None));
         let naming = key.clone();
-        let mut last = row![kit.small(&format!("Name {name}"), move |app| ask_name(app, naming.clone()))].spacing(8);
+        let mut last = vec![kit.small(&format!("Name {name}"), move |app| ask_name(app, naming.clone()))];
         if !this {
-            last = last.push(kit.serious(&format!("Remove {name}"), move |app| {
+            last.push(kit.serious(&format!("Remove {name}"), move |app| {
                 let key = key.clone();
                 let text = "It cannot open anything new. What it has stored stays on it.";
                 app.ask(&format!("Remove “{name}”?"), text, "Remove", true, None, move |app, _| {
@@ -2221,13 +2244,13 @@ fn devices<'a>(kit: &Kit<'a>, c: &Json) -> Made<'a> {
                 });
             }));
         }
-        rows.push(last.into());
+        rows.push(kit.foot(last));
     }
     let mut body = vec![kit.group("", rows, "Each of them can open all your records.")];
     if s(&app.status, "server").is_empty() {
         body.extend(connect(kit));
     } else {
-        body.push(kit.group("", vec![kit.go("Add a device", "", to(Route::AddDevice))], ""));
+        body.push(kit.group("", vec![kit.lead(icon::ADD, "Add a device", "", to(Route::AddDevice))], ""));
     }
     Made::new("Devices", body)
 }
@@ -2253,7 +2276,7 @@ fn backup<'a>(kit: &Kit<'a>) -> Made<'a> {
     if s(&kit.app.status, "server").is_empty() {
         body.extend(connect(kit));
     }
-    body.push(kit.other("Save a recovery file", |app| {
+    let recovery = kit.other("Save a recovery file", |app| {
         let title = "Save a file that can open everything?";
         app.ask(title, "Do not store it next to a backup.", "Save the recovery file", false, None, |app, _| {
             // The file counts only when it can be read back from where the person put it.
@@ -2268,15 +2291,17 @@ fn backup<'a>(kit: &Kit<'a>) -> Made<'a> {
             };
             app.effect(Effect::SaveFile("Save the recovery file", "recovery.json", Box::new(then)));
         });
-    }));
-    body.push(kit.note("Whoever has this file and a copy of your data can open everything. Keep it away from the backup, for example on a stick in a drawer."));
-    body.push(kit.other("Save a backup", |app| {
+    });
+    let about = kit.note("Whoever has this file and a copy of your data can open everything. Keep it away from the backup, for example on a stick in a drawer.");
+    body.push(column![recovery, about].spacing(6).into());
+    let backup = kit.other("Save a backup", |app| {
         let then = |app: &mut App, path: std::path::PathBuf| {
             app.with(move |h| Ok(h.save_backup(path.to_string_lossy().into_owned())?), said);
         };
         app.effect(Effect::SaveFile("Save a backup", "backup.hlbackup", Box::new(then)));
-    }));
-    body.push(kit.note("It is encrypted and useless without one of your keys."));
+    });
+    let about = kit.note("It is encrypted and useless without one of your keys.");
+    body.push(column![backup, about].spacing(6).into());
     body.push(kit.note("If every key is lost, the records are gone. Nobody can bring them back, and neither can we."));
     Made::new("Backup and recovery", body)
 }
@@ -2331,9 +2356,13 @@ fn start<'a>(kit: &Kit<'a>) -> Made<'a> {
             kit.title("Health records for you and the people you care for"),
             kit.plain("Everything is encrypted on this computer. We cannot read it, and we cannot bring it back if every key is lost."),
             kit.note("It keeps records. It does not give medical advice."),
-            kit.main("Connect with your phone or another device", to(Route::Pair)),
-            kit.other("Start a new record here", to(Route::Create)),
-            kit.other("Restore from a backup", to(Route::Restore)),
+            column![
+                kit.main("Connect with your phone or another device", to(Route::Pair)),
+                kit.other("Start a new record here", to(Route::Create)),
+                kit.other("Restore from a backup", to(Route::Restore)),
+            ]
+            .spacing(4)
+            .into(),
         ],
     )
 }

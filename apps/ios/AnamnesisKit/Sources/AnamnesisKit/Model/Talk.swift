@@ -13,12 +13,20 @@ import Observation
     private(set) var sending: String?
     private(set) var problem: Problem?
     private(set) var shared: [Shown] = []
+    /// A document whose text waits here until the user sends it.
+    struct Paper: Equatable { var name: String; var content: DocumentText }
+    private(set) var paper: Paper?
+    private(set) var isReading = false
+    /// The entry of the document that this chat began with.
+    private var document: String?
     var draft = ""
     private let model: AppModel
     private let person: String
     private let open = Held()
     /// The number of the newest message. A stopped one gets no answer, and Rust knows which one is meant.
     private var turn = 0
+    /// Gives back what was not answered, to be sent again.
+    private var giveBack: () -> Void = {}
 
     /// Lets go of the chat when the page is gone, even while an answer is on its way.
     private final class Held: @unchecked Sendable {
@@ -36,8 +44,10 @@ import Observation
 
     private func conversation() async throws -> Conversation {
         if let chat = open.get() { return chat }
-        let (person, make) = (person, model.openChat)
-        let chat = try await model.load { try make($0, person) }
+        let (person, make, about) = (person, model.openChat, document != nil)
+        let chat = try await model.load { try make($0, person, about) }
+        // Stopped and sent again while it opened: both messages must be in one chat, or the cards of one are lost.
+        if let first = open.get() { return first }
         open.set(chat)
         return chat
     }
@@ -56,15 +66,40 @@ import Observation
     func say() {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, sending == nil else { return }
+        draft = ""
+        send(text) { [weak self] in if self?.draft.isEmpty == true { self?.draft = text } } call: { try $0.say(number: $1, text: text) }
+    }
+    /// Reads a document of the record on this phone. Its text goes nowhere before `suggest`.
+    func read(_ record: String) async {
+        guard document == nil else { return }
+        (document, isReading) = (record, true)
+        defer { isReading = false }
+        do {
+            let person = person
+            paper = try await model.load { health in
+                let entry = try Read.exact(try health.record(person: person, record: record), as: RawRecord.self)
+                return Paper(name: entry.record.data["name"]?.string ?? "", content: try DocumentText.read(try health.file(person: person, record: record)))
+            }
+        } catch is CancellationError { document = nil } catch { problem = Problem(error) }
+    }
+    /// The user has seen the text and wants entries from it.
+    func suggest() {
+        guard let paper, !paper.content.text.isEmpty, sending == nil else { return }
+        self.paper = nil
+        send(String(localized: "Suggest entries from “\(paper.name)”.")) { [weak self] in self?.paper = paper } call: {
+            try $0.suggest(number: $1, name: paper.name, text: paper.content.text)
+        }
+    }
+    private func send(_ text: String, giveBack: @escaping () -> Void, call: @escaping @Sendable (Conversation, UInt64) throws -> String) {
         turn += 1
         let (mine, model) = (turn, model)
-        (sending, draft, problem) = (text, "", nil)
+        (sending, problem, self.giveBack) = (text, nil, giveBack)
         let finished = Platform.finishing()
         Task { [weak self] in
             defer { finished() }
             do {
                 guard let chat = try await self?.conversation(), self?.turn == mine else { return }
-                let said: Said = try await model.get { _ in try chat.say(number: UInt64(mine), text: text) }
+                let said: Said = try await model.get { _ in try call(chat, UInt64(mine)) }
                 guard let self, mine == turn else { return }
                 try await look()
                 lines += [Line(fromUser: true, text: text), Line(fromUser: false, text: said.text, cards: said.cards)]
@@ -74,18 +109,17 @@ import Observation
             } catch {
                 guard let self, mine == turn else { return }
                 problem = Problem(error)
-                // The question comes back, to be sent again.
                 sending = nil
-                if draft.isEmpty { draft = text }
+                giveBack()
             }
         }
     }
     func stop() {
-        guard let text = sending else { return }
+        guard sending != nil else { return }
         let stopped = UInt64(turn)
         turn += 1
         sending = nil
-        if draft.isEmpty { draft = text }
+        giveBack()
         guard let chat = open.get() else { return }
         Task { _ = try? await model.load { _ in chat.stop(number: stopped) } }
     }

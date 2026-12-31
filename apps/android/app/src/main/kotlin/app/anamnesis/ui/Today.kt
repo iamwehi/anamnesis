@@ -2,15 +2,18 @@ package app.anamnesis.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Chat
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudOff
+import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material.icons.rounded.Error
 import androidx.compose.material.icons.rounded.Exposure
 import androidx.compose.material.icons.rounded.NotificationsOff
@@ -23,6 +26,7 @@ import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Warning
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -64,6 +68,7 @@ fun TodayPage() {
         IconButton({ move(1) }) { Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, "Day after") }
         IconButton({ nav.to(Route.LogPerson) }, Modifier.testTag("log"), enabled = model.writable.isNotEmpty()) { Icon(Icons.Rounded.Add, "Log") }
     }) {
+        Starts()
         Notices()
         Loaded(day, { read<DayPlan>(it.day(day?.toString())) }) { plan ->
             Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -89,6 +94,24 @@ fun TodayPage() {
             }
         }
     }
+}
+/** What begins with one tap. With large text the buttons stand below each other. */
+@Composable
+private fun Starts() {
+    val model = LocalModel.current
+    val nav = LocalNav.current
+    val people = model.people.filter { !it.pending }
+    if (people.isEmpty()) return
+    // With one person there is nobody to confuse them with.
+    FlowRow(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
+        Start("Ask", Icons.AutoMirrored.Rounded.Chat, "ask") { nav.to(people.singleOrNull()?.let { Route.Chat(it.id) } ?: Route.PickPerson(document = false)) }
+        if (model.writable.isNotEmpty()) Start("Scan a document", Icons.Rounded.DocumentScanner, "scan") { nav.to(model.writable.singleOrNull()?.let { Route.Attach(it.id) } ?: Route.PickPerson(document = true)) }
+    }
+}
+@Composable
+private fun Start(title: String, icon: ImageVector, tag: String, go: () -> Unit) = FilledTonalButton(go, Modifier.testTag(tag)) {
+    Icon(icon, null, Modifier.padding(end = 8.dp))
+    Text(title)
 }
 /** Two numbers next to each other, and no conclusion. */
 private fun counted(plan: AsNeeded, day: String? = null) = "Logged ${day?.let { "on " + Clock.day(it) } ?: "today"}: ${plan.loggedToday}" + plan.maxPerDay?.let { ". Prescribed at most: $it a day" }.orEmpty()

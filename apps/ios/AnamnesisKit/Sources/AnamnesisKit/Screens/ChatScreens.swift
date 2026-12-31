@@ -3,10 +3,11 @@ import SwiftUI
 
 struct ChatScreen: View {
     let person: PersonInfo
+    var document: String?
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     var body: some View {
-        Group { if model.settings.chat { ChatPage(person: person, model: model) } else { ChatConsent() } }
+        Group { if model.settings.chat { ChatPage(person: person, document: document, model: model) } else { ChatConsent() } }
             .navigationTitle("Chat")
             .inlineTitle()
             // Other pages wait behind their tab. A chat does not: it ends, with everything that it was allowed to see.
@@ -39,12 +40,14 @@ private struct ChatConsent: View {
 
 private struct ChatPage: View {
     let person: PersonInfo
+    let document: String?
     @State private var talk: Talk
     @State private var editing: ChatCard?
     @State private var picks = false
 
-    init(person: PersonInfo, model: AppModel) {
+    init(person: PersonInfo, document: String?, model: AppModel) {
         self.person = person
+        self.document = document
         _talk = State(initialValue: Talk(model: model, person: person.id))
     }
 
@@ -54,7 +57,7 @@ private struct ChatPage: View {
                 ForPersonSection(person: person)
                 // Always here, not only when a program thinks that it is needed.
                 Section { Label("In an emergency, call your local emergency number. This chat gives no medical advice.", systemImage: "staroflife").foregroundStyle(.red) }
-                if talk.lines.isEmpty, talk.sending == nil {
+                if talk.lines.isEmpty, talk.sending == nil, document == nil {
                     FootnoteRow("Ask what is written down for \(person.name), or say what to log. Everything new is shown to you first, and only you save it.")
                 }
                 ForEach(talk.shared) { FootnoteRow("This chat may read the private entry “\($0.line)”.") }
@@ -68,6 +71,10 @@ private struct ChatPage: View {
                         ProgressView().frame(maxWidth: .infinity, alignment: .leading).listRowBackground(Color.clear).accessibilityLabel("Waiting for the answer")
                     }
                 }
+                if talk.isReading {
+                    Section { HStack(spacing: 12) { ProgressView(); Text("Reading the text on this phone …") } }
+                }
+                if let paper = talk.paper { PaperSection(person: person, paper: paper, talk: talk) }
                 if let problem = talk.problem {
                     Section { Label { VStack(alignment: .leading) { Text(problem.title).font(.headline); Text(problem.message) } } icon: { Image(systemName: "exclamationmark.triangle") } }
                 }
@@ -79,6 +86,7 @@ private struct ChatPage: View {
             .onChange(of: talk.sending) { withAnimation { if talk.sending == nil, let last = talk.lines.last { scroll.scrollTo(last.id, anchor: .top) } else { scroll.scrollTo("end") } } }
         }
         .safeAreaInset(edge: .bottom) { writing }
+        .task { if let document { await talk.read(document) } }
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Menu("More", systemImage: "ellipsis.circle") {
@@ -103,6 +111,29 @@ private struct ChatPage: View {
         }
         .padding(.horizontal, 16).padding(.vertical, 10)
         .background(.bar)
+    }
+}
+
+/// Everything that would be sent, before it is.
+private struct PaperSection: View {
+    let person: PersonInfo
+    let paper: Talk.Paper
+    let talk: Talk
+    var body: some View {
+        if paper.content.text.isEmpty {
+            Section { Label("No text was found in “\(paper.name)”. A sharper picture can help.", systemImage: "text.viewfinder") }
+        } else {
+            Section {
+                Text("Only the text below is sent, and only when you tap the button. The file itself is not sent to the chat.")
+                Button { talk.suggest() } label: { Wide("Suggest entries for \(person.name)") }.buttonStyle(.main).disabled(talk.sending != nil).accessibilityIdentifier("suggest")
+            } footer: { Text("Is this the right person? You check every suggestion, and only you save it.") }
+            if paper.content.left > 0 {
+                Section { Label("The document is long. Its last \(paper.content.left) pages were not read.", systemImage: "exclamationmark.triangle") }
+            }
+            Section("Text of “\(paper.name)”") {
+                Text(verbatim: paper.content.text).font(.callout).textSelection(.enabled).accessibilityIdentifier("paper")
+            }
+        }
     }
 }
 
@@ -204,6 +235,45 @@ private struct PrivatePicker: View {
             .navigationTitle("Add a private entry")
             .inlineTitle()
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+        }
+    }
+}
+
+/// Everybody's chats. A kept one can be read, but not continued.
+struct ChatsScreen: View {
+    @Environment(AppModel.self) private var model
+    var body: some View {
+        NavigationStack {
+            Loaded(model.readable.map(\.id).joined(separator: ",")) { [ids = model.readable.map(\.id)] health in
+                try Dictionary(uniqueKeysWithValues: ids.map { ($0, try Read.json(try health.chats(person: $0), as: SavedChats.self).chats) })
+            } content: { kept in
+                List {
+                    ForEach(model.readable) { person in
+                        let chats = kept[person.id] ?? []
+                        Section {
+                            NavigationLink(value: Route.chat(person.id)) { Label("New chat", systemImage: "square.and.pencil") }.accessibilityIdentifier("new-chat")
+                            ForEach(chats.prefix(3)) { chat in
+                                NavigationLink(value: Route.oldChats(person.id)) {
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(verbatim: chat.messages.first?.text ?? "").lineLimit(2)
+                                        Text(verbatim: Clock.moment(chat.began)).font(.caption).foregroundStyle(.secondary)
+                                    }
+                                }
+                            }
+                            NavigationLink(value: Route.oldChats(person.id)) {
+                                LabeledContent { if !chats.isEmpty { Text(verbatim: "\(chats.count)") } } label: { Label("Kept chats", systemImage: "clock.arrow.circlepath") }
+                            }
+                        } header: { PersonLabel(person: person).foregroundStyle(.primary).textCase(nil) }
+                    }
+                    if model.readable.isEmpty {
+                        ContentUnavailableView { Label("Who is this record for?", systemImage: "person.badge.plus") } description: { Text("Add yourself or someone you care for.") } actions: { AddPersonButton().buttonStyle(.main) }
+                    }
+                }
+                .insetGroups()
+            }
+            .navigationTitle("Chats")
+            .inlineTitle()
+            .routes()
         }
     }
 }

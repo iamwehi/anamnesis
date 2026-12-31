@@ -228,6 +228,8 @@ dependencies {
     implementation(libs.camera.view)
     implementation(libs.exif)
     implementation(libs.zxing)
+    // Reads text on the phone. The model is part of the app.
+    implementation(libs.mlkit.text)
     implementation(libs.coroutines.android)
     implementation(variantOf(libs.jna) { artifactType("aar") })
     implementation(libs.serialization.json)

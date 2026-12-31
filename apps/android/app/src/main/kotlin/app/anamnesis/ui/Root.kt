@@ -5,7 +5,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Chat
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.People
@@ -13,6 +15,7 @@ import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.TaskAlt
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.adaptive.currentWindowAdaptiveInfo
@@ -35,6 +38,7 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavDestination.Companion.hasRoute
@@ -83,6 +87,10 @@ fun Root() {
     }
 }
 
+/** On one line: with large text four names do not fit beside each other, so a long one gets smaller. */
+@Composable
+private fun TabName(name: String) = Text(name, maxLines = 1, autoSize = TextAutoSize.StepBased(8.sp, MaterialTheme.typography.labelMedium.fontSize, 0.5.sp))
+
 @Composable
 private fun Main() {
     val controller = rememberNavController()
@@ -98,7 +106,9 @@ private fun Main() {
         NavHost(controller, Route.Today) {
             page<Route.Today> { TodayPage() }
             page<Route.People> { PeoplePage() }
+            page<Route.Chats> { ChatsPage() }
             page<Route.Settings> { SettingsPage() }
+            page<Route.PickPerson> { PickPersonPage(it.document) }
             page<Route.Record> { r -> WithPerson(r.person) { PersonPage(it) } }
             page<Route.Entry> { r -> WithPerson(r.person) { EntryPage(it, r.record) } }
             page<Route.Timeline> { r -> WithPerson(r.person) { TimelinePage(it) } }
@@ -106,7 +116,7 @@ private fun Main() {
             page<Route.Plan> { r -> WithPerson(r.person) { PlanPage(it, r.plan) } }
             page<Route.Allergies> { r -> WithPerson(r.person) { AllergiesPage(it) } }
             page<Route.Appointments> { r -> WithPerson(r.person) { AppointmentsPage(it) } }
-            page<Route.Chat> { r -> WithPerson(r.person) { ChatPage(it) } }
+            page<Route.Chat> { r -> WithPerson(r.person) { ChatPage(it, r.document) } }
             page<Route.OldChats> { r -> WithPerson(r.person) { OldChatsPage(it) } }
             page<Route.Conflicts> { r -> WithPerson(r.person) { ConflictsPage(it) } }
             page<Route.Sharing> { r -> WithPerson(r.person) { SharingPage(it) } }
@@ -135,14 +145,14 @@ private fun Main() {
     CompositionLocalProvider(LocalNav provides nav) {
         // While something is being entered, a tap on another tab would throw it away.
         NavigationSuiteScaffold(navigationSuiteItems = {
-            for ((route, name, icon) in listOf(Triple(Route.Today, "Today", Icons.Rounded.TaskAlt), Triple(Route.People, "People", Icons.Rounded.People), Triple(Route.Settings, "Settings", Icons.Rounded.Settings))) {
-                item(tab == route, { if (tab == route) controller.popBackStack(route, false) else { tab = route; nav.tab(route) } }, { Icon(icon, null) }, label = { Text(name) })
+            for ((route, name, icon) in listOf(Triple(Route.Today, "Today", Icons.Rounded.TaskAlt), Triple(Route.People, "People", Icons.Rounded.People), Triple(Route.Chats, "Chats", Icons.AutoMirrored.Rounded.Chat), Triple(Route.Settings, "Settings", Icons.Rounded.Settings))) {
+                item(tab == route, { if (tab == route) controller.popBackStack(route, false) else { tab = route; nav.tab(route) } }, { Icon(icon, null) }, label = { TabName(name) })
             }
         }, layoutType = if (inFlow) NavigationSuiteType.None else NavigationSuiteScaffoldDefaults.navigationSuiteType(currentWindowAdaptiveInfo())) { pages() }
     }
     // Back can also change the tab.
     LaunchedEffect(here) {
         val at = here?.destination ?: return@LaunchedEffect
-        listOf(Route.Today, Route.People, Route.Settings).firstOrNull { at.hasRoute(it::class) }?.let { tab = it }
+        listOf(Route.Today, Route.People, Route.Chats, Route.Settings).firstOrNull { at.hasRoute(it::class) }?.let { tab = it }
     }
 }

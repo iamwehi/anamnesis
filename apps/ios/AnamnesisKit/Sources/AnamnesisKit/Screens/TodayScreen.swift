@@ -7,13 +7,17 @@ struct TodayScreen: View {
     @State private var day: Date?
     @State private var chosen: ChosenSlot?
     @State private var chosenPlan: ChosenPlan?
+    @State private var path: [Route] = []
+    @State private var asks = false
+    @State private var scans = false
 
     private var date: String? { day.map(Clock.date) }
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             Loaded(date ?? "today") { [date] in try Read.json(try $0.day(date: date), as: DayPlan.self) } content: { plan in
                 List {
+                    if !model.readable.isEmpty { starts }
                     Notices()
                     ForEach(plan.people) { one in
                         Section {
@@ -49,8 +53,21 @@ struct TodayScreen: View {
                     Button("Log", systemImage: "plus") { model.isLogging = true }.disabled(model.writable.isEmpty).accessibilityIdentifier("log")
                 }
             }
+            .sheet(isPresented: $asks) { PickPersonSheet(people: model.readable) { path.append(.chat($0.id)) } }
+            .sheet(isPresented: $scans) { AttachSheet(person: nil, about: nil) { path.append(.record(person: $0, record: $1)) } }
             .sheet(item: $chosen) { SlotSheet(person: $0.person, slot: $0.row.slot.id, first: $0.row) }
             .sheet(item: $chosenPlan) { TakeSheet(person: $0.person, medicine: $0.row.plan.medicine ?? "", name: $0.row.plan.medicineName, plan: $0.row.plan.regimen) }
+        }
+    }
+
+    /// What begins with one tap.
+    private var starts: some View {
+        Section {
+            Button {
+                // With one person there is nobody to confuse them with.
+                if model.readable.count == 1, let only = model.readable.first { path.append(.chat(only.id)) } else { asks = true }
+            } label: { Label("Ask", systemImage: "bubble.left.and.text.bubble.right") }.accessibilityIdentifier("ask")
+            if !model.writable.isEmpty { Button { scans = true } label: { Label("Scan a document", systemImage: "doc.viewfinder") }.accessibilityIdentifier("scan") }
         }
     }
 

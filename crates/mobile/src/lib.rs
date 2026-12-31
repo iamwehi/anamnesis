@@ -3,8 +3,10 @@
 //! Every call blocks, so the apps make them away from the main thread. Answers are JSON with the same shapes as
 //! `hl --json`. No call has a default person: the caller always names one.
 mod chat;
+mod page;
 
 pub use chat::Conversation;
+pub use page::{TextPiece, page_text};
 
 use hl_core::{
     Alert, AppGrant, AppRequest, Backup, Core, DeviceSecret, Draft, Env, Error, Hash, Http, Id, Moment, NewPasskey,

@@ -7,7 +7,7 @@ import Observation
 /// The open record and what the screens share. Every write names its person; there is no "current" one.
 @MainActor @Observable public final class AppModel {
     enum Phase: Equatable { case starting, welcome, ready, failed(Problem) }
-    enum Tab: Hashable { case today, people, settings }
+    enum Tab: Hashable { case today, people, chats, settings }
 
     private(set) var phase: Phase = .starting
     var tab: Tab = .today
@@ -30,7 +30,8 @@ import Observation
     private(set) var book = FormBook(groups: [], actions: [])
 
     /// Only the demo has another one, whose answers are written down.
-    public var openChat: @Sendable (Health, String) throws -> Conversation = { try $0.openChat(person: $1) }
+    /// The last value says whether the chat begins with a document. Only the demo's written answers need it.
+    public var openChat: @Sendable (Health, String, Bool) throws -> Conversation = { health, person, _ in try health.openChat(person: person) }
 
     let settings: AppSettings
     let reminders: Reminders
@@ -185,6 +186,7 @@ import Observation
     }
 
     func person(_ id: String) -> PersonInfo? { people.first { $0.id == id } }
+    var readable: [PersonInfo] { people.filter { !$0.pending } }
     var writable: [PersonInfo] { people.filter(\.canWrite) }
 
     // MARK: Server

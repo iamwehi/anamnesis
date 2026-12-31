@@ -216,6 +216,14 @@ One line for each place where `ARCHITECTURE.md` left a choice. The option that i
 - `ChatMessageAdded` (collection `chat`) is a 45th event type, for the optional history of the chat. Like `private`, it is left out of lists, search, the card and exports unless the user asks for it.
 - iOS: the notification extension also fills the queue of reminders again, for people who do not open the app for a long time.
 - iOS: a scan of several pages becomes one PDF.
+- A document can be added from Today without an entry that it belongs to. Then it is an entry of its own in the timeline.
+- The chat can suggest entries from a document. The device reads the text itself (Vision on iOS, the bundled model of ML Kit on Android, PP-OCRv6 on the desktop), shows all of it, and sends it only after a tap. The file is not sent to the chat, and a kept chat holds the name of the document and not its text.
+- The pages of a PDF are read as pictures, because a PDF can hold text that nobody sees. At most 20 pages and 100 kB of text; the app says what it left out.
+- Cards from a document say which one, and that it can be misread. If no date was read, the card says so. A dose can never be proposed from a document: what is prescribed was not taken by that.
+- ML Kit reports its use to Google. The manifest removes the entry through which it would send that, and a test checks it.
+- The desktop app reads documents with a model that is part of the program, run by `pure-onnx-ocr`, and draws PDFs with `hayro`. Both are written in Rust, so it is the same on macOS, Windows and Linux, and this workspace still has no `unsafe`. Of the models, the smallest is used (6 MB). On 60 invented pages, partly blurred and crooked, it read numbers as well as the next one, which has 31 MB, and never took µg for mg. Both often misread the last letter of `mmol/l`, and the smallest once took µg/dl for pg/dl. So the text is shown before it is sent, and each card says to compare it with the document.
+- Text recognition gives the cells of a table one by one. `page_text` works out how crooked the page is and puts the cells of a row beside each other. A value must never stand beside another name.
+- Chats have a section of their own. It shows the first message of the newest kept chats, because whoever opens it asks for them. Lists, search, the card and exports still leave them out.
 - The chat's answers are not streamed: an answer is shown only when it is complete and was checked, so a half sentence about a medicine is never on the screen.
 - After an error or "Stop", the whole message is forgotten with its cards. The question goes back into the text field.
 - One message of the user leads to at most 8 requests, 8 tool calls for each, 40 cards and 150 kB read from the record. The oldest messages of a long chat are left out.
@@ -236,6 +244,8 @@ One line for each place where `ARCHITECTURE.md` left a choice. The option that i
 - The desktop app uses the folder and the keyring item of `hl`, so both show the same record.
 - The desktop app reuses the interface of the phone apps (`hl-mobile`) as a Rust library. All apps act the same, and there is no second set of rules.
 - The desktop app needs three more widely used crates: `rfd` (file dialogs), `notify-rust` (notifications) and `image` (pictures, drawn again without place and time).
+- The desktop app brings its own letters (Hanken Grotesk) and icons (a part of Lucide), so it looks the same on every system. All digits of Hanken Grotesk have the same width, and it has the `µ` of µg. A test checks the contrast of all colours.
+- The desktop app draws measurements, results, the strength of symptoms, sleep and four weeks of planned doses. It only draws what was written down: no normal range, no trend and no score. Units are not converted, so each has its own chart. A value that is not a plain number (`<5`), has no full date or has contradicting corrections is not drawn, and the page says how many there are. The same values can be shown as a list, which also works with the keyboard.
 - The desktop app makes no passkeys: that needs a browser or an app that the system knows. It has no lock of its own, because the lock of the computer protects it. The lock-screen card is on phones only; the desktop shows the card.
 - iced 0.14 has no keyboard focus for buttons, so the app has its own: Tab, Enter and Escape reach everything. Lists of choices are dialogs for the same reason.
 - An AI program gets the person's ID in its settings, not the name. Before the settings of Claude Desktop are changed, a copy is kept beside them. Claude Code and Grok's CLI are set up with their own `mcp add` command.

@@ -13,7 +13,9 @@ fn failure(e: hl_chat::Error) -> Failure {
     match e {
         hl_chat::Error::Core(e) => e.into(),
         hl_chat::Error::Attestation => Failure::Refused { text },
-        hl_chat::Error::TooLong | hl_chat::Error::Busy => Failure::Usage { text },
+        hl_chat::Error::TooLong | hl_chat::Error::LongDocument | hl_chat::Error::NoText | hl_chat::Error::Busy => {
+            Failure::Usage { text }
+        }
         hl_chat::Error::Unusable | hl_chat::Error::CutOff => Failure::Server { text },
         hl_chat::Error::Cancelled => Failure::Other { text },
     }
@@ -46,6 +48,10 @@ impl Conversation {
         let chat = Chat::new(&*health.fresh()?, person, Config::default()).map_err(failure)?;
         Ok(Arc::new(Self { health, person, chat: Mutex::new(chat), model }))
     }
+}
+fn said(answer: hl_chat::Result<hl_chat::Said>) -> Result<String> {
+    let said = answer.map_err(failure)?;
+    Ok(json!({"text": said.text, "cards": said.cards, "not_kept": said.not_kept}).to_string())
 }
 fn shown(core: &Core, cards: &[Card]) -> Result<Vec<Json>> {
     Ok(cards.iter().map(|c| c.shown(core)).collect::<hl_core::Result<_>>()?)
@@ -86,8 +92,13 @@ impl Conversation {
     /// each message.
     pub fn say(&self, number: u64, text: String) -> Result<String> {
         drop(self.health.fresh()?);
-        let said = hl_chat::answer_as(&self.chat, &self.health.core, &*self.model, number, &text).map_err(failure)?;
-        Ok(json!({"text": said.text, "cards": said.cards, "not_kept": said.not_kept}).to_string())
+        said(hl_chat::answer_as(&self.chat, &self.health.core, &*self.model, number, &text))
+    }
+    /// Like `say`, for the text of a document that was read on this device and that the user has seen. Entries come
+    /// back as cards.
+    pub fn suggest(&self, number: u64, name: String, text: String) -> Result<String> {
+        drop(self.health.fresh()?);
+        said(hl_chat::answer_document(&self.chat, &self.health.core, &*self.model, number, &name, &text))
     }
     /// Forgets the message with this number, also if it did not arrive yet. What was sent is sent.
     pub fn stop(&self, number: u64) {

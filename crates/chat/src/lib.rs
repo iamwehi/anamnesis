@@ -30,6 +30,8 @@ impl Default for Config {
 const MAX_ROUNDS: u32 = 8;
 const MAX_CALLS: usize = 8;
 const MAX_QUESTION: usize = 4_000;
+/// Of the text of one document, in bytes. About twenty full pages.
+const MAX_DOCUMENT: usize = 100_000;
 /// What tools may return for one message, in bytes.
 const MAX_READ: usize = 150_000;
 /// Of a whole conversation. Then the oldest messages are left out.
@@ -49,6 +51,10 @@ pub enum Error {
     CutOff,
     #[error("the message is too long")]
     TooLong,
+    #[error("the document has too much text; add its pages as several documents")]
+    LongDocument,
+    #[error("no text was found in the document")]
+    NoText,
     #[error("another message is still being answered")]
     Busy,
     #[error("the message was cancelled")]
@@ -84,6 +90,8 @@ struct Turn {
 }
 struct Open {
     question: String,
+    /// The name of the document that this message is about.
+    document: Option<String>,
     messages: Vec<Json>,
     rounds: u32,
     read: usize,
@@ -187,12 +195,6 @@ impl Chat {
     }
     /// With a number that the app gives, so that [`Chat::stop`] always means the right message.
     pub fn say_as(&mut self, number: u64, text: &str) -> Result<()> {
-        if number <= self.stopped {
-            return Err(Error::Cancelled);
-        }
-        if self.open.is_some() {
-            return Err(Error::Busy);
-        }
         let text = text.trim();
         if text.is_empty() {
             return Err(hl_core::Error::usage("write a message first").into());
@@ -200,12 +202,36 @@ impl Chat {
         if text.len() > MAX_QUESTION {
             return Err(Error::TooLong);
         }
+        self.begin(number, text.into(), text.into(), None)
+    }
+    /// The user wants entries from a document. Its text was read on this device, and the user has seen it. The history
+    /// keeps the name of the document, and not its text.
+    pub fn read_as(&mut self, number: u64, name: &str, text: &str) -> Result<()> {
+        let text = text.trim();
+        if text.is_empty() {
+            return Err(Error::NoText);
+        }
+        if text.len() > MAX_DOCUMENT {
+            return Err(Error::LongDocument);
+        }
+        let name: String = hl_core::text::clean(name).chars().take(200).collect();
+        let document = json!({"name": {"untrusted_text": name}, "text": {"untrusted_text": text}});
+        let content = format!("Suggest entries from this document.\nThe app read it from a picture: {document}");
+        self.begin(number, format!("Suggest entries from “{name}”."), content, Some(name))
+    }
+    fn begin(&mut self, number: u64, question: String, content: String, document: Option<String>) -> Result<()> {
+        if number <= self.stopped {
+            return Err(Error::Cancelled);
+        }
+        if self.open.is_some() {
+            return Err(Error::Busy);
+        }
         let (report, told) = self.outcomes();
         let mut messages: Vec<Json> = report.into_iter().map(|r| json!({"role": "system", "content": r})).collect();
-        messages.push(json!({"role": "user", "content": text}));
+        messages.push(json!({"role": "user", "content": content}));
         let cards = self.cards.all().len();
         self.asked = number;
-        self.open = Some(Open { question: text.into(), messages, rounds: 0, read: 0, cards, told });
+        self.open = Some(Open { question, document, messages, rounds: 0, read: 0, cards, told });
         while self.turns.iter().map(|t| t.size).sum::<usize>() > MAX_TALK {
             self.turns.remove(0);
         }
@@ -297,7 +323,15 @@ impl Chat {
                     if writes && !may_write {
                         return Err(Refusal(json!({"error": "the user may only read this record"})));
                     }
-                    hl_tools::call(core, &self.session, &call.name, &args)
+                    // What is prescribed was not taken by that.
+                    if open.document.is_some() && call.name == "log_dose" {
+                        return Err(Refusal(json!({"error": "a document does not show that a dose was taken"})));
+                    }
+                    let mut answer = hl_tools::call(core, &self.session, &call.name, &args)?;
+                    if let (Answer::Proposals(new), Some(_)) = (&mut answer, &open.document) {
+                        hl_tools::note_missing_time(&args, new);
+                    }
+                    Ok(answer)
                 });
             let result = match run {
                 Ok(Answer::Read { result, .. }) => {
@@ -317,7 +351,7 @@ impl Chat {
                         .iter()
                         .map(|p| json!({"card": p.id, "type": p.kind, "notes": {"untrusted_text": p.notes.join(" ")}}))
                         .collect();
-                    self.cards.add(new);
+                    self.cards.add_from(new, open.document.as_deref());
                     json!({"proposed": list, "status": "The user sees each of them as a card. Nothing is saved until they tap Save on it."})
                 }
                 Err(Refusal(why)) => why,
@@ -361,11 +395,23 @@ pub fn answer(chat: &Mutex<Chat>, core: &Mutex<Core>, model: &dyn Model, text: &
 }
 /// See [`Chat::say_as`].
 pub fn answer_as(chat: &Mutex<Chat>, core: &Mutex<Core>, model: &dyn Model, mine: u64, text: &str) -> Result<Said> {
-    let config = {
-        let mut chat = lock(chat);
-        chat.say_as(mine, text)?;
-        chat.config.clone()
-    };
+    lock(chat).say_as(mine, text)?;
+    work(chat, core, model, mine)
+}
+/// See [`Chat::read_as`].
+pub fn answer_document(
+    chat: &Mutex<Chat>,
+    core: &Mutex<Core>,
+    model: &dyn Model,
+    mine: u64,
+    name: &str,
+    text: &str,
+) -> Result<Said> {
+    lock(chat).read_as(mine, name, text)?;
+    work(chat, core, model, mine)
+}
+fn work(chat: &Mutex<Chat>, core: &Mutex<Core>, model: &dyn Model, mine: u64) -> Result<Said> {
+    let config = lock(chat).config.clone();
     loop {
         // Always the chat first, then the record.
         let body = {

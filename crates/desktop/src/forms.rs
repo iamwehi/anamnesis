@@ -2,7 +2,7 @@
 use crate::{
     app::{App, run},
     json::{Path, at, list, n, s, yes},
-    kit::{El, Kit},
+    kit::{El, Kit, icon},
 };
 use serde_json::{Value as Json, json};
 
@@ -124,7 +124,7 @@ impl<'a> Kit<'a> {
         }]
     }
     fn part(&self, title: &str) -> El<'a> {
-        iced::widget::container(self.heading(title)).padding([10, 7]).into()
+        iced::widget::container(self.heading(title)).padding([10, 10]).into()
     }
     fn pick(&self, path: &Path, title: &str, mut options: Vec<(String, String)>, needed: bool) -> El<'a> {
         let empty = if needed { "Choose" } else { "Not said" };
@@ -222,23 +222,23 @@ impl<'a> Kit<'a> {
             all.extend(self.field(&f["item"], &child(path, &i.to_string()), records));
             if items as u64 > n(f, "min") {
                 let to = path.clone();
-                all.push(self.serious(&format!("Remove number {}", i + 1), move |app| {
+                all.push(self.foot(vec![self.serious(&format!("Remove number {}", i + 1), move |app| {
                     let mut items = app.input(&to).as_array().cloned().unwrap_or_default();
                     if i < items.len() {
                         items.remove(i);
                     }
                     app.set(&to, if items.is_empty() { Json::Null } else { Json::Array(items) });
-                }));
+                })]));
             }
         }
         let (to, new) = (path.clone(), item(&f["item"]));
         // An empty group is taken out when it is saved, so it needs a value to stay here.
         let new = if new.is_null() { json!({}) } else { new };
-        all.push(self.small("Add one more", move |app| {
+        all.push(self.foot(vec![self.small_with(icon::ADD, "Add one more", move |app| {
             let mut items = app.input(&to).as_array().cloned().unwrap_or_default();
             items.push(new.clone());
             app.set(&to, Json::Array(items));
-        }));
+        })]));
         all
     }
 
@@ -309,12 +309,16 @@ impl<'a> Kit<'a> {
             if times.len() > 1 {
                 let (to, mut rest) = (times_path.clone(), times.clone());
                 rest.remove(i);
-                all.push(self.serious(&format!("Remove time {}", i + 1), move |app| app.set(&to, json!(rest))));
+                all.push(
+                    self.foot(vec![
+                        self.serious(&format!("Remove time {}", i + 1), move |app| app.set(&to, json!(rest))),
+                    ]),
+                );
             }
         }
         let (to, mut more) = (times_path, times);
         more.push(json!({"at": "20:00"}));
-        all.push(self.small("Add a time", move |app| app.set(&to, json!(more))));
+        all.push(self.foot(vec![self.small_with(icon::ADD, "Add a time", move |app| app.set(&to, json!(more)))]));
         let travel = words(&[("zone", "Keep the times of home"), ("traveller", "Use the local time")]);
         all.push(self.pick(&child(path, "follow"), "When travelling", travel, true));
         all

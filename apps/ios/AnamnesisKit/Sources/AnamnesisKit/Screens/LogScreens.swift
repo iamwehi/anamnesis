@@ -13,11 +13,7 @@ struct QuickLogSheet: View {
                 // With one person there is nobody to confuse them with.
                 if model.writable.count == 1, let only = model.writable.first { KindList(person: only) { path.append($0) } }
                 else {
-                    List(model.writable) { person in
-                        Button { path.append(.kinds(person.id)) } label: { PersonLabel(person: person).padding(.vertical, 6) }.foregroundStyle(.primary)
-                    }
-                    .insetGroups()
-                    .navigationTitle("For whom?")
+                    PersonPicker(people: model.writable) { path.append(.kinds($0.id)) }
                 }
             }
             .inlineTitle()
@@ -31,6 +27,31 @@ struct QuickLogSheet: View {
                 }
             }
         }
+    }
+}
+
+/// Whose record, before a page that belongs to one person. Nobody is chosen in advance.
+struct PickPersonSheet: View {
+    let people: [PersonInfo]
+    let pick: (PersonInfo) -> Void
+    @Environment(\.dismiss) private var dismiss
+    var body: some View {
+        NavigationStack {
+            PersonPicker(people: people) { pick($0); dismiss() }
+                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+        }
+    }
+}
+struct PersonPicker: View {
+    let people: [PersonInfo]
+    let pick: (PersonInfo) -> Void
+    var body: some View {
+        List(people) { person in
+            Button { pick(person) } label: { PersonLabel(person: person).padding(.vertical, 6) }.foregroundStyle(.primary)
+        }
+        .insetGroups()
+        .navigationTitle("For whom?")
+        .inlineTitle()
     }
 }
 

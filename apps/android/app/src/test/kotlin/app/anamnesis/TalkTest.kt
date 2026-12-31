@@ -21,7 +21,7 @@ class TalkTest {
 
     @Test fun `a stopped message is never sent`() {
         val (asked, go) = CountDownLatch(1) to CountDownLatch(1)
-        val test = TestApp(work = Dispatchers.IO) { health, person -> asked.countDown(); go.await(5, TimeUnit.SECONDS); writtenChat(health, person) }.start()
+        val test = TestApp(work = Dispatchers.IO) { health, person, _ -> asked.countDown(); go.await(5, TimeUnit.SECONDS); writtenChat(health, person) }.start()
         val talk = Talk(test.model, test.model.people[0].id)
         talk.draft = "This must not go out"
         talk.say()

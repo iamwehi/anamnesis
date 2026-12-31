@@ -11,3 +11,6 @@ DerivedData/
 # Pictures that the test scripts draw again
 /apps/ios/screens/
 /apps/android/e2e/screens/
+*.keystore
+*.jks
+*.pk8

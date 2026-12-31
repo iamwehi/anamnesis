@@ -2,7 +2,7 @@
 
 1. Set `version` in `Cargo.toml`, run `cargo update --workspace`, and set the defaults of `versionName` and `versionCode` in `apps/android/app/build.gradle.kts`. Look through `RELEASE_NOTES.md`. Merge it.
 2. Wait until CI has passed on `main`. The release refuses a commit without that.
-3. Tag it, without a `v`: `git tag 0.1.0 && git push origin 0.1.0`
+3. Tag it, without a `v`: `git tag -m "Anamnesis 0.1.0" 0.1.0 && git push origin 0.1.0`
 
 `workflows/release.yml` builds the desktop apps, signs the Android app, pushes the server image and, when all of that worked, makes the release. If a job failed for a reason outside of the code, run the failed jobs again. A pull request that changes the workflow builds everything and publishes nothing.
 
@@ -24,4 +24,6 @@ The app is signed the same way as Kelpie, with three keys (APK Signature Scheme 
 
 ## The image
 
-The first push makes a private package. Open `anamnesis-server` under Packages in the GitHub account, Package settings, Change visibility. GitHub has no other way to do this.
+`ghcr.io/iamwehi/anamnesis-server` can be pulled without an account. `latest` is the newest release.
+
+GitHub sometimes has no Mac for the macOS job and cancels it after 15 minutes. Then run the failed jobs again: what is already built is kept.

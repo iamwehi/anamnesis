@@ -50,6 +50,6 @@ The three kinds are passkeys that give their key when they are made, only when t
 
 ## Before a release
 
-- Choose the final application id, signing key and server address. The id and address are placeholders, and no signing key is set.
+- `.github/RELEASING.md` says how a release is made and signed. The server address is a placeholder.
 - Passkeys work only when the server has `HL_ANDROID_PACKAGE` and `HL_ANDROID_CERTIFICATES`, so that it serves `/.well-known/assetlinks.json`.
 - Pushes need Firebase Cloud Messaging. Its keys do not exist yet (`HUMAN.md`).

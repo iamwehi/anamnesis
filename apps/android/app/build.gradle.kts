@@ -112,8 +112,9 @@ android {
         applicationId = "app.anamnesis"
         minSdk = oldestAndroid
         targetSdk = 37
-        versionCode = 1
-        versionName = "0.1.0"
+        // A release sets both from its tag (.github/RELEASING.md).
+        versionCode = providers.gradleProperty("anamnesis.versionCode").map(String::toInt).getOrElse(100099)
+        versionName = providers.gradleProperty("anamnesis.versionName").getOrElse("0.1.0")
         ndk { abiFilters += rustAbis }
         buildConfigField(
             "String", "DEFAULT_SERVER",

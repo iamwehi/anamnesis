@@ -1,0 +1,208 @@
+name: Release
+# A tag such as 0.1.0 publishes everything. A pull request that changes how releases are made builds the same and
+# publishes nothing. See .github/RELEASING.md.
+on:
+  push:
+    tags: ["[0-9]+.[0-9]+.[0-9]+"]
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - .github/scripts/package-desktop.sh
+      - deploy/Dockerfile*
+      - apps/android/scripts/**
+      - apps/android/signing/**
+permissions:
+  contents: read
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+env:
+  CARGO_TERM_COLOR: always
+  IMAGE: ghcr.io/iamwehi/anamnesis-server
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      code: ${{ steps.version.outputs.code }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { fetch-depth: 0 }
+      - id: version
+        run: |
+          set -euo pipefail
+          version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)"
+          [[ "$version" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]
+          # Room for 99 builds before each final one, which ends in 99.
+          code=$((10#${BASH_REMATCH[1]} * 10000000 + 10#${BASH_REMATCH[2]} * 100000 + 10#${BASH_REMATCH[3]} * 100 + 99))
+          printf 'version=%s\ncode=%s\n' "$version" "$code" | tee -a "$GITHUB_OUTPUT"
+          if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != "$version" ]]; then
+            echo "::error::the tag is $GITHUB_REF_NAME, but Cargo.toml says $version"; exit 1
+          fi
+      - name: The commit is on main, and CI passed for it
+        if: github.ref_type == 'tag'
+        run: |
+          set -euo pipefail
+          git merge-base --is-ancestor HEAD origin/main
+          passed="$(gh run list --workflow ci.yml --branch main --event push --commit "$(git rev-parse HEAD)" --status success --json databaseId --jq length)"
+          if [[ "$passed" == 0 ]]; then echo "::error::CI has not passed on main for this commit"; exit 1; fi
+        env:
+          GH_TOKEN: ${{ github.token }}
+  desktop:
+    needs: prepare
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, system: linux-x86_64, targets: x86_64-unknown-linux-gnu }
+          - { os: ubuntu-24.04-arm, system: linux-arm64, targets: aarch64-unknown-linux-gnu }
+          - { os: windows-latest, system: windows-x86_64, targets: x86_64-pc-windows-msvc }
+          - { os: macos-15, system: macos-universal, targets: aarch64-apple-darwin x86_64-apple-darwin }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run: { shell: bash }
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      TARGETS: ${{ matrix.targets }}
+      SYSTEM: ${{ matrix.system }}
+      MACOSX_DEPLOYMENT_TARGET: "13.0"
+      # Otherwise Windows needs a library that not every computer has.
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
+      # In Bash on Windows, `perl` is the one of Git, which cannot configure OpenSSL.
+      OPENSSL_SRC_PERL: ${{ matrix.system == 'windows-x86_64' && 'C:/Strawberry/perl/bin/perl.exe' || 'perl' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: rustup toolchain install 1.100 --profile minimal && rustup default 1.100 && rustup target add $TARGETS
+      - run: |
+          set -euo pipefail
+          for target in $TARGETS; do
+            cargo build --locked --release -p hl-desktop -p hl-cli --target "$target"
+          done
+      - run: |
+          set -euo pipefail
+          folders=()
+          for target in $TARGETS; do folders+=("target/$target/release"); done
+          "${folders[0]}/hl" --version | grep -F "$VERSION"
+          "${folders[0]}/hl-desktop" --version
+          .github/scripts/package-desktop.sh "$VERSION" "$SYSTEM" "${folders[@]}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: "desktop-${{ matrix.system }}", path: dist/*, if-no-files-found: error }
+  android:
+    needs: prepare
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      CODE: ${{ needs.prepare.outputs.code }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with: { distribution: temurin, java-version: "21" }
+      - run: rustup toolchain install 1.100 --profile minimal -t aarch64-linux-android -t x86_64-linux-android && rustup default 1.100
+      - uses: leostera/cargo-gc@d7a3f3ee0a58355f3446161ddebbf3750f772c83
+      - run: cargo install --locked cargo-ndk
+      - run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.2" "build-tools;37.0.0" "ndk;30.0.16248370" > /dev/null
+      # Also looks into the app: the passkey for tests may not be in it.
+      - run: ./gradlew --no-daemon assembleRealRelease -Panamnesis.versionName="$VERSION" -Panamnesis.versionCode="$CODE"
+        working-directory: apps/android
+      # A pull request from a fork gets no keys. A release without them stops here.
+      - name: Sign
+        if: github.ref_type == 'tag' || github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          K0: ${{ secrets.ANDROID_SIGNING_K0 }}
+          C1: ${{ secrets.ANDROID_SIGNING_C1 }}
+          PQC1: ${{ secrets.ANDROID_SIGNING_PQC1 }}
+        run: |
+          set -euo pipefail
+          : "${K0:?}" "${C1:?}" "${PQC1:?}"
+          keys="$RUNNER_TEMP/signing"
+          trap 'rm -rf "$keys"' EXIT
+          (
+            umask 077
+            mkdir "$keys"
+            printf '%s' "$K0" | base64 --decode > "$keys/k0.pk8"
+            printf '%s' "$C1" | base64 --decode > "$keys/c1.pk8"
+            printf '%s' "$PQC1" | base64 --decode > "$keys/pqc1.pk8"
+          )
+          mkdir -p dist
+          app=(apps/android/app/build/outputs/apk/real/release/*.apk)
+          [[ ${#app[@]} == 1 ]]
+          apps/android/scripts/sign-apk.sh "${app[0]}" "dist/anamnesis-android-$VERSION.apk" "$keys"
+          "$ANDROID_HOME/build-tools/37.0.0/aapt2" dump badging "dist/anamnesis-android-$VERSION.apk" | grep -E '^(package|native-code)'
+      # Only a release gives away an app that is signed.
+      - if: github.ref_type == 'tag'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: android, path: dist/*.apk, if-no-files-found: error }
+  image:
+    needs: prepare
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, arch: amd64 }
+          - { os: ubuntu-24.04-arm, arch: arm64 }
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+      packages: write
+    env:
+      TAG: ${{ needs.prepare.outputs.version }}-${{ matrix.arch }}
+      VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: |
+          docker build -f deploy/Dockerfile -t "$IMAGE:$TAG" \
+            --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.version=$VERSION" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" .
+      - name: It starts with a database and wants a signature
+        run: |
+          set -euo pipefail
+          docker network create try
+          docker run -d --name db --network try -e POSTGRES_USER=hl -e POSTGRES_PASSWORD=try -e POSTGRES_DB=hl postgres:19
+          for _ in {1..60}; do docker exec db pg_isready -h 127.0.0.1 -U hl -d hl && break; sleep 1; done
+          docker run -d --name server --network try -p 127.0.0.1:8080:8080 --read-only --tmpfs /blobs:mode=1777 --cap-drop ALL \
+            -e HL_DATABASE_URL=postgres://hl:try@db/hl -e HL_BLOBS=/blobs -e HL_RP_ID=localhost -e HL_ORIGINS=http://localhost "$IMAGE:$TAG"
+          for _ in {1..30}; do
+            status="$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/v1/vaults || true)"
+            if [[ "$status" == 401 ]]; then exit 0; fi
+            sleep 1
+          done
+          echo "status: $status"; docker logs server; exit 1
+      - if: github.ref_type == 'tag'
+        run: |
+          set -euo pipefail
+          printf '%s' "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "$IMAGE:$TAG"
+        env:
+          TOKEN: ${{ github.token }}
+  publish:
+    if: github.ref_type == 'tag'
+    needs: [prepare, desktop, android, image]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: write
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { path: dist, merge-multiple: true }
+      - name: One name for the images of both processors
+        run: |
+          set -euo pipefail
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker buildx imagetools create -t "$IMAGE:$VERSION" -t "$IMAGE:latest" "$IMAGE:$VERSION-amd64" "$IMAGE:$VERSION-arm64"
+      - run: |
+          set -euo pipefail
+          (cd dist && sha256sum -- * > SHA256SUMS && cat SHA256SUMS && [[ $(wc -l < SHA256SUMS) == 5 ]])
+          sed "s/{version}/$VERSION/g" .github/RELEASE_NOTES.md > notes.md
+          if gh release view "$VERSION" > /dev/null 2>&1; then
+            gh release upload "$VERSION" dist/* --clobber
+          else
+            gh release create "$VERSION" --verify-tag --latest --title "Anamnesis $VERSION" --notes-file notes.md dist/*
+          fi

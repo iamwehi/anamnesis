@@ -13,6 +13,10 @@ We cannot read your health records. When you use the built-in chat, the records 
 - [examples/](examples/README.md): use a record in your own program
 - `legacy/`: the first product in this repository, which the new one does not use
 
+## Install
+
+[Releases](https://github.com/iamwehi/anamnesis/releases) have the desktop app for Linux, macOS and Windows, and the Android app. The server is an image: `ghcr.io/iamwehi/anamnesis-server`.
+
 ## Try it
 
 ```sh

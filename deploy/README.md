@@ -11,6 +11,7 @@ docker compose up -d --build
 curl -i https://health.example.com/v1/vaults   # 401: it runs, and wants a signature
 ```
 
+- Each release has an image, `ghcr.io/iamwehi/anamnesis-server`, for amd64 and arm64. `docker compose up -d --build` builds from the code instead.
 - **Choose the domain with care.** Passkeys are tied to `HL_RP_ID` for ever.
 - **One server process.** Nonces, rate limits and hints live in its memory, so do not start a second one.
 - With another proxy than Caddy: keep port 8080 closed to the outside, set `HL_PROXIES` to the number of proxies, let each add to `X-Forwarded-For`, pass on WebSockets, allow bodies of 40 MB, do not buffer answers under `/v1/ai/`, and write no access log.

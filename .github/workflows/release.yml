@@ -71,6 +71,8 @@ jobs:
       MACOSX_DEPLOYMENT_TARGET: "13.0"
       # Otherwise Windows needs a library that not every computer has.
       CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
+      # In Bash on Windows, `perl` is the one of Git, which cannot configure OpenSSL.
+      OPENSSL_SRC_PERL: ${{ matrix.system == 'windows-x86_64' && 'C:/Strawberry/perl/bin/perl.exe' || 'perl' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: rustup toolchain install 1.100 --profile minimal && rustup default 1.100 && rustup target add $TARGETS

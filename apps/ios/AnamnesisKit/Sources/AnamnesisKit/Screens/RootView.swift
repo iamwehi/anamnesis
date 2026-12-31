@@ -58,6 +58,7 @@ struct MainTabs: View {
         TabView(selection: $model.tab) {
             Tab("Today", systemImage: "checklist", value: AppModel.Tab.today) { TodayScreen() }
             Tab("People", systemImage: "person.2", value: AppModel.Tab.people) { PeopleScreen() }
+            Tab("Chats", systemImage: "bubble.left.and.text.bubble.right", value: AppModel.Tab.chats) { ChatsScreen() }
             Tab("Settings", systemImage: "gearshape", value: AppModel.Tab.settings) { SettingsScreen() }
         }
         .sheet(isPresented: $model.isLogging) { QuickLogSheet() }

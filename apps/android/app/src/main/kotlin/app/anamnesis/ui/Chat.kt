@@ -12,9 +12,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Emergency
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Icon
@@ -261,6 +263,34 @@ private fun PickPrivate(person: Person, talk: Talk, close: () -> Unit) = Page("A
     Loaded(person.id, { read<RecordList>(it.records(person.id, emptyList(), true, 500u)).records.filter { one -> one.isPrivate } }) { list ->
         if (list.isEmpty()) Note("There are no private entries.") else Group {
             list.forEachIndexed { i, one -> if (i > 0) Line(); ShownItem(one) { act { talk.share(one); close() } } }
+        }
+    }
+}
+
+/** Everybody's chats. A kept one can be read, but not continued. */
+@Composable
+fun ChatsPage() {
+    val model = LocalModel.current
+    val nav = LocalNav.current
+    val people = model.people.filter { !it.pending }
+    Page("Chats", back = null) {
+        Loaded(people.map { it.id }, { health -> people.associate { it.id to read<SavedChats>(health.chats(it.id)).chats } }) { kept ->
+            Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                for (person in people) Group {
+                    val chats = kept[person.id].orEmpty()
+                    PersonItem(person) { nav.to(Route.Record(person.id)) }
+                    Line()
+                    Item("New chat", icon = Icons.Rounded.Edit, tag = "new-chat:${person.name}") { nav.to(Route.Chat(person.id)) }
+                    for (chat in chats.take(3)) {
+                        Line()
+                        val text = chat.messages.firstOrNull()?.text.orEmpty()
+                        Item(if (text.length > 80) text.take(80).trimEnd() + " …" else text, Clock.moment(chat.began)) { nav.to(Route.OldChats(person.id)) }
+                    }
+                    Line()
+                    Item("Kept chats", if (chats.isEmpty()) "No chats are kept." else "${chats.size}", icon = Icons.Rounded.History) { nav.to(Route.OldChats(person.id)) }
+                }
+                if (people.isEmpty()) { Blank(Icons.Rounded.PersonAdd, "Who is this record for? Add yourself or someone you care for."); AddPerson() }
+            }
         }
     }
 }

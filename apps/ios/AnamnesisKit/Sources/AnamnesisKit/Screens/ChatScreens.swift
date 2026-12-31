@@ -208,6 +208,45 @@ private struct PrivatePicker: View {
     }
 }
 
+/// Everybody's chats. A kept one can be read, but not continued.
+struct ChatsScreen: View {
+    @Environment(AppModel.self) private var model
+    var body: some View {
+        NavigationStack {
+            Loaded(model.readable.map(\.id).joined(separator: ",")) { [ids = model.readable.map(\.id)] health in
+                try Dictionary(uniqueKeysWithValues: ids.map { ($0, try Read.json(try health.chats(person: $0), as: SavedChats.self).chats) })
+            } content: { kept in
+                List {
+                    ForEach(model.readable) { person in
+                        let chats = kept[person.id] ?? []
+                        Section {
+                            NavigationLink(value: Route.chat(person.id)) { Label("New chat", systemImage: "square.and.pencil") }.accessibilityIdentifier("new-chat")
+                            ForEach(chats.prefix(3)) { chat in
+                                NavigationLink(value: Route.oldChats(person.id)) {
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(verbatim: chat.messages.first?.text ?? "").lineLimit(2)
+                                        Text(verbatim: Clock.moment(chat.began)).font(.caption).foregroundStyle(.secondary)
+                                    }
+                                }
+                            }
+                            NavigationLink(value: Route.oldChats(person.id)) {
+                                LabeledContent { if !chats.isEmpty { Text(verbatim: "\(chats.count)") } } label: { Label("Kept chats", systemImage: "clock.arrow.circlepath") }
+                            }
+                        } header: { PersonLabel(person: person).foregroundStyle(.primary).textCase(nil) }
+                    }
+                    if model.readable.isEmpty {
+                        ContentUnavailableView { Label("Who is this record for?", systemImage: "person.badge.plus") } description: { Text("Add yourself or someone you care for.") } actions: { AddPersonButton().buttonStyle(.main) }
+                    }
+                }
+                .insetGroups()
+            }
+            .navigationTitle("Chats")
+            .inlineTitle()
+            .routes()
+        }
+    }
+}
+
 struct OldChatsScreen: View {
     let person: PersonInfo
     @Environment(AppModel.self) private var model

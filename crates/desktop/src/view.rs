@@ -127,7 +127,9 @@ fn side<'a>(kit: &Kit<'a>) -> El<'a> {
     let first = app.stack.first().map(|p| &p.route);
     let at = |r: Route| (first == Some(&r), move |app: &mut App| app.tab(r.clone()));
     let mut all: Vec<El<'a>> = vec![];
-    for (title, route) in [("Today", Route::Today), ("People", Route::People), ("Settings", Route::Settings)] {
+    let tabs =
+        [("Today", Route::Today), ("People", Route::People), ("Chats", Route::Chats), ("Settings", Route::Settings)];
+    for (title, route) in tabs {
         let (here, go) = at(route);
         all.push(kit.tab(title, here, width, go));
     }

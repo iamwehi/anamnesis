@@ -67,6 +67,9 @@
     "Add a device": {
       "extractionState": "manual"
     },
+    "Add a document": {
+      "extractionState": "manual"
+    },
     "Add a file": {
       "extractionState": "manual"
     },
@@ -148,6 +151,9 @@
     "Appointments": {
       "extractionState": "manual"
     },
+    "Ask": {
+      "extractionState": "manual"
+    },
     "Ask about a record, or say what to log. The chat proposes entries, and only you save them.": {
       "extractionState": "manual"
     },
@@ -197,6 +203,9 @@
       "extractionState": "manual"
     },
     "Chat": {
+      "extractionState": "manual"
+    },
+    "Chats": {
       "extractionState": "manual"
     },
     "Check that your phone has a passcode, then try again.": {
@@ -568,6 +577,9 @@
     "Name: %@": {
       "extractionState": "manual"
     },
+    "New chat": {
+      "extractionState": "manual"
+    },
     "New code": {
       "extractionState": "manual"
     },
@@ -800,6 +812,9 @@
       "extractionState": "manual"
     },
     "Saved": {
+      "extractionState": "manual"
+    },
+    "Scan a document": {
       "extractionState": "manual"
     },
     "Scan the account code of the person who gets access to the record of %@.": {

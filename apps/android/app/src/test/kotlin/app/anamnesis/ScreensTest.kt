@@ -140,6 +140,31 @@ open class ScreensTest {
         assertTrue(ui.onAllNodes(hasText("Hello", substring = true)).fetchSemanticsNodes().isEmpty())
     }
 
+    @Test fun `today leads to a chat and a document`() {
+        val test = show()
+        press("ask"); sees("For whom?"); snap("ask-person")
+        tap("Tom Example"); sees("a verified enclave run by Tinfoil"); press("chat-on"); sees("For Tom Example")
+        // The question is not in the way back.
+        back(); sees("Losartan")
+        press("scan"); sees("For whom?")
+        tap("Tom Example"); sees("For Tom Example"); sees("Take a picture"); snap("document")
+        back(); sees("Losartan")
+        val ann = test.model.people[0].id
+        runBlocking { test.model.write { it.keepChats(ann, true); test.model.phone.openChat(it, ann).say(1u, "What does she take?") } }; ui.waitForIdle()
+        tap("Chats"); sees("Tom Example"); sees("What does she take?"); sees("No chats are kept."); snap("chats")
+        tap("What does she take?"); sees("Everyone who can read this record"); back()
+        press("new-chat:Tom Example"); sees("For Tom Example")
+        assertEquals(null, test.model.problem)
+    }
+
+    @Test fun `with one person nobody is asked for`() {
+        val test = show(filled = false)
+        press("create"); press("create-local")
+        runBlocking { test.model.write { it.addPerson("Me") } }; ui.waitForIdle()
+        press("ask"); press("chat-on"); sees("For Me"); back()
+        press("scan"); sees("For Me"); sees("Take a picture")
+    }
+
     @Test fun record() {
         show()
         tap("People"); snap("people")

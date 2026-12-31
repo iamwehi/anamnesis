@@ -41,6 +41,15 @@ fun LogPersonPage() {
     else Page("For whom?") { Group { model.writable.forEachIndexed { i, person -> if (i > 0) Line(); PersonItem(person) { nav.to(Route.LogKind(person.id)) } } } }
 }
 
+/** Whose record, before a page that belongs to one person. Nobody is chosen in advance. */
+@Composable
+fun PickPersonPage(document: Boolean) {
+    val model = LocalModel.current
+    val nav = LocalNav.current
+    val people = if (document) model.writable else model.people.filter { !it.pending }
+    Page("For whom?") { Group { people.forEachIndexed { i, person -> if (i > 0) Line(); PersonItem(person) { nav.picked(if (document) Route.Attach(person.id) else Route.Chat(person.id)) } } } }
+}
+
 fun symbolOf(type: String) = when (type) {
     "SymptomObserved" -> Icons.Rounded.Sick
     "MeasurementRecorded" -> Icons.Rounded.MonitorHeart

@@ -22,8 +22,11 @@ pub enum Route {
     Restore,
     Today,
     People,
+    Chats,
     Settings,
     Asks,
+    /// Whose record, before a chat or a document.
+    PickPerson(Purpose),
     Person(String),
     SlotOf {
         person: String,
@@ -72,9 +75,10 @@ pub enum Route {
         person: String,
         record: String,
     },
+    /// Without a record, the file is an entry of its own.
     Attach {
         person: String,
-        record: String,
+        record: Option<String>,
     },
     Conflicts(String),
     Sharing(String),
@@ -96,6 +100,25 @@ pub enum Route {
     Programs,
     AddProgram,
     About,
+}
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Purpose {
+    Chat,
+    Document,
+}
+impl Purpose {
+    fn route(self, person: String) -> Route {
+        match self {
+            Self::Chat => Route::Chat(person),
+            Self::Document => Route::Attach { person, record: None },
+        }
+    }
+    fn people(self, app: &App) -> Vec<&Json> {
+        match self {
+            Self::Chat => app.list().iter().filter(|p| !yes(p, "pending")).collect(),
+            Self::Document => app.writable().collect(),
+        }
+    }
 }
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum CardPlace {
@@ -305,6 +328,14 @@ pub fn content(h: &Arc<Health>, route: &Route, inputs: &Json) -> Result<Json> {
             json!({"records": all["records"]})
         }
         OldChats(p) => json!({"keeps": h.keeps_chats(p.clone())?, "chats": one(h.chats(p.clone()))?["chats"]}),
+        Chats => {
+            let all = one(h.people())?;
+            let mut kept = json!({});
+            for p in list(&all, "people").iter().filter(|p| !yes(p, "pending")) {
+                kept[s(p, "id")] = one(h.chats(s(p, "id").into()))?["chats"].clone();
+            }
+            kept
+        }
         Card(p) => one(h.card(p.clone()))?,
         Devices => one(h.devices())?,
         Reminders => {
@@ -380,6 +411,7 @@ pub fn view<'a>(kit: &Kit<'a>, page: &'a Page) -> Made<'a> {
         Settings => settings(kit),
         Asks => asks(kit),
         LogPerson => log_person(kit),
+        PickPerson(purpose) => pick_person(kit, *purpose),
         LogKind(_) => log_kind(kit, p),
         Invite { role, .. } => invite(kit, p, role),
         Export(_) => export(kit, p),
@@ -390,7 +422,7 @@ pub fn view<'a>(kit: &Kit<'a>, page: &'a Page) -> Made<'a> {
         AddProgram => add_program(kit),
         About => about(kit),
         File { record, .. } => file(kit, page, p, record),
-        Attach { record, .. } => attach(kit, p, record),
+        Attach { record, .. } => attach(kit, p, record.as_deref()),
         route => {
             let Some(c) = &page.content else {
                 return waits(if matches!(route, Today) { "Today" } else { "" });
@@ -417,6 +449,7 @@ pub fn view<'a>(kit: &Kit<'a>, page: &'a Page) -> Made<'a> {
                 Connect(_) => connect_app(kit, p, c),
                 PickPrivate(_) => pick_private(kit, c),
                 OldChats(_) => old_chats(kit, p, c),
+                Chats => chats(kit, c),
                 Card(_) => emergency_card(kit, c),
                 Devices => devices(kit, c),
                 Reminders => reminders(kit, c),
@@ -485,6 +518,21 @@ fn today<'a>(kit: &Kit<'a>, c: &Json) -> Made<'a> {
     made.actions.push(kit.small("Day after", step(1)));
     if app.writable().next().is_some() {
         made.actions.push(kit.small("Log", to(Route::LogPerson)));
+    }
+    let start = |title: &str, purpose: Purpose| {
+        let people = purpose.people(app);
+        let route = match people[..] {
+            [] => return None,
+            // With one person there is nobody to confuse them with.
+            [only] => purpose.route(id(only)),
+            _ => Route::PickPerson(purpose),
+        };
+        Some(kit.other(title, to(route)))
+    };
+    let starts = [start("Ask", Purpose::Chat), start("Add a document", Purpose::Document)];
+    let starts: Vec<_> = starts.into_iter().flatten().collect();
+    if !starts.is_empty() {
+        made.body.insert(0, row(starts).spacing(10).into());
     }
     for one in list(c, "people") {
         let p = &one["person"];
@@ -721,6 +769,14 @@ fn log_person<'a>(kit: &Kit<'a>) -> Made<'a> {
         return made;
     }
     let rows = all.iter().map(|p| kit.person(p, "", Some(run(to(Route::LogKind(id(p)))))));
+    Made::new("For whom?", vec![kit.group("", rows.collect(), "")])
+}
+/// The page that follows takes the place of this one, so Back leads to where the person came from.
+fn pick_person<'a>(kit: &Kit<'a>, purpose: Purpose) -> Made<'a> {
+    let rows = purpose.people(kit.app).into_iter().map(|p| {
+        let route = purpose.route(id(p));
+        kit.person(p, "", Some(run(move |app| app.replace(route.clone()))))
+    });
     Made::new("For whom?", vec![kit.group("", rows.collect(), "")])
 }
 fn log_kind<'a>(kit: &Kit<'a>, p: &Json) -> Made<'a> {
@@ -1087,7 +1143,7 @@ fn entry<'a>(kit: &Kit<'a>, p: &Json, record: &str, c: &Json) -> Made<'a> {
                 ));
             }
         }
-        rows.push(kit.go("Add a file", "", here(|person, record| Route::Attach { person, record })));
+        rows.push(kit.go("Add a file", "", here(|person, record| Route::Attach { person, record: Some(record) })));
         if !conflict && kit.app.form(kind).is_some() {
             let (kind, correcting) = (kind.into(), Some(record.to_owned()));
             rows.push(kit.go(
@@ -1194,25 +1250,32 @@ fn said(app: &mut App, done: Result<()>) {
         app.problem = Some(p);
     }
 }
-fn attach<'a>(kit: &Kit<'a>, p: &Json, record: &str) -> Made<'a> {
-    let (person, record) = (id(p), record.to_owned());
+fn attach<'a>(kit: &Kit<'a>, p: &Json, record: Option<&str>) -> Made<'a> {
+    let heading = if record.is_some() { "Add a file" } else { "Add a document" };
+    let (person, record) = (id(p), record.map(str::to_owned));
     let title = format!("Choose a file for {}", s(p, "name"));
     let choose = kit.main(&title, move |app| {
         let (person, record) = (person.clone(), record.clone());
+        let (owner, alone) = (person.clone(), record.is_none());
         let then = move |app: &mut App, path: std::path::PathBuf| {
             app.write(
                 move |h| {
                     let name = path.file_name().map_or("file".into(), |n| n.to_string_lossy().into_owned());
                     let (name, kind, data) = prepare(&name, load_file(&path)?)?;
-                    Ok(h.attach(person, name, kind, data.to_vec(), Some(record))?)
+                    Ok(h.attach(person, name, kind, data.to_vec(), record)?)
                 },
-                |app, _| app.back(),
+                move |app, saved| match alone {
+                    true => {
+                        app.replace(Route::Entry { person: owner, record: s(&read(&saved)["record"], "id").into() })
+                    }
+                    false => app.back(),
+                },
             );
         };
         app.effect(Effect::OpenFile("Choose a file", &["pdf", "jpg", "jpeg", "png"], Box::new(then)));
     });
     let note = "A PDF or a picture. It is saved at once, encrypted like everything else. Pictures are saved without the place and time at which they were taken.";
-    Made::new("Add a file", vec![choose, kit.note(note)])
+    Made::new(heading, vec![choose, kit.note(note)])
 }
 fn export<'a>(kit: &Kit<'a>, p: &Json) -> Made<'a> {
     let formats = [("json", "Everything (JSON)"), ("fhir", "For clinics (FHIR R4)")];
@@ -1604,6 +1667,32 @@ fn pick_private<'a>(kit: &Kit<'a>, c: &Json) -> Made<'a> {
     let mut body = vec![kit.note("The one you choose can be read in this chat only.")];
     body.push(if rows.is_empty() { kit.note("There are no private entries.") } else { kit.group("", rows, "") });
     Made::new("Add a private entry", body)
+}
+/// Everybody's chats. A kept one can be read, but not continued.
+fn chats<'a>(kit: &Kit<'a>, c: &Json) -> Made<'a> {
+    let mut body = vec![];
+    for p in Purpose::Chat.people(kit.app) {
+        let mut rows = vec![kit.person(p, "", None), kit.go("New chat", "", to(Route::Chat(id(p))))];
+        let kept = list(c, s(p, "id"));
+        for one in kept.iter().take(3) {
+            let first = list(one, "messages").first().map(|m| s(m, "text")).unwrap_or_default();
+            rows.push(kit.go(&moment(s(one, "began")), &short(first), to(Route::OldChats(id(p)))));
+        }
+        let count = if kept.is_empty() { "No chats are kept.".into() } else { kept.len().to_string() };
+        rows.push(kit.go("Kept chats", &count, to(Route::OldChats(id(p)))));
+        body.push(kit.group("", rows, ""));
+    }
+    if body.is_empty() {
+        body.push(kit.plain("Who is this record for? Add yourself or someone you care for."));
+        body.push(add_person(kit));
+    }
+    Made::new("Chats", body)
+}
+fn short(text: &str) -> String {
+    match text.char_indices().nth(80) {
+        Some((end, _)) => format!("{} …", text[..end].trim_end()),
+        None => text.into(),
+    }
 }
 fn old_chats<'a>(kit: &Kit<'a>, p: &Json, c: &Json) -> Made<'a> {
     let mut body = vec![];

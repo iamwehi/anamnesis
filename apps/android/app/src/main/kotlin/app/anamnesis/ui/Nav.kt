@@ -25,7 +25,10 @@ sealed interface Route {
 
     @Serializable data object Today : Route
     @Serializable data object People : Route
+    @Serializable data object Chats : Route
     @Serializable data object Settings : Route
+    /** Whose record, before a chat or a document. */
+    @Serializable data class PickPerson(val document: Boolean) : Route
     @Serializable data class Record(val person: String) : Route
     @Serializable data class Entry(val person: String, val record: String) : Route
     @Serializable data class Timeline(val person: String) : Route
@@ -42,7 +45,8 @@ sealed interface Route {
     @Serializable data class ConnectApp(val person: String? = null) : Route
     @Serializable data class Invite(val person: String, val role: String) : Route
     @Serializable data class Export(val person: String) : Route
-    @Serializable data class Attach(val person: String, val record: String) : Route
+    /** Without [record], the file is an entry of its own. */
+    @Serializable data class Attach(val person: String, val record: String? = null) : Route
     @Serializable data class File(val person: String, val record: String) : Route
     @Serializable data class SlotOf(val person: String, val slot: String, val date: String) : Route
     @Serializable data class Take(val person: String, val medicine: String, val regimen: String? = null) : Flow
@@ -72,6 +76,9 @@ class Nav(val controller: NavHostController) {
     fun to(route: Route) { controller.navigate(route) { launchSingleTop = true } }
     /** Shows what was saved in place of its form, so Back does not return to a finished form. */
     fun saved(route: Route.Saved) = controller.navigate(route) { popUpTo<Route.Form> { inclusive = true } }
+    /** The page takes the place of the question, so Back leads to where the person came from. */
+    fun picked(route: Route) = controller.navigate(route) { popUpTo<Route.PickPerson> { inclusive = true } }
+    fun attached(route: Route.Entry) = controller.navigate(route) { popUpTo<Route.Attach> { inclusive = true } }
     /** Leaves the pages of an entry, to where the person came from. */
     fun finish() {
         while (controller.currentDestination?.let { here -> flow.any { here.hasRoute(it) } } == true) if (!controller.popBackStack()) return

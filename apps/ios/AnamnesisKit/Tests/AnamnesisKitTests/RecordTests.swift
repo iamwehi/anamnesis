@@ -50,6 +50,16 @@ private final class NoPasskeys: PasskeyPerforming {
         }
     }
 
+    @Test func aDocumentCanBeAnEntryOfItsOwn() async throws {
+        let model = try await makeModel()
+        let ann = model.people[0].id
+        let text = try await model.write { try $0.attach(person: ann, name: "scan.pdf", mediaType: "application/pdf", data: Data("%PDF-1".utf8), about: nil) }
+        let saved = try Read.json(text, as: Shown.self)
+        #expect(saved.record.type == "AttachmentAdded" && saved.line.contains("scan.pdf"))
+        let id = saved.id
+        #expect(try await model.read { try $0.file(person: ann, record: id) } == Data("%PDF-1".utf8))
+    }
+
     @Test func nobodyKnowsYetIsNotNone() async throws {
         let model = try await makeModel()
         let tom = model.people[1].id

@@ -216,6 +216,8 @@ One line for each place where `ARCHITECTURE.md` left a choice. The option that i
 - `ChatMessageAdded` (collection `chat`) is a 45th event type, for the optional history of the chat. Like `private`, it is left out of lists, search, the card and exports unless the user asks for it.
 - iOS: the notification extension also fills the queue of reminders again, for people who do not open the app for a long time.
 - iOS: a scan of several pages becomes one PDF.
+- A document can be added from Today without an entry that it belongs to. Then it is an entry of its own in the timeline. Its text is not read, and it is not sent to the chat.
+- Chats have a section of their own. It shows the first message of the newest kept chats, because whoever opens it asks for them. Lists, search, the card and exports still leave them out.
 - The chat's answers are not streamed: an answer is shown only when it is complete and was checked, so a half sentence about a medicine is never on the screen.
 - After an error or "Stop", the whole message is forgotten with its cards. The question goes back into the text field.
 - One message of the user leads to at most 8 requests, 8 tool calls for each, 40 cards and 150 kB read from the record. The oldest messages of a long chat are left out.

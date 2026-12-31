@@ -254,7 +254,7 @@ fun prepare(name: String, data: ByteArray): PickedFile {
 }
 
 @Composable
-fun AttachPage(person: Person, record: String) {
+fun AttachPage(person: Person, record: String?) {
     val model = LocalModel.current
     val nav = LocalNav.current
     val context = LocalContext.current
@@ -270,7 +270,7 @@ fun AttachPage(person: Person, record: String) {
         }
     }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { if (it != null) open(it) }
-    Page("Add a file", person = person) {
+    Page(if (record == null) "Add a document" else "Add a file", person = person) {
         if (takes) {
             val taker = remember { PhotoTaker() }
             WithCamera("The camera is needed to take a picture of a document.") { PhotoPreview(taker, Modifier.fillMaxWidth().aspectRatio(0.75f)) }
@@ -288,7 +288,10 @@ fun AttachPage(person: Person, record: String) {
             }
             file?.let { chosen ->
                 Group { Labelled("File", chosen.name) }
-                MainButton("Save for ${person.name}", "save") { model.write { it.attach(person.id, chosen.name, chosen.mediaType, chosen.data, record) }; nav.back() }
+                MainButton("Save for ${person.name}", "save") {
+                    val saved = read<Shown>(model.write { it.attach(person.id, chosen.name, chosen.mediaType, chosen.data, record) })
+                    if (record == null) nav.attached(Route.Entry(person.id, saved.id)) else nav.back()
+                }
             }
         }
     }

@@ -557,7 +557,7 @@ fn large_text_hides_no_button() {
         run.app.settings.percent = percent;
         let size = Size::new(1040.0 * 100.0 / f32::from(percent), 780.0 * 100.0 / f32::from(percent));
         run.click("Today");
-        for words in ["Log", "Day before", "Day after", "People", "Settings"] {
+        for words in ["Log", "Day before", "Day after", "Ask", "Add a document", "People", "Chats", "Settings"] {
             assert!(run.is_in_sight(words, size), "{words} at {percent} %");
         }
         run.click("Settings");
@@ -781,6 +781,76 @@ fn the_chat_proposes_and_the_user_saves() {
 }
 
 #[test]
+fn today_leads_to_a_chat_and_a_document() {
+    let mut run = Run::filled();
+    let (ann, tom) = (run.id("Ann Example"), run.id("Tom Example"));
+    run.click("Today");
+    run.snap("today");
+    // Nobody is chosen in advance.
+    run.click("Ask");
+    run.sees("For whom?");
+    run.click("Tom Example");
+    assert!(run.app.page().unwrap().route == Route::Chat(tom.clone()));
+    run.click("‹ Back");
+    assert!(run.app.page().unwrap().route == Route::Today);
+
+    run.click("Add a document");
+    run.sees("For whom?");
+    run.click("Tom Example");
+    run.sees("For Tom Example");
+    let picture = run.home.path().join("letter.png");
+    image::RgbImage::from_pixel(40, 30, image::Rgb([200, 10, 10])).save(&picture).unwrap();
+    run.files.push(picture);
+    run.click("Choose a file for Tom Example");
+    assert!(run.app.problem.is_none());
+    // It is an entry of its own, of nobody else, and it is shown.
+    assert!(matches!(&run.app.page().unwrap().route, Route::Entry { person, .. } if *person == tom));
+    run.sees("letter.jpg");
+    assert_eq!((run.count(&tom, "AttachmentAdded"), run.count(&ann, "AttachmentAdded")), (1, 0));
+    run.click("‹ Back");
+    assert!(run.app.page().unwrap().route == Route::Today);
+}
+
+#[test]
+fn with_one_person_nobody_is_asked_for() {
+    let mut run = Run::new();
+    run.app.enter(|place| Ok(place.create()?));
+    run.settle();
+    run.click("Today");
+    run.sees_no("Add a document");
+    run.add("Ann Example");
+    let ann = run.id("Ann Example");
+    run.click("Today");
+    run.click("Ask");
+    assert!(run.app.page().unwrap().route == Route::Chat(ann.clone()));
+    run.click("‹ Back");
+    run.click("Add a document");
+    assert!(run.app.page().unwrap().route == Route::Attach { person: ann, record: None });
+    run.sees("For Ann Example");
+}
+
+#[test]
+fn chats_have_a_section_of_their_own() {
+    let mut run = Run::filled();
+    let ann = run.id("Ann Example");
+    let h = run.app.health.clone().unwrap();
+    h.keep_chats(ann.clone(), true).unwrap();
+    h.clone().rehearse_chat(ann.clone(), vec![says("Hello.")]).unwrap().say(1, "What does she take?".into()).unwrap();
+    run.click("Chats");
+    run.sees("Ann Example");
+    run.sees("Tom Example");
+    run.sees("What does she take?");
+    run.sees("No chats are kept.");
+    run.snap("chats");
+    run.click("What does she take?");
+    assert!(run.app.page().unwrap().route == Route::OldChats(ann));
+    run.click("‹ Back");
+    // The last one is Tom's.
+    run.click("New chat");
+    assert!(run.app.page().unwrap().route == Route::Chat(run.id("Tom Example")));
+}
+
+#[test]
 fn files_backup_and_clearing() {
     let mut run = Run::filled();
     let ann = run.id("Ann Example");
@@ -793,7 +863,7 @@ fn files_backup_and_clearing() {
         let all: Json = serde_json::from_str(&h.allergies(ann.clone()).unwrap()).unwrap();
         s(&all["records"][0]["record"], "id").to_owned()
     };
-    run.app.go(Route::Attach { person: ann.clone(), record: allergy });
+    run.app.go(Route::Attach { person: ann.clone(), record: Some(allergy) });
     run.settle();
     run.files.push(picture);
     run.click("Choose a file for Ann Example");

@@ -141,6 +141,17 @@ final class ScreenTour: XCTestCase {
         tap("More"); tap("Kept chats"); sees("No chats are kept"); snap("chat-history")
     }
 
+    @MainActor func testTodayLeadsToAChatAndADocument() {
+        launch()
+        // First, because with large text looking for something else scrolls them away.
+        press("ask"); sees("For whom?"); snap("ask-person")
+        tap("Tom Example"); sees("a verified enclave run by Tinfoil"); back()
+        press("scan"); sees("For whom?")
+        tap("Tom Example"); sees("For Tom Example"); sees("Choose a file"); snap("document"); tap("Cancel")
+        tab("Chats"); sees("Ann Example"); sees("Kept chats"); snap("chats")
+        press("new-chat"); sees("a verified enclave run by Tinfoil")
+    }
+
     @MainActor func testVisitWithTests() {
         launch()
         sees("Losartan")
@@ -184,6 +195,9 @@ final class ScreenTour: XCTestCase {
         press("add-person")
         app.alerts.textFields.firstMatch.typeText("Me")
         app.alerts.buttons["Add"].tap()
+        // With one person nobody is asked for.
+        press("scan"); sees("For Me"); tap("Cancel")
+        press("ask"); sees("a verified enclave run by Tinfoil"); back()
         sees("No doses are planned."); sees("Not backed up")
     }
 }

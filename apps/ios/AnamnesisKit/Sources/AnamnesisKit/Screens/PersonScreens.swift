@@ -310,8 +310,13 @@ private struct FileSheet: View {
 }
 
 struct AttachSheet: View {
-    let person: PersonInfo
+    /// Nil: the sheet asks for whom.
+    let person: PersonInfo?
+    /// Nil: the file is an entry of its own.
     let about: String?
+    /// Gets the person and the new entry.
+    var saved: (String, String) -> Void = { _, _ in }
+    @State private var chosen: String?
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @State private var file: ScanFile?
@@ -319,33 +324,50 @@ struct AttachSheet: View {
     @State private var scans = false
     var body: some View {
         NavigationStack {
-            Form {
-                ForPersonSection(person: person)
-                Section {
-                    Button("Choose a file", systemImage: "folder") { picks = true }
-                    if DocumentCamera.isAvailable { Button("Take a picture", systemImage: "camera") { scans = true } }
-                    if let file { Label(file.name, systemImage: "doc") }
-                }
-                if let file {
-                    Section { AsyncButton { let (id, about) = (person.id, about); _ = try await model.write { try $0.attach(person: id, name: file.name, mediaType: file.mediaType, data: file.data, about: about) }; dismiss() } label: { Wide("Save for \(person.name)") }.buttonStyle(.main) }
-                        .listRowBackground(Color.clear).listRowInsets(EdgeInsets())
-                }
+            Group {
+                if let whose { form(whose) } else { PersonPicker(people: model.writable) { chosen = $0.id } }
             }
-            .formStyle(.grouped)
-            .navigationTitle("Add a file")
-            .inlineTitle()
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
-            .fileImporter(isPresented: $picks, allowedContentTypes: FileImport.types) { result in
-                do { file = try FileImport.read(try result.get()) } catch { model.problem = Problem(error) }
+        }
+    }
+    private var whose: PersonInfo? {
+        if let person { return person }
+        // With one person there is nobody to confuse them with.
+        return chosen.flatMap(model.person) ?? (model.writable.count == 1 ? model.writable.first : nil)
+    }
+    private func form(_ person: PersonInfo) -> some View {
+        Form {
+            ForPersonSection(person: person)
+            Section {
+                Button("Choose a file", systemImage: "folder") { picks = true }
+                if DocumentCamera.isAvailable { Button("Take a picture", systemImage: "camera") { scans = true } }
+                if let file { Label(file.name, systemImage: "doc") }
             }
-            .fullScreen(isPresented: $scans) {
-                DocumentCamera { pages in
-                    scans = false
-                    do { if let scan = try FileImport.scan(pages) { file = scan } } catch { model.problem = Problem(error) }
-                }
-                .ignoresSafeArea()
+            if let file {
+                Section { AsyncButton { try await save(file, for: person.id) } label: { Wide("Save for \(person.name)") }.buttonStyle(.main) }
+                    .listRowBackground(Color.clear).listRowInsets(EdgeInsets())
             }
         }
+        .formStyle(.grouped)
+        .navigationTitle(about == nil ? "Add a document" : "Add a file")
+        .inlineTitle()
+        .fileImporter(isPresented: $picks, allowedContentTypes: FileImport.types) { result in
+            do { file = try FileImport.read(try result.get()) } catch { model.problem = Problem(error) }
+        }
+        .fullScreen(isPresented: $scans) {
+            DocumentCamera { pages in
+                scans = false
+                do { if let scan = try FileImport.scan(pages) { file = scan } } catch { model.problem = Problem(error) }
+            }
+            .ignoresSafeArea()
+        }
+    }
+    private func save(_ file: ScanFile, for id: String) async throws {
+        let about = about
+        let text = try await model.write { try $0.attach(person: id, name: file.name, mediaType: file.mediaType, data: file.data, about: about) }
+        let record = try Read.json(text, as: Shown.self).id
+        dismiss()
+        saved(id, record)
     }
 }
 

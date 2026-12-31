@@ -5,7 +5,7 @@ use crate::{
     json::{self, capital, day, hour, list, moment, n, s, sentence, strings, yes},
     kit::{El, Kit},
     programs::{Call, PROGRAMS, provider},
-    talk::Talk,
+    talk::{Paper, Talk},
 };
 use hl_mobile::Health;
 use iced::widget::{column, container, image, qr_code, row, text_editor};
@@ -89,6 +89,11 @@ pub enum Route {
     },
     Export(String),
     Chat(String),
+    /// A chat that begins with the text of a document.
+    Suggest {
+        person: String,
+        record: String,
+    },
     PickPrivate(String),
     OldChats(String),
     Card(String),
@@ -141,6 +146,7 @@ impl Route {
             | Plan { person, .. }
             | Entry { person, .. }
             | File { person, .. }
+            | Suggest { person, .. }
             | Attach { person, .. }
             | Invite { person, .. } => Some(person),
             _ => None,
@@ -196,6 +202,12 @@ pub fn opened(app: &mut App) {
             if let Some(p) = app.page_mut() {
                 p.talk = Some(Talk::new(&person));
             }
+        }
+        Route::Suggest { person, record } => {
+            if let Some(p) = app.page_mut() {
+                p.talk = Some(Talk::new(&person));
+            }
+            app.read_document(id, person, record);
         }
         Route::Account => {
             let code = s(&app.people, "account").to_owned();
@@ -415,7 +427,7 @@ pub fn view<'a>(kit: &Kit<'a>, page: &'a Page) -> Made<'a> {
         LogKind(_) => log_kind(kit, p),
         Invite { role, .. } => invite(kit, p, role),
         Export(_) => export(kit, p),
-        Chat(_) => chat(kit, page, p),
+        Chat(_) | Suggest { .. } => chat(kit, page, p),
         Account => account(kit, page),
         AddDevice => add_device(kit),
         Backup => backup(kit),
@@ -1124,7 +1136,14 @@ fn entry<'a>(kit: &Kit<'a>, p: &Json, record: &str, c: &Json) -> Made<'a> {
     let here = |route: fn(String, String) -> Route| to(route(id(p), record.to_owned()));
     if kind == "AttachmentAdded" {
         let open = kit.go("Open the file", "", here(|person, record| Route::File { person, record }));
-        body.push(kit.group("", vec![open], ""));
+        let mut rows = vec![open];
+        let mut note = "";
+        if can_write(p) && !yes(&r["record"], "retracted") {
+            let suggest = here(|person, record| Route::Suggest { person, record });
+            rows.push(kit.go("Suggest entries from it", "", suggest));
+            note = "Its text is read on this computer. You see it before anything is sent to the chat.";
+        }
+        body.push(kit.group("", rows, note));
     }
     if can_write(p) && !yes(&r["record"], "retracted") {
         let mut rows = vec![];
@@ -1177,7 +1196,7 @@ fn picture(data: &[u8]) -> Option<image::Handle> {
     let img = decode(data)?.into_rgba8();
     Some(image::Handle::from_rgba(img.width(), img.height(), img.into_raw()))
 }
-fn decode(data: &[u8]) -> Option<::image::DynamicImage> {
+pub fn decode(data: &[u8]) -> Option<::image::DynamicImage> {
     use ::image::{DynamicImage, ImageDecoder, ImageReader, Limits};
     let mut reader = ImageReader::new(std::io::Cursor::new(data)).with_guessed_format().ok()?;
     let mut limits = Limits::default();
@@ -1497,7 +1516,7 @@ fn chat<'a>(kit: &Kit<'a>, page: &'a Page, p: &Json) -> Made<'a> {
     // Always here, not only when a program thinks that it is needed.
     let emergency = "In an emergency, call your local emergency number. This chat gives no medical advice.";
     let mut body = vec![kit.group("", vec![kit.alarm(emergency, "")], "")];
-    if talk.lines.is_empty() && talk.sending.is_none() {
+    if talk.lines.is_empty() && talk.sending.is_none() && matches!(page.route, Route::Chat(_)) {
         body.push(kit.note(format!(
             "Ask what is written down for {}, or say what to log. Everything new is shown to you first, and only you save it.",
             s(p, "name")
@@ -1515,6 +1534,12 @@ fn chat<'a>(kit: &Kit<'a>, page: &'a Page, p: &Json) -> Made<'a> {
     if let Some(text) = &talk.sending {
         body.push(bubble(kit, true, text));
         body.push(kit.note("Waiting for the answer …"));
+    }
+    if talk.reading {
+        body.push(kit.note("Reading the text on this computer …"));
+    }
+    if let Some(paper) = &talk.paper {
+        body.extend(paper_of(kit, paper, s(p, "name")));
     }
     if let Some(why) = &talk.problem {
         body.push(kit.group("", vec![kit.alarm(&why.title, &why.text)], ""));
@@ -1535,6 +1560,26 @@ fn chat<'a>(kit: &Kit<'a>, page: &'a Page, p: &Json) -> Made<'a> {
     ];
     made.bottom = Some(row![container(line).width(iced::Fill), button].align_y(iced::Alignment::End).into());
     made
+}
+/// Everything that would be sent, before it is.
+fn paper_of<'a>(kit: &Kit<'a>, paper: &Paper, name: &str) -> Vec<El<'a>> {
+    if paper.content.text.is_empty() {
+        let text = format!("No text was found in “{}”. A sharper picture can help.", paper.name);
+        return vec![kit.group("", vec![kit.say(&text)], "")];
+    }
+    let what =
+        "Only the text below is sent, and only when you click the button. The file itself is not sent to the chat.";
+    let mut out = vec![
+        kit.group("", vec![kit.say(what)], ""),
+        kit.main(&format!("Suggest entries for {name}"), App::suggest),
+        kit.note("Is this the right person? You check every suggestion, and only you save it."),
+    ];
+    if paper.content.left > 0 {
+        let text = format!("The document is long. Its last {} pages were not read.", paper.content.left);
+        out.push(kit.group("", vec![kit.alarm(&text, "")], ""));
+    }
+    out.push(kit.group(&format!("Text of “{}”", paper.name), vec![kit.say(&paper.content.text)], ""));
+    out
 }
 fn consent<'a>(kit: &Kit<'a>) -> Made<'a> {
     let all = |rows: &[&str]| rows.iter().map(|t| kit.say(t)).collect::<Vec<_>>();

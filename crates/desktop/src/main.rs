@@ -6,6 +6,7 @@ mod json;
 mod kit;
 mod pages;
 mod programs;
+mod reading;
 mod talk;
 #[cfg(test)]
 mod tests;

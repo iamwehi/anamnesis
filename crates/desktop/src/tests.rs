@@ -781,6 +781,54 @@ fn the_chat_proposes_and_the_user_saves() {
 }
 
 #[test]
+fn a_document_is_seen_before_it_is_sent() {
+    let mut run = Run::filled();
+    let ann = run.id("Ann Example");
+    let h = run.app.health.clone().unwrap();
+    let pdf = include_bytes!("../../../tests-data/lab-report.pdf").to_vec();
+    let saved = h.attach(ann.clone(), "lab.pdf".into(), "application/pdf".into(), pdf, None).unwrap();
+    let record = s(&serde_json::from_str::<Json>(&saved).unwrap()["record"], "id").to_owned();
+    run.app.settings.chat = true;
+    run.app.reset(Route::Entry { person: ann.clone(), record });
+    run.settle();
+    run.click("Suggest entries from it");
+    run.sees("Only the text below is sent");
+    run.sees("Text of “lab.pdf”");
+    run.snap("document");
+    let results = json!([{"name": "Potassium", "value": "4.4", "unit": "mmol/L"}]);
+    let data = json!({"name": "Blood", "taken": "2026-11-03", "results": results});
+    let entry = json!({"person": ann, "type": "TestResultRecorded", "data": data}).to_string();
+    let call = json!({"choices": [{"finish_reason": "tool_calls", "message": {"content": null, "tool_calls": [
+        {"id": "1", "function": {"name": "log_record", "arguments": entry}}]}}]});
+    let chat = h.rehearse_chat(ann.clone(), vec![call.to_string(), says("Please compare the card.")]).unwrap();
+    let paper = run.app.page_mut().unwrap().talk.as_mut().unwrap().paper.take().unwrap();
+    assert!(paper.name == "lab.pdf" && paper.content.text.contains("Potassium   4.4   mmol/L"));
+    let mut talk = Talk::rehearsed(&ann, chat);
+    talk.paper = Some(paper);
+    run.app.page_mut().unwrap().talk = Some(talk);
+    // Stopped: the text is still there, to be sent again, and not in the field for messages.
+    run.app.suggest();
+    run.sees_no("Text of “lab.pdf”");
+    run.app.stop();
+    let mut late = run.app.take_effects();
+    late.reverse();
+    for e in late {
+        if let Effect::Work(job) = e {
+            run.app.update(job());
+        }
+    }
+    run.settle();
+    assert_eq!(run.app.text("message"), "");
+    let before = run.count(&ann, "TestResultRecorded");
+    run.click("Suggest entries for Ann Example");
+    run.sees("Read from “lab.pdf”");
+    run.snap("document-card");
+    assert_eq!(run.count(&ann, "TestResultRecorded"), before);
+    run.click("Save for Ann Example");
+    assert_eq!(run.count(&ann, "TestResultRecorded"), before + 1);
+}
+
+#[test]
 fn today_leads_to_a_chat_and_a_document() {
     let mut run = Run::filled();
     let (ann, tom) = (run.id("Ann Example"), run.id("Tom Example"));

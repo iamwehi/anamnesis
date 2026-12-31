@@ -46,6 +46,8 @@ import Observation
         if let chat = open.get() { return chat }
         let (person, make, about) = (person, model.openChat, document != nil)
         let chat = try await model.load { try make($0, person, about) }
+        // Stopped and sent again while it opened: both messages must be in one chat, or the cards of one are lost.
+        if let first = open.get() { return first }
         open.set(chat)
         return chat
     }

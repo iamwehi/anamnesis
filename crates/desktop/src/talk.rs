@@ -2,6 +2,7 @@
 use crate::{
     app::{App, Problem, read},
     json::{self, s, strings},
+    reading::{self, DocumentText},
 };
 use hl_mobile::Conversation;
 use serde_json::{Value as Json, json};
@@ -12,6 +13,12 @@ pub struct Line {
     pub text: String,
     pub cards: Vec<String>,
 }
+/// A document whose text waits here until the user sends it.
+#[derive(Clone)]
+pub struct Paper {
+    pub name: String,
+    pub content: DocumentText,
+}
 #[derive(Default)]
 pub struct Talk {
     pub person: String,
@@ -20,6 +27,10 @@ pub struct Talk {
     pub cards: Json,
     /// What is being answered.
     pub sending: Option<String>,
+    pub paper: Option<Paper>,
+    pub reading: bool,
+    /// The document that is being answered.
+    sent: Option<Paper>,
     pub problem: Option<Problem>,
     /// The private entries that this chat may read.
     pub shared: Vec<String>,
@@ -58,13 +69,47 @@ impl App {
 
     pub fn say(&mut self) {
         let text = self.text("message");
-        let Some((page, talk)) = self.here() else { return };
-        if text.is_empty() || talk.sending.is_some() {
+        if text.is_empty() || self.here().is_none_or(|(_, talk)| talk.sending.is_some()) {
             return;
         }
-        let (mine, person, open) = (talk.turn + 1, talk.person.clone(), talk.open.clone());
         self.set(&vec!["message".into()], Json::Null);
+        self.send(text, None);
+    }
+    /// Reads a document of the record on this computer. Its text goes nowhere before [`App::suggest`].
+    pub fn read_document(&mut self, page: u64, person: String, record: String) {
         if let Some(talk) = self.talk(page) {
+            talk.reading = true;
+        }
+        self.with(
+            move |h| {
+                let entry = read(&h.record(person.clone(), record.clone())?);
+                let content = reading::read(&zeroize::Zeroizing::new(h.file(person, record)?))?;
+                Ok(Paper { name: s(&entry["record"]["data"], "name").into(), content })
+            },
+            move |app, paper| {
+                let Some(talk) = app.talk(page) else { return };
+                talk.reading = false;
+                match paper {
+                    Ok(paper) => talk.paper = Some(paper),
+                    Err(p) => talk.problem = Some(p),
+                }
+            },
+        );
+    }
+    /// The user has seen the text and wants entries from it.
+    pub fn suggest(&mut self) {
+        let Some((page, talk)) = self.here() else { return };
+        if talk.sending.is_some() || talk.paper.as_ref().is_none_or(|p| p.content.text.is_empty()) {
+            return;
+        }
+        let Some(paper) = self.talk(page).and_then(|t| t.paper.take()) else { return };
+        self.send(format!("Suggest entries from “{}”.", paper.name), Some(paper));
+    }
+    fn send(&mut self, text: String, paper: Option<Paper>) {
+        let Some((page, talk)) = self.here() else { return };
+        let (mine, person, open) = (talk.turn + 1, talk.person.clone(), talk.open.clone());
+        if let Some(talk) = self.talk(page) {
+            talk.sent = paper.clone();
             talk.turn = mine;
             talk.sending = Some(text.clone());
             talk.problem = None;
@@ -83,7 +128,10 @@ impl App {
             let (question, say) = (text.clone(), text);
             app.with(
                 move |_| {
-                    let said = read(&open.say(mine, say)?);
+                    let said = read(&match paper {
+                        Some(paper) => open.suggest(mine, paper.name, paper.content.text)?,
+                        None => open.say(mine, say)?,
+                    });
                     Ok((said, read(&open.cards()?)))
                 },
                 move |app, result| match result {
@@ -95,6 +143,7 @@ impl App {
                             return;
                         }
                         talk.sending = None;
+                        talk.sent = None;
                         talk.lines.push(Line { from_user: true, text: question, cards: vec![] });
                         let line =
                             Line { from_user: false, text: s(&said, "text").into(), cards: strings(&said, "cards") };
@@ -125,6 +174,12 @@ impl App {
         self.give_back(page, text);
     }
     fn give_back(&mut self, page: u64, text: String) {
+        if let Some(talk) = self.talk(page)
+            && let Some(paper) = talk.sent.take()
+        {
+            talk.paper = Some(paper);
+            return;
+        }
         if let Some(p) = self.stack.iter_mut().find(|p| p.id == page)
             && s(&p.inputs, "message").is_empty()
         {

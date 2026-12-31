@@ -56,9 +56,11 @@ struct DocumentText: Sendable, Equatable {
         try VNImageRequestHandler(cgImage: image).perform([request])
         return pageText(pieces: (request.results ?? []).compactMap { found in
             guard let text = found.topCandidates(1).first?.string else { return nil }
-            // Vision counts from the bottom.
-            let box = found.boundingBox
-            return TextPiece(text: text, left: box.minX, top: 1 - box.maxY, bottom: 1 - box.minY)
+            // Vision counts from the bottom, in parts of the picture. Here the unit is a pixel.
+            let (width, height) = (Double(image.width), Double(image.height))
+            func middle(_ a: CGPoint, _ b: CGPoint) -> (x: Double, y: Double) { ((a.x + b.x) / 2 * width, (1 - (a.y + b.y) / 2) * height) }
+            let left = middle(found.topLeft, found.bottomLeft), right = middle(found.topRight, found.bottomRight)
+            return TextPiece(text: text, leftX: left.x, leftY: left.y, rightX: right.x, rightY: right.y, height: abs(found.topLeft.y - found.bottomLeft.y) * height)
         })
     }
 }

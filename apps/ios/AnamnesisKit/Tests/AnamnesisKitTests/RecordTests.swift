@@ -87,6 +87,33 @@ private final class NoPasskeys: PasskeyPerforming {
         #expect(throws: (any Error).self) { try DocumentText.read(Data("%PDF-1".utf8)) }
     }
 
+    /// Stopped and sent again while the chat is still being opened, and the first opening ends last.
+    @Test func aMessageSentAgainKeepsItsCards() async throws {
+        let model = try await makeModel()
+        let (count, lock) = (Counter(), NSLock())
+        model.openChat = { health, person, document in
+            if lock.withLock({ count.next() }) == 1 { Thread.sleep(forTimeInterval: 0.5) }
+            return try Demo.written(health, person: person, document: document)
+        }
+        let talk = Talk(model: model, person: model.people[0].id)
+        talk.draft = "Headache"
+        talk.say()
+        for _ in 0..<100 where lock.withLock({ count.value }) == 0 { try await Task.sleep(for: .milliseconds(5)) }
+        talk.stop()
+        #expect(talk.draft == "Headache" && talk.sending == nil)
+        talk.say()
+        for _ in 0..<200 where talk.sending != nil { try await Task.sleep(for: .milliseconds(20)) }
+        try await Task.sleep(for: .milliseconds(700))
+        let card = try #require(talk.lines.last?.cards.first)
+        // Asks the chat that the page holds now.
+        try await talk.putAway(card)
+        #expect(talk.cards[card] != nil && talk.cards[card]?.state != "open")
+    }
+    private final class Counter: @unchecked Sendable {
+        private(set) var value = 0
+        func next() -> Int { value += 1; return value }
+    }
+
     @Test func nobodyKnowsYetIsNotNone() async throws {
         let model = try await makeModel()
         let tom = model.people[1].id

@@ -11,6 +11,7 @@ import com.google.mlkit.vision.text.TextRecognizer
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+import kotlin.math.hypot
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -44,8 +45,9 @@ class PhoneTextReader(private val context: Context) : TextReader {
         }
         return withContext(Dispatchers.Default) {
             pageText(found.textBlocks.flatMap { it.lines }.mapNotNull { line ->
-                val box = line.boundingBox ?: return@mapNotNull null
-                TextPiece(line.text, box.left.toDouble(), box.top.toDouble(), box.bottom.toDouble())
+                // From the upper left one, clockwise.
+                val (a, b, c, d) = line.cornerPoints?.takeIf { it.size == 4 } ?: return@mapNotNull null
+                TextPiece(line.text, (a.x + d.x) / 2.0, (a.y + d.y) / 2.0, (b.x + c.x) / 2.0, (b.y + c.y) / 2.0, hypot((a.x - d.x).toDouble(), (a.y - d.y).toDouble()))
             })
         }
     }

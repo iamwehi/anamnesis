@@ -18,7 +18,7 @@ use std::{
 };
 
 /// An error in words the user can act on.
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct Problem {
     pub title: String,
     pub text: String,
@@ -199,7 +199,7 @@ impl Page {
             _ if self.left => None,
             Route::Form { .. } | Route::CardForm { .. } => self.dirty.then_some(text),
             Route::SlotOf { .. } | Route::Take { .. } => typed(&["amount", "reason", "note"]).then_some(text),
-            Route::Chat(_) if self.talk.as_ref().is_some_and(open) => {
+            Route::Chat(_) | Route::Suggest { .. } if self.talk.as_ref().is_some_and(open) => {
                 Some("Some entries of this chat still wait for your yes. They are not saved.")
             }
             _ => None,

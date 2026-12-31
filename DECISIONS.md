@@ -217,11 +217,12 @@ One line for each place where `ARCHITECTURE.md` left a choice. The option that i
 - iOS: the notification extension also fills the queue of reminders again, for people who do not open the app for a long time.
 - iOS: a scan of several pages becomes one PDF.
 - A document can be added from Today without an entry that it belongs to. Then it is an entry of its own in the timeline.
-- On phones, the chat can suggest entries from a document. The phone reads the text itself (Vision on iOS, the bundled model of ML Kit on Android), shows all of it, and sends it only after a tap. The file is not sent to the chat, and a kept chat holds the name of the document and not its text.
+- The chat can suggest entries from a document. The device reads the text itself (Vision on iOS, the bundled model of ML Kit on Android, PP-OCRv6 on the desktop), shows all of it, and sends it only after a tap. The file is not sent to the chat, and a kept chat holds the name of the document and not its text.
 - The pages of a PDF are read as pictures, because a PDF can hold text that nobody sees. At most 20 pages and 100 kB of text; the app says what it left out.
 - Cards from a document say which one, and that it can be misread. If no date was read, the card says so. A dose can never be proposed from a document: what is prescribed was not taken by that.
 - ML Kit reports its use to Google. The manifest removes the entry through which it would send that, and a test checks it.
-- The desktop app does not read documents yet. The positions that Vision gives are `unsafe` to read from Rust, which this workspace forbids, and without them the columns of a table come apart.
+- The desktop app reads documents with a model that is part of the program, run by `pure-onnx-ocr`, and draws PDFs with `hayro`. Both are written in Rust, so it is the same on macOS, Windows and Linux, and this workspace still has no `unsafe`. Of the models, the smallest is used (6 MB). On 60 invented pages, partly blurred and crooked, it read numbers as well as the next one, which has 31 MB, and never took µg for mg. Both often misread the last letter of `mmol/l`, and the smallest once took µg/dl for pg/dl. So the text is shown before it is sent, and each card says to compare it with the document.
+- Text recognition gives the cells of a table one by one. `page_text` works out how crooked the page is and puts the cells of a row beside each other. A value must never stand beside another name.
 - Chats have a section of their own. It shows the first message of the newest kept chats, because whoever opens it asks for them. Lists, search, the card and exports still leave them out.
 - The chat's answers are not streamed: an answer is shown only when it is complete and was checked, so a half sentence about a medicine is never on the screen.
 - After an error or "Stop", the whole message is forgotten with its cards. The question goes back into the text field.

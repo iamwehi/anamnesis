@@ -6,6 +6,7 @@ mod chat;
 mod page;
 
 pub use chat::Conversation;
+pub use page::{TextPiece, page_text};
 
 use hl_core::{
     Alert, AppGrant, AppRequest, Backup, Core, DeviceSecret, Draft, Env, Error, Hash, Http, Id, Moment, NewPasskey,
